@@ -1,0 +1,15 @@
+# Mẫu cấu hình Cloudflare Named Tunnel trỏ domain thật xuống Web Portal Next.js
+# Đặt file cấu hình thật tại: C:\Users\<USER>\.cloudflared\config.yml
+
+tunnel: <TUNNEL-UUID-CUA-BAN>
+credentials-file: C:\Users\<USER>\.cloudflared\<TUNNEL-UUID-CUA-BAN>.json
+
+ingress:
+  # Trỏ subdomain portal.nextai.global thẳng xuống Next.js Webserver cục bộ
+  - hostname: portal.nextai.global
+    service: http://127.0.0.1:3000
+    originRequest:
+      noTLSVerify: true
+      connectTimeout: 30s
+  # Fallback bắt buộc của Cloudflare Tunnel
+  - service: http_status:404

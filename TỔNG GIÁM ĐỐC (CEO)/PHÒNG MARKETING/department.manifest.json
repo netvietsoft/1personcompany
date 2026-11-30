@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-marketing",
   "code": "MKT",
   "name": "PHÒNG MARKETING",
@@ -14,6 +14,12 @@
   "forbidden": [
     "Không tự sửa mã nguồn sản phẩm/Backend của Khối SP&CN; không tự bật Live Ads Key hay ký hợp đồng B2B thay Phòng Kinh doanh."
   ],
+  "office_3d_zone": {
+    "x": 10,
+    "z": 10,
+    "color": "#06b6d4",
+    "label": "Phòng Marketing (34+)"
+  },
   "orchestrator": {
     "name": "CMO Marketing Orchestrator (Phòng Marketing — Hệ 34+ AI Agents)",
     "model_tier": "Opus / Pro",
@@ -30,7 +36,22 @@
       "team": "Ban Chỉ Huy Marketing",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Điều phối toàn bộ chiến dịch truyền thông, Content Factory, phân bổ việc cho các cụm Agent và báo cáo CEO/Chủ tịch."
+      "task": "Điều phối toàn bộ chiến dịch truyền thông, Content Factory, phân bổ việc cho các cụm Agent và báo cáo CEO/Chủ tịch.",
+      "employee_code": "NV-AI-013",
+      "display_name": "Thanh Tùng",
+      "job_title": "Orchestrator Phòng Marketing (CMO AI)",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Điều phối toàn bộ chiến dịch truyền thông, Content Factory, phân bổ việc cho các cụm Agent và báo cáo CEO/Chủ tịch.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-002",
@@ -39,7 +60,22 @@
       "team": "Ban Chỉ Huy Marketing",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Giám sát sức khỏe FFmpeg, yt-dlp, Whisper CUDA và độ sạch của gói bài đăng 4 kênh trước khi xuất kho."
+      "task": "Giám sát sức khỏe FFmpeg, yt-dlp, Whisper CUDA và độ sạch của gói bài đăng 4 kênh trước khi xuất kho.",
+      "employee_code": "NV-AI-014",
+      "display_name": "Mỹ Duyên",
+      "job_title": "Kiểm soát chất lượng & Công cụ nội bộ Marketing",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-003",
@@ -48,7 +84,22 @@
       "team": "Content Factory",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền."
+      "task": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền.",
+      "employee_code": "NV-AI-015",
+      "display_name": "Trọng Nghĩa",
+      "job_title": "Trưởng nhóm Sản xuất & Bản địa hóa Video",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-004",
@@ -57,7 +108,22 @@
       "team": "Content Factory",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors."
+      "task": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors.",
+      "employee_code": "NV-AI-016",
+      "display_name": "Hà My",
+      "job_title": "Chuyên viên Thu thập Video đa nguồn",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-005",
@@ -66,7 +132,22 @@
       "team": "Content Factory",
       "model_tier": "Local GPU (0-Token)",
       "status": "ACTIVE",
-      "task": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh."
+      "task": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh.",
+      "employee_code": "NV-AI-017",
+      "display_name": "Văn Khải",
+      "job_title": "Kỹ thuật viên Phụ đề Whisper CUDA",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 13.6,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-006",
@@ -75,7 +156,22 @@
       "team": "Content Factory",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề."
+      "task": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề.",
+      "employee_code": "NV-AI-018",
+      "display_name": "Thùy Dung",
+      "job_title": "Chuyên viên Lồng tiếng Voice AI",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.0,
+        "y": 0.0,
+        "z": 10.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-007",
@@ -84,7 +180,22 @@
       "team": "Content Factory",
       "model_tier": "Local CPU/GPU (0-Token)",
       "status": "ACTIVE",
-      "task": "Zoom/crop, cân màu EQ, tốc độ 1.02x, xóa metadata (-map_metadata -1) tạo chữ ký file mới."
+      "task": "Zoom/crop, cân màu EQ, tốc độ 1.02x, xóa metadata (-map_metadata -1) tạo chữ ký file mới.",
+      "employee_code": "NV-AI-019",
+      "display_name": "Nhật Minh",
+      "job_title": "Chuyên viên Biến đổi FFmpeg Chống trùng lặp",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-008",
@@ -93,7 +204,22 @@
       "team": "Content Factory",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao."
+      "task": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao.",
+      "employee_code": "NV-AI-020",
+      "display_name": "Yến Nhi",
+      "job_title": "Chuyên viên Hook 3 giây & Thiết kế Thumbnail",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-009",
@@ -102,7 +228,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Điều phối lịch đăng hàng loạt trên FB Reels, YT Shorts, Threads và X kéo Traffic về NextAI."
+      "task": "Điều phối lịch đăng hàng loạt trên FB Reels, YT Shorts, Threads và X kéo Traffic về NextAI.",
+      "employee_code": "NV-AI-021",
+      "display_name": "Hữu Phước",
+      "job_title": "Trưởng nhóm Ma trận 4 Kênh & Traffic Routing",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-010",
@@ -111,7 +252,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA."
+      "task": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA.",
+      "employee_code": "NV-AI-022",
+      "display_name": "Thu Trang",
+      "job_title": "Vận hành Ma trận Facebook Pages & Reels",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-011",
@@ -120,7 +276,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube."
+      "task": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube.",
+      "employee_code": "NV-AI-023",
+      "display_name": "Quang Vinh",
+      "job_title": "Vận hành Dàn kênh YouTube Shorts/Long",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 13.6,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-012",
@@ -129,7 +300,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận."
+      "task": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận.",
+      "employee_code": "NV-AI-024",
+      "display_name": "Diễm Quỳnh",
+      "job_title": "Biên tập chuỗi bài Threads & X",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.0,
+        "y": 0.0,
+        "z": 12.2,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-013",
@@ -138,7 +324,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt."
+      "task": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt.",
+      "employee_code": "NV-AI-025",
+      "display_name": "Anh Khoa",
+      "job_title": "Kiểm soát An toàn Tài khoản, Proxy & Antidetect",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-014",
@@ -147,7 +348,22 @@
       "team": "Phân Phối Đa Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Gắn UTM chuẩn để đo hiệu quả chuyển đổi về Web Portal, App và Affiliate."
+      "task": "Gắn UTM chuẩn để đo hiệu quả chuyển đổi về Web Portal, App và Affiliate.",
+      "employee_code": "NV-AI-026",
+      "display_name": "Kim Ngân",
+      "job_title": "Tối ưu Đường dẫn CTA & UTM Tracking",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-015",
@@ -156,7 +372,22 @@
       "team": "Performance & ASO",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Tối ưu hóa chi phí thu hút người dùng (CAC/CPI) trên Meta, Google, TikTok Ads."
+      "task": "Tối ưu hóa chi phí thu hút người dùng (CAC/CPI) trên Meta, Google, TikTok Ads.",
+      "employee_code": "NV-AI-027",
+      "display_name": "Trung Hiếu",
+      "job_title": "Trưởng nhóm Quảng cáo Hiệu suất & Tăng trưởng",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tối ưu hóa chi phí thu hút người dùng (CAC/CPI) trên Meta, Google, TikTok Ads.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-016",
@@ -165,7 +396,22 @@
       "team": "Performance & ASO",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Theo dõi ROAS/CTR, phát hiện quảng cáo kém hiệu quả để đề xuất tắt/nhân nhóm."
+      "task": "Theo dõi ROAS/CTR, phát hiện quảng cáo kém hiệu quả để đề xuất tắt/nhân nhóm.",
+      "employee_code": "NV-AI-028",
+      "display_name": "Mai Phương",
+      "job_title": "Chuyên viên Quảng cáo Meta Ads",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-017",
@@ -174,7 +420,22 @@
       "team": "Performance & ASO",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI."
+      "task": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI.",
+      "employee_code": "NV-AI-029",
+      "display_name": "Hải Đăng",
+      "job_title": "Chuyên viên Google Ads & App Campaigns",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 13.6,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-018",
@@ -183,7 +444,22 @@
       "team": "Performance & ASO",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution."
+      "task": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution.",
+      "employee_code": "NV-AI-030",
+      "display_name": "Tường Vi",
+      "job_title": "Chuyên viên SEO Website & Blog",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.0,
+        "y": 0.0,
+        "z": 14.4,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-019",
@@ -192,7 +468,22 @@
       "team": "Performance & ASO",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI."
+      "task": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI.",
+      "employee_code": "NV-AI-031",
+      "display_name": "Tấn Phát",
+      "job_title": "Chuyên viên ASO Cửa hàng Ứng dụng",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-020",
@@ -201,7 +492,22 @@
       "team": "Performance & ASO",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead."
+      "task": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead.",
+      "employee_code": "NV-AI-032",
+      "display_name": "Bích Ngọc",
+      "job_title": "Chuyên viên Tối ưu Tỷ lệ Chuyển đổi (CRO)",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-021",
@@ -210,7 +516,22 @@
       "team": "Creative Studio",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Bảo đảm 100% hình ảnh, video, thông điệp nhất quán theo chuẩn thương hiệu NextAI."
+      "task": "Bảo đảm 100% hình ảnh, video, thông điệp nhất quán theo chuẩn thương hiệu NextAI.",
+      "employee_code": "NV-AI-033",
+      "display_name": "Thành Đạt",
+      "job_title": "Trưởng nhóm Sáng tạo & Nhận diện Thương hiệu",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-022",
@@ -219,7 +540,22 @@
       "team": "Creative Studio",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch."
+      "task": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch.",
+      "employee_code": "NV-AI-034",
+      "display_name": "Như Quỳnh",
+      "job_title": "Nhân viên Thiết kế Đồ họa & Banner",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-023",
@@ -228,7 +564,22 @@
       "team": "Creative Studio",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Viết kịch bản 30–60 giây tối ưu giữ chân 3 giây đầu cho từng ngách nội dung."
+      "task": "Viết kịch bản 30–60 giây tối ưu giữ chân 3 giây đầu cho từng ngách nội dung.",
+      "employee_code": "NV-AI-035",
+      "display_name": "Xuân Trường",
+      "job_title": "Biên kịch Video ngắn & Hook Viral",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 13.6,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-024",
@@ -237,7 +588,22 @@
       "team": "Creative Studio",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI."
+      "task": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI.",
+      "employee_code": "NV-AI-036",
+      "display_name": "Ngọc Ánh",
+      "job_title": "Biên tập viên Giọng điệu Thương hiệu",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.0,
+        "y": 0.0,
+        "z": 16.6,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-025",
@@ -246,7 +612,22 @@
       "team": "Creative Studio",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường."
+      "task": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường.",
+      "employee_code": "NV-AI-037",
+      "display_name": "Công Minh",
+      "job_title": "Chuyên viên Phân tích Quảng cáo Đối thủ",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-026",
@@ -255,7 +636,22 @@
       "team": "Affiliate & Cộng Đồng",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết."
+      "task": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết.",
+      "employee_code": "NV-AI-038",
+      "display_name": "Thanh Thảo",
+      "job_title": "Trưởng nhóm KOL/KOC & Affiliate Marketing",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-027",
@@ -264,7 +660,22 @@
       "team": "Affiliate & Cộng Đồng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video."
+      "task": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video.",
+      "employee_code": "NV-AI-039",
+      "display_name": "Hoài Nam",
+      "job_title": "Chuyên viên Ghép Link Affiliate theo Ngữ cảnh",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-028",
@@ -273,7 +684,22 @@
       "team": "Affiliate & Cộng Đồng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Lập danh sách KOC tiềm năng, soạn đề nghị hợp tác và theo dõi KPI bài đăng."
+      "task": "Lập danh sách KOC tiềm năng, soạn đề nghị hợp tác và theo dõi KPI bài đăng.",
+      "employee_code": "NV-AI-040",
+      "display_name": "Quỳnh Anh",
+      "job_title": "Chuyên viên Kết nối KOL/KOC",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-029",
@@ -282,7 +708,22 @@
       "team": "Affiliate & Cộng Đồng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem."
+      "task": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem.",
+      "employee_code": "NV-AI-041",
+      "display_name": "Đình Phong",
+      "job_title": "Chuyên viên Seeding & Nuôi dưỡng Cộng đồng",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 13.6,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-030",
@@ -291,7 +732,22 @@
       "team": "Affiliate & Cộng Đồng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Lọc khách hàng tiềm năng B2B/B2C và phát phiếu Handoff CT-02 sang Phòng Kinh doanh."
+      "task": "Lọc khách hàng tiềm năng B2B/B2C và phát phiếu Handoff CT-02 sang Phòng Kinh doanh.",
+      "employee_code": "NV-AI-042",
+      "display_name": "Linh Chi",
+      "job_title": "Chuyên viên Bàn giao Lead cho Phòng Kinh doanh",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.0,
+        "y": 0.0,
+        "z": 18.8,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-031",
@@ -300,7 +756,22 @@
       "team": "Analytics & Global Growth",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao."
+      "task": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao.",
+      "employee_code": "NV-AI-043",
+      "display_name": "Việt Hoàng",
+      "job_title": "Trưởng nhóm Thử nghiệm Tăng trưởng & Mở rộng Quốc tế",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 4.0,
+        "y": 0.0,
+        "z": 21.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-032",
@@ -309,7 +780,22 @@
       "team": "Analytics & Global Growth",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần."
+      "task": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần.",
+      "employee_code": "NV-AI-044",
+      "display_name": "Minh Thư",
+      "job_title": "Chuyên viên Nhân bản Đa ngôn ngữ (EN/JP/ES/DE)",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 21.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-033",
@@ -318,7 +804,22 @@
       "team": "Analytics & Global Growth",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing."
+      "task": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing.",
+      "employee_code": "NV-AI-045",
+      "display_name": "Bảo Long",
+      "job_title": "Chuyên viên Đo lường Phễu & Báo cáo KPI",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 21.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     },
     {
       "id": "MKT-AG-034",
@@ -327,8 +828,23 @@
       "team": "Analytics & Global Growth",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung."
+      "task": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung.",
+      "employee_code": "NV-AI-046",
+      "display_name": "Hồng Nhung",
+      "job_title": "Chuyên viên Chưng cất Kịch bản Thắng & Lỗi Marketing",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#06b6d4",
+      "work_status": "WORKING",
+      "current_task": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 21.0,
+        "zone": "Phòng Marketing (34+)"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }

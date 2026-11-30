@@ -2,12 +2,20 @@
   "name": "nextai-group-corporation",
   "scripts": {
     "portal": {
-      "command": "python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/web_portal_server.py --no-browser",
-      "description": "Khởi chạy Web Portal Điều Hành Chủ Tịch NextAI (Live API + Can thiệp Đa kênh)"
+      "command": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run start",
+      "description": "Khởi chạy Web Portal Next.js + Node.js + MySQL (Production trên cổng :3000, sẵn sàng Cloudflare Tunnel)"
+    },
+    "portal-dev": {
+      "command": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run dev",
+      "description": "Khởi chạy Web Portal Next.js ở chế độ Development (Hot Reload)"
+    },
+    "db-init": {
+      "command": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run db:init",
+      "description": "Khởi tạo 12 bảng MySQL Database schema (nextai_corp)"
     },
     "sync-all": {
       "command": "python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/corporate_engine.py",
-      "description": "Đồng bộ toàn bộ 9 Orchestrator phòng ban, chạy Kiểm toán Ban Giám sát & cập nhật Báo cáo Chủ tịch"
+      "description": "Đồng bộ toàn bộ 10 Orchestrators (gồm Phòng Nhân sự), Kiểm toán Ban Giám sát & Báo cáo Chủ tịch"
     },
     "marketing-run": {
       "command": "python \"TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/SOURCE/scripts/one_company_34_agents_runner.py\"",

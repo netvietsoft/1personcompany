@@ -1,0 +1,21 @@
+{
+  "department_id": "orch-nhan-su",
+  "updated_at": "2026-11-30 11:46:43",
+  "tools": [
+    {
+      "name": "Master HR Agent Roster Registry",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/SAN-PHAM/HR_AGENT_ROSTER_MASTER.json",
+      "type": "HR_MASTER_DB"
+    },
+    {
+      "name": "Web Portal HR Control & Action Module",
+      "path": "00-BAO-CAO-CHU-TICH/web-portal/src/app/api/hr/roster/route.ts",
+      "type": "API"
+    }
+  ],
+  "skills": [
+    "hr-agent-naming-and-titles",
+    "workforce-action-tracking",
+    "virtual-office-seating"
+  ]
+}

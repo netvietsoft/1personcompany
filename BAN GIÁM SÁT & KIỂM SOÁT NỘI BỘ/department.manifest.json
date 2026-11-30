@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-ban-giam-sat",
   "code": "BGS",
   "name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
@@ -14,6 +14,12 @@
   "forbidden": [
     "Tuyệt đối KHÔNG trực tiếp làm thay sản xuất nội dung/code của các phòng để bảo toàn tính độc lập kiểm toán (ERR-007)."
   ],
+  "office_3d_zone": {
+    "x": 0,
+    "z": -16,
+    "color": "#ef4444",
+    "label": "Ban Giám Sát"
+  },
   "orchestrator": {
     "name": "Independent Audit Orchestrator (Ban Giám sát & Kiểm soát nội bộ)",
     "model_tier": "Opus / Pro (Khác hãng với Worker)",
@@ -30,7 +36,22 @@
       "team": "Kiểm toán Độc lập",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Điều hành kiểm toán định kỳ và đột xuất theo lệnh Chủ tịch; phát cảnh báo đỏ trực tiếp lên Web Portal."
+      "task": "Điều hành kiểm toán định kỳ và đột xuất theo lệnh Chủ tịch; phát cảnh báo đỏ trực tiếp lên Web Portal.",
+      "employee_code": "NV-AI-005",
+      "display_name": "Hoàng Nam",
+      "job_title": "Trưởng Ban Giám Sát & Kiểm Soát Nội Bộ",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ef4444",
+      "work_status": "WORKING",
+      "current_task": "Điều hành kiểm toán định kỳ và đột xuất theo lệnh Chủ tịch; phát cảnh báo đỏ trực tiếp lên Web Portal.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -3.6,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Ban Giám Sát"
+      }
     },
     {
       "id": "BGS-AG-002",
@@ -39,7 +60,22 @@
       "team": "Kiểm soát Tuân thủ",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Quét toàn bộ mã nguồn/HTML chặn rò rỉ brand cũ và Live Key khi chưa có duyệt Escalation."
+      "task": "Quét toàn bộ mã nguồn/HTML chặn rò rỉ brand cũ và Live Key khi chưa có duyệt Escalation.",
+      "employee_code": "NV-AI-006",
+      "display_name": "Thảo Vy",
+      "job_title": "Thanh tra Rò rỉ Thương hiệu & Live AdMob Keys",
+      "level": "Senior Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ef4444",
+      "work_status": "WORKING",
+      "current_task": "Quét toàn bộ mã nguồn/HTML chặn rò rỉ brand cũ và Live Key khi chưa có duyệt Escalation.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -1.2,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Ban Giám Sát"
+      }
     },
     {
       "id": "BGS-AG-003",
@@ -48,7 +84,22 @@
       "team": "Kiểm soát Quy trình",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Đối chiếu số liệu thực tế công cụ/KPI/ADB; đánh FAIL mọi báo cáo PASS giả tạo."
+      "task": "Đối chiếu số liệu thực tế công cụ/KPI/ADB; đánh FAIL mọi báo cáo PASS giả tạo.",
+      "employee_code": "NV-AI-007",
+      "display_name": "Quốc Bảo",
+      "job_title": "Thanh tra Chống Báo cáo Ảo & Sức khỏe Công cụ",
+      "level": "Senior Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ef4444",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 1.2,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Ban Giám Sát"
+      }
     },
     {
       "id": "BGS-AG-004",
@@ -57,7 +108,22 @@
       "team": "Kiểm soát Tài chính",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Kiểm tra phân quyền đề nghị–đối chiếu–duyệt–chi để tránh một phòng tự duyệt toàn chuỗi."
+      "task": "Kiểm tra phân quyền đề nghị–đối chiếu–duyệt–chi để tránh một phòng tự duyệt toàn chuỗi.",
+      "employee_code": "NV-AI-008",
+      "display_name": "Khánh Linh",
+      "job_title": "Kiểm toán Đối soát Chi tiêu 4 Bước",
+      "level": "Senior Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ef4444",
+      "work_status": "WORKING",
+      "current_task": "Kiểm tra phân quyền đề nghị–đối chiếu–duyệt–chi để tránh một phòng tự duyệt toàn chuỗi.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 3.6,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Ban Giám Sát"
+      }
     },
     {
       "id": "BGS-AG-005",
@@ -66,8 +132,23 @@
       "team": "Tri thức Rủi ro",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Ghi nhận nguyên nhân gốc & guardrail vào 02-CHUNG-CAT-LOI/ để phòng ngừa vĩnh viễn."
+      "task": "Ghi nhận nguyên nhân gốc & guardrail vào 02-CHUNG-CAT-LOI/ để phòng ngừa vĩnh viễn.",
+      "employee_code": "NV-AI-009",
+      "display_name": "Gia Huy",
+      "job_title": "Chuyên viên Chưng cất Lỗi Hệ thống",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ef4444",
+      "work_status": "WORKING",
+      "current_task": "Ghi nhận nguyên nhân gốc & guardrail vào 02-CHUNG-CAT-LOI/ để phòng ngừa vĩnh viễn.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -3.6,
+        "y": 0.0,
+        "z": -13.8,
+        "zone": "Ban Giám Sát"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }

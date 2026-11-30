@@ -1,0 +1,44 @@
+import path from "path";
+import { NextResponse } from "next/server";
+import { probeMySql } from "@/lib/db";
+import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const root = getGroupRoot();
+    const dbStatus = await probeMySql();
+    const executiveReport = getExecutiveReport();
+    const companyConfig = getCompanyConfig();
+    const groupResources = readJsonSafe(
+      path.join(root, "00-TAI-NGUYEN-TAP-DOAN", "TAI-NGUYEN", "group_resources.json"),
+      {}
+    );
+    const presets = readJsonSafe<Record<string, any>>(
+      path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "04-MAU-NHAN-BAN-CONG-TY", "industry_presets.json"),
+      { presets: {} }
+    );
+    const agents = getAllAgentsMaster();
+    const actionSummary = {
+      total: agents.length,
+      working: agents.filter((a) => a.work_status === "WORKING").length,
+      idle: agents.filter((a) => a.work_status === "IDLE").length,
+      on_break: agents.filter((a) => a.work_status === "ON_BREAK").length,
+      offline: agents.filter((a) => a.work_status === "OFFLINE").length,
+      paused: agents.filter((a) => a.work_status === "PAUSED" || a.status === "PAUSED").length,
+    };
+
+    return NextResponse.json({
+      ok: true,
+      db_status: dbStatus,
+      executive_report: executiveReport,
+      company_config: companyConfig,
+      group_resources: groupResources,
+      industry_presets: presets.presets || {},
+      workforce_action: actionSummary,
+    });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+  }
+}

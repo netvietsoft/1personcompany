@@ -238,6 +238,34 @@ DEPARTMENT_SPECS: Dict[str, Dict[str, Any]] = {
             {"id": "TCKT-DEL-01", "name": "Báo cáo Kiểm soát Ngân sách & Dòng tiền Phòng Tài chính", "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN/BAO-CAO/department_report.json", "status": "LIVE"},
         ],
     },
+    "orch-nhan-su": {
+        "orchestrator_name": "CHRO HR & AI Workforce Orchestrator (Phòng Nhân sự)",
+        "model_tier": "Opus / Pro",
+        "mission": "Kiểm soát toàn bộ nhân sự AI Agent và hồ sơ biên chế toàn Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, giám sát trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và phân bổ vị trí bàn làm việc Văn phòng 3D ảo.",
+        "owns": ["TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/"],
+        "forbidden": ["Không tự ý sửa mã nguồn kỹ thuật của Khối SP&CN hay chiến dịch Marketing; chỉ cấp/điều chỉnh danh bạ, tên gọi, chức vụ và trạng thái làm việc của nhân sự."],
+        "agents": [
+            {"id": "NS-AG-001", "name": "CHRO_People_Orchestrator", "role": "Giám đốc Nhân sự AI (CHRO Orchestrator)", "team": "Ban Lãnh Đạo Nhân Sự", "model_tier": "Opus / Pro", "status": "ACTIVE", "task": "Quản trị tổng thể cơ cấu nhân sự AI toàn Tập đoàn (không giới hạn số lượng) và báo cáo biến động biên chế lên CEO/Chủ tịch."},
+            {"id": "NS-AG-002", "name": "Agent_Naming_And_Title_Registrar", "role": "Chuyên viên Đặt tên Nhân sự & Bổ nhiệm Chức vụ Agent", "team": "Danh Bạ & Chức Danh", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, chuẩn hóa chức vụ/cấp bậc và đồng bộ sổ bộ HR_AGENT_ROSTER_MASTER.json."},
+            {"id": "NS-AG-003", "name": "Workforce_Action_Attendance_Monitor", "role": "Chuyên viên Giám sát Action (Đang làm việc / Nghỉ)", "team": "Giám Sát Hoạt Động", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Theo dõi trạng thái thời gian thực (WORKING / IDLE / ON_BREAK / OFFLINE / PAUSED) của toàn bộ nhân sự AI trên Web Portal & MySQL DB."},
+            {"id": "NS-AG-004", "name": "Virtual_3D_Office_Seating_Planner", "role": "Chuyên viên Quy hoạch Văn phòng 3D Ảo & Sơ đồ Bàn", "team": "Trải Nghiệm & 3D Office", "model_tier": "Haiku / Flash", "status": "ACTIVE", "task": "Phân bổ tọa độ bàn làm việc 3D (desk_x/y/z), khu vực phòng ban và nhận diện avatar cho từng nhân sự trong Văn phòng 3D ảo."},
+            {"id": "NS-AG-005", "name": "AI_Talent_Onboarding_And_Transfer_Bot", "role": "Chuyên viên Tuyển dụng, Điều chuyển & Đào tạo Agent", "team": "Tuyển Dụng & Onboarding", "model_tier": "Haiku / Flash", "status": "ACTIVE", "task": "Tiếp nhận đề xuất tuyển mới Agent từ các phòng, nạp Hiến pháp/Kho lỗi cho Agent mới và thực hiện điều chuyển liên phòng."},
+            {"id": "NS-AG-006", "name": "Performance_KPI_Review_HR_Analyst", "role": "Chuyên viên Đánh giá Hiệu suất Nhân sự AI", "team": "Đánh Giá Hiệu Suất", "model_tier": "Haiku / Flash", "status": "ACTIVE", "task": "Tổng hợp hiệu suất làm việc/thời gian nghỉ của từng nhân sự AI để đề xuất Chủ tịch tối ưu hoặc tinh gọn."},
+        ],
+        "kpis": [
+            {"id": "NS-KPI-01", "name": "Tỷ lệ Nhân sự AI toàn Tập đoàn có đủ Mã NV, Tên nhân sự, Chức vụ & Vị trí 3D", "target": 100, "current": 100, "unit": "%", "status": "ON_TRACK"},
+            {"id": "NS-KPI-02", "name": "Độ chính xác cập nhật trạng thái Action (Làm việc / Nghỉ) lên Web Portal & MySQL", "target": 100, "current": 98, "unit": "%", "status": "ON_TRACK"},
+            {"id": "NS-KPI-03", "name": "Thời gian onboarding tuyển mới / điều chuyển AI Agent xuống phòng (<5 phút, % đạt chuẩn)", "target": 100, "current": 95, "unit": "%", "status": "ON_TRACK"},
+        ],
+        "tools": [
+            {"name": "Master HR Agent Roster Registry", "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/SAN-PHAM/HR_AGENT_ROSTER_MASTER.json", "type": "HR_MASTER_DB"},
+            {"name": "Web Portal HR Control & Action Module", "path": "00-BAO-CAO-CHU-TICH/web-portal/src/app/api/hr/roster/route.ts", "type": "API"},
+        ],
+        "skills": ["hr-agent-naming-and-titles", "workforce-action-tracking", "virtual-office-seating"],
+        "deliverables": [
+            {"id": "NS-DEL-01", "name": "Sổ Bộ Nhân Sự AI Toàn Tập Đoàn (Mã NV, Tên, Chức vụ, Trạng thái, Tọa độ 3D)", "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/SAN-PHAM/HR_AGENT_ROSTER_MASTER.json", "status": "LIVE"},
+        ],
+    },
     "orch-san-pham-cong-nghe": {
         "orchestrator_name": "CTO Product & Tech Orchestrator (Khối Sản phẩm & Công nghệ)",
         "model_tier": "Opus / Pro",
@@ -278,15 +306,14 @@ DEPARTMENT_SPECS: Dict[str, Dict[str, Any]] = {
     "orch-van-hanh-ho-tro": {
         "orchestrator_name": "COO Operations & Support Orchestrator (Khối Vận hành & Hỗ trợ)",
         "model_tier": "Sonnet / Pro",
-        "mission": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Phòng Nhân sự - Hành chính (bao gồm hồ sơ AI Agents & tuyển dụng khi mở rộng), Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ.",
+        "mission": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ (mảng Nhân sự đã tách độc lập về PHÒNG NHÂN SỰ theo CT-08).",
         "owns": ["TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ/"],
-        "forbidden": ["Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN hoặc tự phê duyệt chi ngân sách."],
+        "forbidden": ["Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN, không tự phê duyệt chi ngân sách, và không tự đặt tên/bổ nhiệm chức vụ Agent thay Phòng Nhân sự."],
         "agents": [
-            {"id": "VHHT-AG-001", "name": "COO_Operations_Orchestrator", "role": "Giám đốc Vận hành AI (COO Orchestrator)", "team": "Ban Lãnh Đạo COO", "model_tier": "Opus / Pro", "status": "ACTIVE", "task": "Bảo đảm 4 mảng Triển khai, Nhân sự-Hành chính, CSKH và Pháp chế vận hành đồng bộ không đứt gãy."},
+            {"id": "VHHT-AG-001", "name": "COO_Operations_Orchestrator", "role": "Giám đốc Vận hành AI (COO Orchestrator)", "team": "Ban Lãnh Đạo COO", "model_tier": "Opus / Pro", "status": "ACTIVE", "task": "Bảo đảm 3 mảng Triển khai, CSKH và Pháp chế vận hành đồng bộ không đứt gãy."},
             {"id": "VHHT-AG-002", "name": "Client_Delivery_SOP_Lead", "role": "Trưởng bộ phận Triển khai & Chuẩn hóa Quy trình", "team": "01-Triển khai & Quy trình", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Triển khai gói Công ty 1 Người cho khách hàng (nhận từ CT-03) và đóng gói quy trình hiệu quả vào 03-CHUNG-CAT-QUY-TRINH/."},
-            {"id": "VHHT-AG-003", "name": "HR_Admin_Agent_Registry_Manager", "role": "Trưởng phòng Nhân sự - Hành chính & Danh bạ AI Agents", "team": "Phòng Nhân sự - Hành chính", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Quản trị hồ sơ nhân sự con người (khi mở rộng 16→50 người) tách bạch hoàn toàn với hồ sơ onboarding AI Agents."},
-            {"id": "VHHT-AG-004", "name": "Customer_Success_Support_Bot", "role": "Trưởng phòng Chăm sóc Khách hàng (CSKH)", "team": "02-Chăm sóc khách hàng", "model_tier": "Haiku / Flash", "status": "ACTIVE", "task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN."},
-            {"id": "VHHT-AG-005", "name": "Legal_IP_Compliance_Counsel", "role": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ", "team": "03-Pháp chế & SHTT", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Rà soát hợp đồng B2B, chính sách bản quyền nội dung, Google Play / AdMob / AdSense policy."},
+            {"id": "VHHT-AG-003", "name": "Customer_Success_Support_Bot", "role": "Trưởng phòng Chăm sóc Khách hàng (CSKH)", "team": "02-Chăm sóc khách hàng", "model_tier": "Haiku / Flash", "status": "ACTIVE", "task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN."},
+            {"id": "VHHT-AG-004", "name": "Legal_IP_Compliance_Counsel", "role": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ", "team": "03-Pháp chế & SHTT", "model_tier": "Sonnet / Standard", "status": "ACTIVE", "task": "Rà soát hợp đồng B2B, chính sách bản quyền nội dung, Google Play / AdMob / AdSense policy."},
         ],
         "kpis": [
             {"id": "VHHT-KPI-01", "name": "Tỷ lệ quy trình trọng yếu của Tập đoàn được chuẩn hóa thành SOP tái sử dụng", "target": 100, "current": 88, "unit": "%", "status": "ON_TRACK"},
@@ -358,6 +385,86 @@ def build_department_agents_md(dept: Dict[str, Any], spec: Dict[str, Any]) -> st
 """
 
 
+ZONE_LAYOUT_3D: Dict[str, Dict[str, Any]] = {
+    "orch-vp-chu-tich":        {"x": -18, "z": -16, "color": "#f59e0b", "label": "Văn Phòng Chủ Tịch"},
+    "orch-ban-giam-sat":       {"x": 0,   "z": -16, "color": "#ef4444", "label": "Ban Giám Sát"},
+    "orch-ceo":                {"x": 18,  "z": -16, "color": "#38bdf8", "label": "Tổng Giám Đốc (CEO)"},
+    "orch-nhan-su":            {"x": -18, "z": -4,  "color": "#ec4899", "label": "Phòng Nhân Sự"},
+    "orch-tai-chinh":          {"x": 0,   "z": -4,  "color": "#10b981", "label": "Tài Chính - Kế Toán"},
+    "orch-kinh-doanh":         {"x": 18,  "z": -4,  "color": "#f97316", "label": "Phòng Kinh Doanh"},
+    "orch-san-pham-cong-nghe": {"x": -14, "z": 10,  "color": "#6366f1", "label": "Khối SP & Công Nghệ"},
+    "orch-marketing":          {"x": 10,  "z": 10,  "color": "#06b6d4", "label": "Phòng Marketing (34+)"},
+    "orch-van-hanh-ho-tro":    {"x": -14, "z": 24,  "color": "#14b8a6", "label": "Khối Vận Hành"},
+    "orch-dau-tu-du-an":       {"x": 10,  "z": 24,  "color": "#a855f7", "label": "Ban Đầu Tư & 10x"},
+}
+
+HR_NAME_POOL = [
+    "Minh Quân", "Bảo Ngọc", "Tuấn Kiệt", "Lan Anh", "Hoàng Nam", "Thảo Vy",
+    "Quốc Bảo", "Khánh Linh", "Gia Huy", "Ngọc Hân", "Đức Anh", "Phương Linh",
+    "Thanh Tùng", "Mỹ Duyên", "Trọng Nghĩa", "Hà My", "Văn Khải", "Thùy Dung",
+    "Nhật Minh", "Yến Nhi", "Hữu Phước", "Thu Trang", "Quang Vinh", "Diễm Quỳnh",
+    "Anh Khoa", "Kim Ngân", "Trung Hiếu", "Mai Phương", "Hải Đăng", "Tường Vi",
+    "Tấn Phát", "Bích Ngọc", "Thành Đạt", "Như Quỳnh", "Xuân Trường", "Ngọc Ánh",
+    "Công Minh", "Thanh Thảo", "Hoài Nam", "Quỳnh Anh", "Đình Phong", "Linh Chi",
+    "Việt Hoàng", "Minh Thư", "Bảo Long", "Hồng Nhung", "Thế Hiển", "Trâm Anh",
+    "Phúc Khang", "Cẩm Tú", "Mạnh Hùng", "Ánh Tuyết", "Thái Sơn", "Khả Hân",
+    "Tiến Dũng", "Hương Giang", "Chí Kiên", "Diệu Linh", "Huy Hoàng", "Thanh Hà",
+    "Nam Khánh", "Bích Trâm", "Quốc Thịnh", "Ngọc Mai", "Đình Khôi", "Vân Anh",
+    "Sơn Tùng", "Hoàng Yến", "Kiên Cường", "Thảo Nguyên", "Đức Trọng", "Minh Châu",
+    "Anh Tuấn", "Kim Oanh", "Tuấn Anh", "Hải Yến", "Hoàng Phúc", "Phương Anh",
+    "Gia Bảo", "Trúc Linh", "Minh Khôi", "Lan Phương", "Đăng Khoa", "Thủy Tiên",
+]
+
+
+def _infer_level(role: str, idx: int) -> str:
+    low = role.lower()
+    if idx == 0 or any(k in low for k in ("ceo", "cmo", "cfo", "cto", "coo", "chro", "trưởng ban", "giám đốc", "chánh văn phòng")):
+        return "C-Level / Director"
+    if any(k in low for k in ("trưởng phòng", "trưởng nhóm", "trưởng bộ phận", "lead")):
+        return "Manager / Lead"
+    if any(k in low for k in ("kỹ sư", "kiến trúc sư", "thanh tra", "kiểm toán", "kế toán trưởng", "pháp chế")):
+        return "Senior Specialist"
+    return "Specialist"
+
+
+def enrich_agents_with_hr_profile(dept_id: str, agents: List[Dict[str, Any]], start_emp_num: int) -> List[Dict[str, Any]]:
+    zone = ZONE_LAYOUT_3D.get(dept_id, {"x": 0, "z": 0, "color": "#38bdf8", "label": dept_id})
+    cols = 6 if len(agents) > 12 else 4
+    enriched: List[Dict[str, Any]] = []
+    for idx, raw in enumerate(agents):
+        a = dict(raw)
+        emp_num = start_emp_num + idx
+        hr_name = HR_NAME_POOL[(emp_num - 1) % len(HR_NAME_POOL)]
+        a.setdefault("employee_code", f"NV-AI-{emp_num:03d}")
+        a.setdefault("display_name", f"{hr_name}")
+        a.setdefault("job_title", a.get("role", "Chuyên viên AI"))
+        a.setdefault("level", _infer_level(a["job_title"], idx))
+        a.setdefault("managed_by_hr", "orch-nhan-su")
+        a.setdefault("avatar_color", zone["color"])
+        # Realistic initial Action status mix so Action & 3D Office show live working vs resting staff
+        if a.get("status") == "PAUSED":
+            default_ws = "PAUSED"
+        elif idx == 0 or emp_num % 7 not in (0, 5):
+            default_ws = "WORKING"
+        elif emp_num % 7 == 5:
+            default_ws = "IDLE"
+        else:
+            default_ws = "ON_BREAK"
+        a.setdefault("work_status", default_ws)
+        a.setdefault("current_task", a.get("task", "Đang sẵn sàng nhận nhiệm vụ") if default_ws == "WORKING" else ("Đang nghỉ giữa ca theo lịch tiết kiệm token" if default_ws == "ON_BREAK" else "Đang chờ đầu việc mới từ Orchestrator"))
+        a.setdefault("last_action_at", NOW_STR)
+        col = idx % cols
+        row = idx // cols
+        a["desk_position"] = {
+            "x": round(zone["x"] + (col - (cols - 1) / 2.0) * 2.4, 2),
+            "y": 0.0,
+            "z": round(zone["z"] + row * 2.2, 2),
+            "zone": zone["label"],
+        }
+        enriched.append(a)
+    return enriched
+
+
 def seed_all(force: bool = True) -> None:
     cfg = load_json(CONFIG_PATH)
     group_res = load_json(GROUP_RES_PATH)
@@ -370,17 +477,22 @@ def seed_all(force: bool = True) -> None:
     if corp_tools_py.exists() and mkt_tools_py.parent.exists():
         shutil.copy2(corp_tools_py, mkt_tools_py)
 
+    emp_counter = 1
     for dept in cfg.get("departments_registry", []):
         dept_id = dept["id"]
         spec = DEPARTMENT_SPECS[dept_id]
         dept_dir = GROUP_ROOT / dept["path"]
+        enriched_agents = enrich_agents_with_hr_profile(dept_id, spec["agents"], emp_counter)
+        emp_counter += len(enriched_agents)
 
         for sf in ("TAI-NGUYEN", "TOOLS", "YEU-CAU", "KPI", "SAN-PHAM", "BAO-CAO", "PHAN-BIEN", "LAM-LAI"):
             (dept_dir / sf).mkdir(parents=True, exist_ok=True)
 
+        zone = ZONE_LAYOUT_3D.get(dept_id, {"x": 0, "z": 0, "color": "#38bdf8", "label": dept["name"]})
+
         # 1. department.manifest.json
         manifest = {
-            "schema_version": "5.0.0",
+            "schema_version": "5.1.0",
             "id": dept_id,
             "code": dept["code"],
             "name": dept["name"],
@@ -391,6 +503,7 @@ def seed_all(force: bool = True) -> None:
             "mission": spec["mission"],
             "owns": spec["owns"],
             "forbidden": spec["forbidden"],
+            "office_3d_zone": zone,
             "orchestrator": {
                 "name": spec["orchestrator_name"],
                 "model_tier": spec["model_tier"],
@@ -399,7 +512,7 @@ def seed_all(force: bool = True) -> None:
                 "agent_limit": None,
                 "agent_limit_label": "KHÔNG GIỚI HẠN",
             },
-            "agents": spec["agents"],
+            "agents": enriched_agents,
             "updated_at": NOW_STR,
         }
         save_json(dept_dir / "department.manifest.json", manifest, force=force)

@@ -43,8 +43,8 @@ def preview_blueprint(
     src_cfg = load_json(SOURCE_CONFIG_PATH)
     preset = presets.get(preset_key, presets["tech_media_ai"])
     dept_ids = selected_departments or preset["departments"]
-    # Always guarantee Chairman Office & Independent Audit exist for governance safety
-    for required_id in ("orch-vp-chu-tich", "orch-ban-giam-sat", "orch-ceo"):
+    # Always guarantee Chairman Office, Independent Audit, CEO & HR exist for governance safety
+    for required_id in ("orch-vp-chu-tich", "orch-ban-giam-sat", "orch-ceo", "orch-nhan-su"):
         if required_id not in dept_ids:
             dept_ids = [required_id] + dept_ids
 
@@ -91,19 +91,20 @@ def generate_company_instance(
         raise ValueError("Thư mục đích không được trùng với thư mục gốc Tập đoàn mẫu.")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy distilled knowledge & corporate tools/portal
+    # 1. Copy distilled knowledge & corporate tools/portal (excluding heavy build artifacts)
     copy_pairs = [
         ("00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI", "00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI"),
         ("00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH", "00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH"),
         ("00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY", "00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY"),
         ("00-TAI-NGUYEN-TAP-DOAN", "00-TAI-NGUYEN-TAP-DOAN"),
-        ("00-BAO-CAO-CHU-TICH/portal", "00-BAO-CAO-CHU-TICH/portal"),
+        ("00-BAO-CAO-CHU-TICH/web-portal", "00-BAO-CAO-CHU-TICH/web-portal"),
     ]
+    ignore_fn = shutil.ignore_patterns("node_modules", ".next", "__pycache__", ".env.local")
     for rel_src, rel_dst in copy_pairs:
         src = GROUP_ROOT / rel_src
         dst = output_dir / rel_dst
         if src.exists():
-            shutil.copytree(src, dst, dirs_exist_ok=True)
+            shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore_fn)
 
     # 2. Write customized company.config.json & vision
     src_cfg = load_json(SOURCE_CONFIG_PATH)
@@ -173,6 +174,8 @@ def generate_company_instance(
         ".clinerules",
         "paseo.json",
         "MO_WEB_PORTAL_CHU_TICH.bat",
+        "BAT_MYSQL_DOCKER.bat",
+        "BAT_CLOUDFLARE_TUNNEL.bat",
         "CHAY_TOAN_TAP_DOAN.bat",
         "KHOI_DONG_ORCHESTRATORS.bat",
     ):

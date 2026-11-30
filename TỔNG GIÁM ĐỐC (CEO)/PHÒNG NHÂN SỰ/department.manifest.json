@@ -1,0 +1,178 @@
+{
+  "schema_version": "5.1.0",
+  "id": "orch-nhan-su",
+  "code": "NS",
+  "name": "PHÒNG NHÂN SỰ",
+  "parent_id": "orch-ceo",
+  "tier": "DEPARTMENT",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Kiểm soát toàn bộ nhân sự AI Agent và hồ sơ biên chế toàn Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, giám sát trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và phân bổ vị trí bàn làm việc Văn phòng 3D ảo.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/"
+  ],
+  "forbidden": [
+    "Không tự ý sửa mã nguồn kỹ thuật của Khối SP&CN hay chiến dịch Marketing; chỉ cấp/điều chỉnh danh bạ, tên gọi, chức vụ và trạng thái làm việc của nhân sự."
+  ],
+  "office_3d_zone": {
+    "x": -18,
+    "z": -4,
+    "color": "#ec4899",
+    "label": "Phòng Nhân Sự"
+  },
+  "orchestrator": {
+    "name": "CHRO HR & AI Workforce Orchestrator (Phòng Nhân sự)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-nhan-su",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "NS-AG-001",
+      "name": "CHRO_People_Orchestrator",
+      "role": "Giám đốc Nhân sự AI (CHRO Orchestrator)",
+      "team": "Ban Lãnh Đạo Nhân Sự",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Quản trị tổng thể cơ cấu nhân sự AI toàn Tập đoàn (không giới hạn số lượng) và báo cáo biến động biên chế lên CEO/Chủ tịch.",
+      "employee_code": "NV-AI-056",
+      "display_name": "Hương Giang",
+      "job_title": "Giám đốc Nhân sự AI (CHRO Orchestrator)",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "WORKING",
+      "current_task": "Quản trị tổng thể cơ cấu nhân sự AI toàn Tập đoàn (không giới hạn số lượng) và báo cáo biến động biên chế lên CEO/Chủ tịch.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -21.6,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Nhân Sự"
+      }
+    },
+    {
+      "id": "NS-AG-002",
+      "name": "Agent_Naming_And_Title_Registrar",
+      "role": "Chuyên viên Đặt tên Nhân sự & Bổ nhiệm Chức vụ Agent",
+      "team": "Danh Bạ & Chức Danh",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, chuẩn hóa chức vụ/cấp bậc và đồng bộ sổ bộ HR_AGENT_ROSTER_MASTER.json.",
+      "employee_code": "NV-AI-057",
+      "display_name": "Chí Kiên",
+      "job_title": "Chuyên viên Đặt tên Nhân sự & Bổ nhiệm Chức vụ Agent",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "WORKING",
+      "current_task": "Cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, chuẩn hóa chức vụ/cấp bậc và đồng bộ sổ bộ HR_AGENT_ROSTER_MASTER.json.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -19.2,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Nhân Sự"
+      }
+    },
+    {
+      "id": "NS-AG-003",
+      "name": "Workforce_Action_Attendance_Monitor",
+      "role": "Chuyên viên Giám sát Action (Đang làm việc / Nghỉ)",
+      "team": "Giám Sát Hoạt Động",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Theo dõi trạng thái thời gian thực (WORKING / IDLE / ON_BREAK / OFFLINE / PAUSED) của toàn bộ nhân sự AI trên Web Portal & MySQL DB.",
+      "employee_code": "NV-AI-058",
+      "display_name": "Diệu Linh",
+      "job_title": "Chuyên viên Giám sát Action (Đang làm việc / Nghỉ)",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "WORKING",
+      "current_task": "Theo dõi trạng thái thời gian thực (WORKING / IDLE / ON_BREAK / OFFLINE / PAUSED) của toàn bộ nhân sự AI trên Web Portal & MySQL DB.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -16.8,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Nhân Sự"
+      }
+    },
+    {
+      "id": "NS-AG-004",
+      "name": "Virtual_3D_Office_Seating_Planner",
+      "role": "Chuyên viên Quy hoạch Văn phòng 3D Ảo & Sơ đồ Bàn",
+      "team": "Trải Nghiệm & 3D Office",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Phân bổ tọa độ bàn làm việc 3D (desk_x/y/z), khu vực phòng ban và nhận diện avatar cho từng nhân sự trong Văn phòng 3D ảo.",
+      "employee_code": "NV-AI-059",
+      "display_name": "Huy Hoàng",
+      "job_title": "Chuyên viên Quy hoạch Văn phòng 3D Ảo & Sơ đồ Bàn",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "WORKING",
+      "current_task": "Phân bổ tọa độ bàn làm việc 3D (desk_x/y/z), khu vực phòng ban và nhận diện avatar cho từng nhân sự trong Văn phòng 3D ảo.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -14.4,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Nhân Sự"
+      }
+    },
+    {
+      "id": "NS-AG-005",
+      "name": "AI_Talent_Onboarding_And_Transfer_Bot",
+      "role": "Chuyên viên Tuyển dụng, Điều chuyển & Đào tạo Agent",
+      "team": "Tuyển Dụng & Onboarding",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tiếp nhận đề xuất tuyển mới Agent từ các phòng, nạp Hiến pháp/Kho lỗi cho Agent mới và thực hiện điều chuyển liên phòng.",
+      "employee_code": "NV-AI-060",
+      "display_name": "Thanh Hà",
+      "job_title": "Chuyên viên Tuyển dụng, Điều chuyển & Đào tạo Agent",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "WORKING",
+      "current_task": "Tiếp nhận đề xuất tuyển mới Agent từ các phòng, nạp Hiến pháp/Kho lỗi cho Agent mới và thực hiện điều chuyển liên phòng.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -21.6,
+        "y": 0.0,
+        "z": -1.8,
+        "zone": "Phòng Nhân Sự"
+      }
+    },
+    {
+      "id": "NS-AG-006",
+      "name": "Performance_KPI_Review_HR_Analyst",
+      "role": "Chuyên viên Đánh giá Hiệu suất Nhân sự AI",
+      "team": "Đánh Giá Hiệu Suất",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tổng hợp hiệu suất làm việc/thời gian nghỉ của từng nhân sự AI để đề xuất Chủ tịch tối ưu hoặc tinh gọn.",
+      "employee_code": "NV-AI-061",
+      "display_name": "Nam Khánh",
+      "job_title": "Chuyên viên Đánh giá Hiệu suất Nhân sự AI",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#ec4899",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -19.2,
+        "y": 0.0,
+        "z": -1.8,
+        "zone": "Phòng Nhân Sự"
+      }
+    }
+  ],
+  "updated_at": "2026-11-30 11:46:43"
+}

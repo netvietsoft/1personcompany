@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30 11:22:44",
+  "generated_at": "2026-11-30 11:57:35",
   "department_id": "orch-kinh-doanh",
   "department_code": "KD",
   "department_name": "PHÒNG KINH DOANH",
@@ -21,7 +21,10 @@
   "agents_summary": {
     "total": 5,
     "active": 5,
-    "paused": 0
+    "paused": 0,
+    "working": 4,
+    "idle": 0,
+    "resting": 1
   },
   "kpi_summary": {
     "avg_progress_pct": 77.5,

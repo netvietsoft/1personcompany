@@ -2,17 +2,17 @@
 
 - **Cấp quản lý trực tiếp:** Tổng Giám Đốc (CEO)
 - **Orchestrator đại diện:** COO Operations & Support Orchestrator (Khối Vận hành & Hỗ trợ) (`Sonnet / Pro`)
-- **Chính sách số lượng AI Agents:** **KHÔNG GIỚI HẠN** (quản lý động trong `department.manifest.json`, hiện khởi tạo `5` Agents).
+- **Chính sách số lượng AI Agents:** **KHÔNG GIỚI HẠN** (quản lý động trong `department.manifest.json`, hiện khởi tạo `4` Agents).
 
 ## 1. Sứ mệnh chuyên môn
-Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Phòng Nhân sự - Hành chính (bao gồm hồ sơ AI Agents & tuyển dụng khi mở rộng), Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ.
+Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ (mảng Nhân sự đã tách độc lập về PHÒNG NHÂN SỰ theo CT-08).
 
 ## 2. Ranh giới sở hữu & Chống dẫm chân nhau
 ### Phạm vi được phép ghi/sửa (`owns`):
 - `TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ/`
 
 ### Nguyên tắc cấm vượt ranh giới:
-- Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN hoặc tự phê duyệt chi ngân sách.
+- Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN, không tự phê duyệt chi ngân sách, và không tự đặt tên/bổ nhiệm chức vụ Agent thay Phòng Nhân sự.
 - Mọi phối hợp với phòng/khối khác bắt buộc đi qua phiếu bàn giao JSON tại `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/` theo đúng `INTER_DEPARTMENT_CONTRACTS.json`.
 
 ## 3. Quy trình vận hành chuẩn 8 ngăn

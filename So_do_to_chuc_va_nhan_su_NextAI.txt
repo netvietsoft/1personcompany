@@ -23,7 +23,7 @@ A. CÁCH ĐỌC & NGUYÊN TẮC TẬP ĐOÀN MẪU (REFERENCE CORPORATION TEMPLA
 - Ban Giám sát & Kiểm soát nội bộ báo cáo TRỰC TIẾP Chủ tịch, tuyệt đối độc lập khỏi
   các phòng thực thi (không ai tự kiểm duyệt sản phẩm do chính mình làm ra).
 
-B. CƠ CẤU TẬP ĐOÀN ĐẦY ĐỦ — 9 ORCHESTRATOR (THAM CHIẾU 50 NHÂN SỰ + AI AGENTS KHÔNG GIỚI HẠN)
+B. CƠ CẤU TẬP ĐOÀN ĐẦY ĐỦ — 10 ORCHESTRATOR (THAM CHIẾU 50 NHÂN SỰ + AI AGENTS KHÔNG GIỚI HẠN)
 
 CHỦ TỊCH TẬP ĐOÀN: TONY PHẠM [01 người — Chủ sở hữu tối cao]
 ├── [ORCH-01] VĂN PHÒNG CHỦ TỊCH (orch-vp-chu-tich) [Tham chiếu: 01 người | AI Agents: Không giới hạn]
@@ -50,18 +50,22 @@ CHỦ TỊCH TẬP ĐOÀN: TONY PHẠM [01 người — Chủ sở hữu tối c
     │   ├── Kế toán trưởng kiêm kế toán tổng hợp
     │   ├── Kế toán thanh toán & công nợ (Đối soát AdSense/AdMob/Affiliate/Direct Payment)
     │   └── Chuyên viên kế hoạch tài chính & ngân sách
-    ├── [ORCH-07] KHỐI SẢN PHẨM & CÔNG NGHỆ (orch-san-pham-cong-nghe) [Tham chiếu: 15 người | AI Agents: Không giới hạn]
+    ├── [ORCH-07] PHÒNG NHÂN SỰ (orch-nhan-su) [Tham chiếu: 03 người | AI Agents: Không giới hạn]
+    │   ├── Giám đốc / Trưởng phòng Nhân sự (CHRO) — Kiểm soát nhân sự toàn Tập đoàn
+    │   ├── Chuyên viên Đặt tên, Cấp mã nhân viên (NV-AI-*) & Bổ nhiệm Chức vụ Agent
+    │   ├── Chuyên viên Giám sát Action (Trạng thái Đang làm việc / Nghỉ / Tạm dừng) & Văn phòng 3D ảo
+    │   └── Chuyên viên Tuyển dụng, Điều chuyển & Đào tạo Nhân sự / AI Agents
+    ├── [ORCH-08] KHỐI SẢN PHẨM & CÔNG NGHỆ (orch-san-pham-cong-nghe) [Tham chiếu: 15 người | AI Agents: Không giới hạn]
     │   └── Giám đốc Công nghệ (CTO)
     │       ├── 01. Phòng Sản phẩm & Nghiên cứu phát triển (R&D) [Product Owner, Research, UI-UX]
     │       ├── 02. Phòng Phát triển phần mềm [Kotlin Compose, Backend Node/TS, Web Game HTML5, QA, DevOps, ADB]
-    │       └── 03. Bộ phận AI & Tự động hóa [Kỹ sư tích hợp AI, Tự động hóa quy trình dùng chung]
-    ├── [ORCH-08] KHỐI VẬN HÀNH & HỖ TRỢ (orch-van-hanh-ho-tro) [Tham chiếu: 11 người | AI Agents: Không giới hạn]
+    │       └── 03. Bộ phận AI & Tự động hóa [Kỹ sư tích hợp AI, Webserver Next.js/MySQL, Tự động hóa dùng chung]
+    ├── [ORCH-09] KHỐI VẬN HÀNH & HỖ TRỢ (orch-van-hanh-ho-tro) [Tham chiếu: 08 người | AI Agents: Không giới hạn]
     │   └── Giám đốc Vận hành (COO)
     │       ├── 01. Bộ phận Triển khai & Quy trình (SOP, Delivery, Báo cáo vận hành)
-    │       ├── 02. Phòng Nhân sự - Hành chính (Tuyển dụng, Đào tạo, Hồ sơ & Phân quyền Agent/Nhân sự)
-    │       ├── 03. Phòng Chăm sóc khách hàng (CSKH, Hỗ trợ, Giữ chân người dùng)
-    │       └── 04. Bộ phận Pháp chế & Sở hữu trí tuệ (Hợp đồng, Bản quyền, Chính sách AdMob/Store)
-    └── [ORCH-09] BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN (orch-dau-tu-du-an) [Tham chiếu: 02 người | AI Agents: Không giới hạn]
+    │       ├── 02. Phòng Chăm sóc khách hàng (CSKH, Hỗ trợ, Giữ chân người dùng)
+    │       └── 03. Bộ phận Pháp chế & Sở hữu trí tuệ (Hợp đồng, Bản quyền, Chính sách AdMob/Store)
+    └── [ORCH-10] BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN (orch-dau-tu-du-an) [Tham chiếu: 02 người | AI Agents: Không giới hạn]
         ├── Trưởng ban Đầu tư & Phát triển dự án (Chiến lược 10x / Dự án mới / Nhân bản công ty con)
         └── Chuyên viên phân tích & thẩm định dự án (ROI, Unit Economics, Mở rộng thị trường)
 

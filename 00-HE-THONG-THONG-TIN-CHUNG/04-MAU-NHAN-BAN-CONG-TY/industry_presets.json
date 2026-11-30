@@ -3,8 +3,8 @@
   "description": "Bộ mẫu cấu hình theo ngành nghề để nhân bản Công ty Mẫu 1 Người NextAI sang các công ty mới trong tương lai.",
   "presets": {
     "tech_media_ai": {
-      "label": "Công nghệ, AI & Truyền thông Đa kênh (Chuẩn Tập đoàn NextAI)",
-      "description": "Đầy đủ 9 Orchestrator: Văn phòng Chủ tịch, Ban Giám sát, CEO, Marketing (34+ Agents), Kinh doanh, Tài chính, SP&CN, Vận hành, Đầu tư.",
+      "label": "Công nghệ, AI & Truyền thông Đa kênh (Chuẩn Tập đoàn NextAI — 10 Orchestrators)",
+      "description": "Đầy đủ 10 Orchestrator: Văn phòng Chủ tịch, Ban Giám sát, CEO, Marketing (34+ Agents), Kinh doanh, Tài chính, Phòng Nhân sự, SP&CN, Vận hành, Đầu tư.",
       "departments": [
         "orch-vp-chu-tich",
         "orch-ban-giam-sat",
@@ -12,18 +12,20 @@
         "orch-marketing",
         "orch-kinh-doanh",
         "orch-tai-chinh",
+        "orch-nhan-su",
         "orch-san-pham-cong-nghe",
         "orch-van-hanh-ho-tro",
         "orch-dau-tu-du-an"
       ]
     },
     "game_app_studio": {
-      "label": "Studio App & Game Mobile/Web (Tinh gọn 6 Orchestrator)",
-      "description": "Tập trung tối đa vào sản xuất Game/App, ASO/Content Marketing, Monetization AdMob/AdSense và Kiểm soát chất lượng.",
+      "label": "Studio App & Game Mobile/Web (Tinh gọn 7 Orchestrators)",
+      "description": "Tập trung tối đa vào sản xuất Game/App, ASO/Content Marketing, Phòng Nhân sự AI, Monetization AdMob/AdSense và Kiểm soát chất lượng.",
       "departments": [
         "orch-vp-chu-tich",
         "orch-ban-giam-sat",
         "orch-ceo",
+        "orch-nhan-su",
         "orch-san-pham-cong-nghe",
         "orch-marketing",
         "orch-tai-chinh"
@@ -31,11 +33,12 @@
     },
     "ecommerce_dtc": {
       "label": "Thương mại điện tử & Bán lẻ Trực tiếp (DTC / Affiliate)",
-      "description": "Tập trung vào Marketing kéo traffic 4 kênh, Kinh doanh & Đối tác, Vận hành đơn hàng/CSKH, Tài chính dòng tiền và Giám sát.",
+      "description": "Tập trung vào Marketing kéo traffic 4 kênh, Kinh doanh & Đối tác, Phòng Nhân sự, Vận hành đơn hàng/CSKH, Tài chính dòng tiền và Giám sát.",
       "departments": [
         "orch-vp-chu-tich",
         "orch-ban-giam-sat",
         "orch-ceo",
+        "orch-nhan-su",
         "orch-marketing",
         "orch-kinh-doanh",
         "orch-van-hanh-ho-tro",
@@ -49,6 +52,7 @@
         "orch-vp-chu-tich",
         "orch-ban-giam-sat",
         "orch-ceo",
+        "orch-nhan-su",
         "orch-kinh-doanh",
         "orch-san-pham-cong-nghe",
         "orch-van-hanh-ho-tro",

@@ -1,0 +1,37 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: nextai-corp-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-nextai_root_2026}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-nextai_corp}
+      MYSQL_USER: ${MYSQL_USER:-nextai}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-nextai_pass_2026}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - nextai_mysql_data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+
+  adminer:
+    image: adminer:4
+    container_name: nextai-corp-adminer
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    ports:
+      - "8089:8080"
+
+  # Tuy chon: Bat Cloudflare Tunnel bang lenh:
+  # docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nextai-corp-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+
+volumes:
+  nextai_mysql_data:

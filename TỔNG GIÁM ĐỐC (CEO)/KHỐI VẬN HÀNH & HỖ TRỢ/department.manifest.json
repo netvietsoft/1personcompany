@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-van-hanh-ho-tro",
   "code": "VHHT",
   "name": "KHỐI VẬN HÀNH & HỖ TRỢ",
@@ -7,13 +7,19 @@
   "tier": "DIVISION",
   "reports_to": "Tổng Giám Đốc (CEO)",
   "status": "ACTIVE",
-  "mission": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Phòng Nhân sự - Hành chính (bao gồm hồ sơ AI Agents & tuyển dụng khi mở rộng), Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ.",
+  "mission": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ (mảng Nhân sự đã tách độc lập về PHÒNG NHÂN SỰ theo CT-08).",
   "owns": [
     "TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ/"
   ],
   "forbidden": [
-    "Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN hoặc tự phê duyệt chi ngân sách."
+    "Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN, không tự phê duyệt chi ngân sách, và không tự đặt tên/bổ nhiệm chức vụ Agent thay Phòng Nhân sự."
   ],
+  "office_3d_zone": {
+    "x": -14,
+    "z": 24,
+    "color": "#14b8a6",
+    "label": "Khối Vận Hành"
+  },
   "orchestrator": {
     "name": "COO Operations & Support Orchestrator (Khối Vận hành & Hỗ trợ)",
     "model_tier": "Sonnet / Pro",
@@ -30,7 +36,22 @@
       "team": "Ban Lãnh Đạo COO",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Bảo đảm 4 mảng Triển khai, Nhân sự-Hành chính, CSKH và Pháp chế vận hành đồng bộ không đứt gãy."
+      "task": "Bảo đảm 3 mảng Triển khai, CSKH và Pháp chế vận hành đồng bộ không đứt gãy.",
+      "employee_code": "NV-AI-074",
+      "display_name": "Kim Oanh",
+      "job_title": "Giám đốc Vận hành AI (COO Orchestrator)",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#14b8a6",
+      "work_status": "WORKING",
+      "current_task": "Bảo đảm 3 mảng Triển khai, CSKH và Pháp chế vận hành đồng bộ không đứt gãy.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -17.6,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Khối Vận Hành"
+      }
     },
     {
       "id": "VHHT-AG-002",
@@ -39,35 +60,71 @@
       "team": "01-Triển khai & Quy trình",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Triển khai gói Công ty 1 Người cho khách hàng (nhận từ CT-03) và đóng gói quy trình hiệu quả vào 03-CHUNG-CAT-QUY-TRINH/."
+      "task": "Triển khai gói Công ty 1 Người cho khách hàng (nhận từ CT-03) và đóng gói quy trình hiệu quả vào 03-CHUNG-CAT-QUY-TRINH/.",
+      "employee_code": "NV-AI-075",
+      "display_name": "Tuấn Anh",
+      "job_title": "Trưởng bộ phận Triển khai & Chuẩn hóa Quy trình",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#14b8a6",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -15.2,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Khối Vận Hành"
+      }
     },
     {
       "id": "VHHT-AG-003",
-      "name": "HR_Admin_Agent_Registry_Manager",
-      "role": "Trưởng phòng Nhân sự - Hành chính & Danh bạ AI Agents",
-      "team": "Phòng Nhân sự - Hành chính",
-      "model_tier": "Sonnet / Standard",
-      "status": "ACTIVE",
-      "task": "Quản trị hồ sơ nhân sự con người (khi mở rộng 16→50 người) tách bạch hoàn toàn với hồ sơ onboarding AI Agents."
-    },
-    {
-      "id": "VHHT-AG-004",
       "name": "Customer_Success_Support_Bot",
       "role": "Trưởng phòng Chăm sóc Khách hàng (CSKH)",
       "team": "02-Chăm sóc khách hàng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN."
+      "task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN.",
+      "employee_code": "NV-AI-076",
+      "display_name": "Hải Yến",
+      "job_title": "Trưởng phòng Chăm sóc Khách hàng (CSKH)",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#14b8a6",
+      "work_status": "WORKING",
+      "current_task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -12.8,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Khối Vận Hành"
+      }
     },
     {
-      "id": "VHHT-AG-005",
+      "id": "VHHT-AG-004",
       "name": "Legal_IP_Compliance_Counsel",
       "role": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ",
       "team": "03-Pháp chế & SHTT",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Rà soát hợp đồng B2B, chính sách bản quyền nội dung, Google Play / AdMob / AdSense policy."
+      "task": "Rà soát hợp đồng B2B, chính sách bản quyền nội dung, Google Play / AdMob / AdSense policy.",
+      "employee_code": "NV-AI-077",
+      "display_name": "Hoàng Phúc",
+      "job_title": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ",
+      "level": "Manager / Lead",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#14b8a6",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": -10.4,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Khối Vận Hành"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }

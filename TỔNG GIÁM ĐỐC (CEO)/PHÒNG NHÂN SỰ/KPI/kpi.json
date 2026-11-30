@@ -1,0 +1,32 @@
+{
+  "department_id": "orch-nhan-su",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:46:43",
+  "kpis": [
+    {
+      "id": "NS-KPI-01",
+      "name": "Tỷ lệ Nhân sự AI toàn Tập đoàn có đủ Mã NV, Tên nhân sự, Chức vụ & Vị trí 3D",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "NS-KPI-02",
+      "name": "Độ chính xác cập nhật trạng thái Action (Làm việc / Nghỉ) lên Web Portal & MySQL",
+      "target": 100,
+      "current": 98,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "NS-KPI-03",
+      "name": "Thời gian onboarding tuyển mới / điều chuyển AI Agent xuống phòng (<5 phút, % đạt chuẩn)",
+      "target": 100,
+      "current": 95,
+      "unit": "%",
+      "status": "ON_TRACK"
+    }
+  ]
+}

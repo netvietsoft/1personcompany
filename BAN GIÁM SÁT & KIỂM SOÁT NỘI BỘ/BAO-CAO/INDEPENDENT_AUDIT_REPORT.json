@@ -1,11 +1,11 @@
 {
-  "audited_at": "2026-11-30 11:22:44",
+  "audited_at": "2026-11-30 11:57:35",
   "auditor_orchestrator": "orch-ban-giam-sat",
   "reports_directly_to": "Chủ tịch Tony Phạm",
   "overall_verdict": "WATCH_STANDBY",
   "checks_passed": [
     "PASS: Ban Giám sát chạy kiểm toán độc lập toàn tập đoàn và báo cáo thẳng Chủ tịch (tuân thủ ERR-007).",
-    "PASS: Quét 9 Orchestrator phòng ban — phát hiện 0 rò rỉ Live AdMob Key và 0 script hardcode đường dẫn cũ.",
+    "PASS: Quét 10 Orchestrator phòng ban — phát hiện 0 rò rỉ Live AdMob Key và 0 script hardcode đường dẫn cũ.",
     "PASS: Toàn bộ báo cáo sức khỏe công cụ đo thực tế tại thời điểm chạy (tuân thủ ERR-003)."
   ],
   "findings": [

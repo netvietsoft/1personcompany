@@ -59,6 +59,7 @@
     "orch-marketing": ["RES-GPU-01", "RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ORCH-TOOLS"],
     "orch-kinh-doanh": ["RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ORCH-TOOLS"],
     "orch-tai-chinh": ["RES-AI-MODELS", "RES-ADS-TEST", "RES-ORCH-TOOLS"],
+    "orch-nhan-su": ["RES-AI-MODELS", "RES-ORCH-TOOLS"],
     "orch-san-pham-cong-nghe": ["RES-GPU-01", "RES-DEV-A50", "RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ADS-TEST", "RES-ORCH-TOOLS"],
     "orch-van-hanh-ho-tro": ["RES-AI-MODELS", "RES-ORCH-TOOLS"],
     "orch-dau-tu-du-an": ["RES-AI-MODELS", "RES-ORCH-TOOLS"]

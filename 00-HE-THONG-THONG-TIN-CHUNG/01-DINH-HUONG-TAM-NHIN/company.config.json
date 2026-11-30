@@ -103,6 +103,15 @@
       "reports_to": "Tổng Giám Đốc (CEO)"
     },
     {
+      "id": "orch-nhan-su",
+      "code": "NS",
+      "name": "PHÒNG NHÂN SỰ",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ",
+      "parent_id": "orch-ceo",
+      "tier": "DEPARTMENT",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
       "id": "orch-san-pham-cong-nghe",
       "code": "SPCN",
       "name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",

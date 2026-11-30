@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30 11:22:44",
+  "generated_at": "2026-11-30 11:57:35",
   "company_name": "NextAI",
   "legal_display_name": "Tập đoàn Công nghệ & AI Tự chủ NextAI",
   "chairman": {
@@ -10,14 +10,17 @@
   "group_root": "F:\\1\\1COMPANY",
   "is_reference_template": true,
   "executive_kpis": {
-    "total_orchestrators": 9,
-    "active_orchestrators": 9,
+    "total_orchestrators": 10,
+    "active_orchestrators": 10,
     "paused_orchestrators": 0,
-    "total_ai_agents": 75,
-    "active_ai_agents": 75,
+    "total_ai_agents": 80,
+    "active_ai_agents": 80,
     "paused_ai_agents": 0,
+    "working_ai_agents": 61,
+    "idle_ai_agents": 9,
+    "resting_ai_agents": 10,
     "agent_limit": "KHÔNG GIỚI HẠN",
-    "group_kpi_avg_pct": 76.1,
+    "group_kpi_avg_pct": 79.5,
     "pending_escalations": 3,
     "audit_verdict": "WATCH_STANDBY",
     "audit_findings_count": 1,
@@ -39,10 +42,19 @@
     {
       "id": "GKPI-02",
       "name": "Số Phòng/Khối chạy chuẩn Đa-Orchestrator đồng bộ không giẫm chân nhau",
-      "target": 9,
-      "current": 9,
+      "target": 10,
+      "current": 10,
       "unit": "Orchestrators",
       "owner_department": "orch-ceo",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "GKPI-07",
+      "name": "Tỷ lệ Nhân sự AI toàn Tập đoàn được Phòng Nhân sự cấp mã, đặt tên, bổ nhiệm chức vụ & theo dõi Action 100%",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "owner_department": "orch-nhan-su",
       "status": "ON_TRACK"
     },
     {
@@ -84,7 +96,7 @@
   ],
   "department_reports_summary": [
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-vp-chu-tich",
       "department_code": "VPCT",
       "department_name": "VĂN PHÒNG CHỦ TỊCH",
@@ -106,7 +118,10 @@
       "agents_summary": {
         "total": 4,
         "active": 4,
-        "paused": 0
+        "paused": 0,
+        "working": 4,
+        "idle": 0,
+        "resting": 0
       },
       "kpi_summary": {
         "avg_progress_pct": 92.8,
@@ -126,7 +141,7 @@
       "highlights": "Hỗ trợ Chủ tịch Tony Phạm tổng hợp Báo cáo riêng của Chủ tịch, lọc hàng đợi Escalation, theo dõi chỉ thị can thiệp toàn Tập đoàn và vận hành Hệ thống Thông tin Chung."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-ban-giam-sat",
       "department_code": "BGS",
       "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
@@ -148,7 +163,10 @@
       "agents_summary": {
         "total": 5,
         "active": 5,
-        "paused": 0
+        "paused": 0,
+        "working": 4,
+        "idle": 0,
+        "resting": 1
       },
       "kpi_summary": {
         "avg_progress_pct": 98.3,
@@ -168,7 +186,7 @@
       "highlights": "Kiểm toán độc lập 100% các phòng ban, phát hiện báo cáo ảo (ERR-003), chống rò rỉ Live Ads Keys (ERR-004), kiểm tra tuân thủ thương hiệu NextAI, ngân sách và hợp đồng liên phòng — BÁO CÁO TRỰC TIẾP CHỦ TỊCH."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-ceo",
       "department_code": "CEO",
       "department_name": "TỔNG GIÁM ĐỐC (CEO)",
@@ -190,7 +208,10 @@
       "agents_summary": {
         "total": 3,
         "active": 3,
-        "paused": 0
+        "paused": 0,
+        "working": 2,
+        "idle": 1,
+        "resting": 0
       },
       "kpi_summary": {
         "avg_progress_pct": 94.7,
@@ -210,7 +231,7 @@
       "highlights": "Tổ chức điều hành đồng bộ 6 Khối/Phòng trực thuộc, phân bổ KPI & tài nguyên từ Tập đoàn, điều phối phiếu bàn giao liên phòng để không giẫm chân nhau và chịu trách nhiệm kết quả kinh doanh chung trước Chủ tịch."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-marketing",
       "department_code": "MKT",
       "department_name": "PHÒNG MARKETING",
@@ -232,7 +253,10 @@
       "agents_summary": {
         "total": 34,
         "active": 34,
-        "paused": 0
+        "paused": 0,
+        "working": 25,
+        "idle": 4,
+        "resting": 5
       },
       "kpi_summary": {
         "avg_progress_pct": 75.7,
@@ -252,7 +276,7 @@
       "highlights": "Vận hành hệ sinh thái Content Automation 0-token, ma trận phân phối 4 kênh MXH (FB Reels, YT Shorts, Threads, X), Performance Ads, SEO/ASO, KOL/KOC & Affiliate để kéo Traffic & Lead về hệ sinh thái NextAI."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-kinh-doanh",
       "department_code": "KD",
       "department_name": "PHÒNG KINH DOANH",
@@ -274,7 +298,10 @@
       "agents_summary": {
         "total": 5,
         "active": 5,
-        "paused": 0
+        "paused": 0,
+        "working": 4,
+        "idle": 0,
+        "resting": 1
       },
       "kpi_summary": {
         "avg_progress_pct": 77.5,
@@ -294,7 +321,7 @@
       "highlights": "Tiếp nhận Leads từ Marketing (CT-02), tư vấn & chốt hợp đồng B2B/B2C, phát triển đối tác phân phối/cài đặt Công ty 1 Người Mẫu và bàn giao đơn hàng cho Khối Vận hành (CT-03)."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-tai-chinh",
       "department_code": "TCKT",
       "department_name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
@@ -316,7 +343,10 @@
       "agents_summary": {
         "total": 4,
         "active": 4,
-        "paused": 0
+        "paused": 0,
+        "working": 3,
+        "idle": 1,
+        "resting": 0
       },
       "kpi_summary": {
         "avg_progress_pct": 96.0,
@@ -336,7 +366,52 @@
       "highlights": "Lập ngân sách toàn Tập đoàn, theo dõi dòng tiền & chi phí AI/Ads/Server, đối soát 3 nguồn thu (AdSense/AdMob, Affiliate, Direct Payment) và thực thi phân quyền chi 4 bước."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
+      "department_id": "orch-nhan-su",
+      "department_code": "NS",
+      "department_name": "PHÒNG NHÂN SỰ",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ",
+      "parent_id": "orch-ceo",
+      "tier": "DEPARTMENT",
+      "reports_to": "Tổng Giám Đốc (CEO)",
+      "orchestrator": {
+        "name": "CHRO HR & AI Workforce Orchestrator (Phòng Nhân sự)",
+        "model_tier": "Opus / Pro",
+        "ao_project_id": "nextai-orch-nhan-su",
+        "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ",
+        "agent_limit": null,
+        "agent_limit_label": "KHÔNG GIỚI HẠN"
+      },
+      "status": "ACTIVE",
+      "health": "HEALTHY",
+      "agent_policy": "UNLIMITED",
+      "agents_summary": {
+        "total": 6,
+        "active": 6,
+        "paused": 0,
+        "working": 5,
+        "idle": 1,
+        "resting": 0
+      },
+      "kpi_summary": {
+        "avg_progress_pct": 97.7,
+        "on_track": 3,
+        "at_risk": 0,
+        "off_track": 0,
+        "total": 3
+      },
+      "resources_count": 2,
+      "tools_count": 5,
+      "deliverables_count": 1,
+      "open_directives_count": 0,
+      "open_reworks_count": 0,
+      "incoming_handoffs_count": 0,
+      "outgoing_handoffs_count": 0,
+      "qa_status": "READY",
+      "highlights": "Kiểm soát toàn bộ nhân sự AI Agent và hồ sơ biên chế toàn Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, giám sát trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và phân bổ vị trí bàn làm việc Văn phòng 3D ảo."
+    },
+    {
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-san-pham-cong-nghe",
       "department_code": "SPCN",
       "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
@@ -358,7 +433,10 @@
       "agents_summary": {
         "total": 12,
         "active": 12,
-        "paused": 0
+        "paused": 0,
+        "working": 9,
+        "idle": 1,
+        "resting": 2
       },
       "kpi_summary": {
         "avg_progress_pct": 77.8,
@@ -378,7 +456,7 @@
       "highlights": "Sở hữu toàn bộ vòng đời Sản phẩm, R&D, Phần mềm & AI Nội bộ: thực thi Task.txt (App/Game Kotlin Jetpack Compose, làm sạch 100% brand sang NextAI, Backend TS/Node cổng động 1025..10000, Web Game HTML5 Portal, test thật Samsung A50) và xây công cụ tự động hóa dùng chung cho Tập đoàn."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-van-hanh-ho-tro",
       "department_code": "VHHT",
       "department_name": "KHỐI VẬN HÀNH & HỖ TRỢ",
@@ -398,9 +476,12 @@
       "health": "HEALTHY",
       "agent_policy": "UNLIMITED",
       "agents_summary": {
-        "total": 5,
-        "active": 5,
-        "paused": 0
+        "total": 4,
+        "active": 4,
+        "paused": 0,
+        "working": 2,
+        "idle": 1,
+        "resting": 1
       },
       "kpi_summary": {
         "avg_progress_pct": 94.2,
@@ -417,10 +498,10 @@
       "incoming_handoffs_count": 0,
       "outgoing_handoffs_count": 0,
       "qa_status": "READY",
-      "highlights": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Phòng Nhân sự - Hành chính (bao gồm hồ sơ AI Agents & tuyển dụng khi mở rộng), Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ."
+      "highlights": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ (mảng Nhân sự đã tách độc lập về PHÒNG NHÂN SỰ theo CT-08)."
     },
     {
-      "generated_at": "2026-11-30 11:22:44",
+      "generated_at": "2026-11-30 11:57:35",
       "department_id": "orch-dau-tu-du-an",
       "department_code": "DTDA",
       "department_name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
@@ -442,7 +523,10 @@
       "agents_summary": {
         "total": 3,
         "active": 3,
-        "paused": 0
+        "paused": 0,
+        "working": 3,
+        "idle": 0,
+        "resting": 0
       },
       "kpi_summary": {
         "avg_progress_pct": 75.0,
@@ -463,13 +547,13 @@
     }
   ],
   "independent_audit": {
-    "audited_at": "2026-11-30 11:22:44",
+    "audited_at": "2026-11-30 11:57:35",
     "auditor_orchestrator": "orch-ban-giam-sat",
     "reports_directly_to": "Chủ tịch Tony Phạm",
     "overall_verdict": "WATCH_STANDBY",
     "checks_passed": [
       "PASS: Ban Giám sát chạy kiểm toán độc lập toàn tập đoàn và báo cáo thẳng Chủ tịch (tuân thủ ERR-007).",
-      "PASS: Quét 9 Orchestrator phòng ban — phát hiện 0 rò rỉ Live AdMob Key và 0 script hardcode đường dẫn cũ.",
+      "PASS: Quét 10 Orchestrator phòng ban — phát hiện 0 rò rỉ Live AdMob Key và 0 script hardcode đường dẫn cũ.",
       "PASS: Toàn bộ báo cáo sức khỏe công cụ đo thực tế tại thời điểm chạy (tuân thủ ERR-003)."
     ],
     "findings": [

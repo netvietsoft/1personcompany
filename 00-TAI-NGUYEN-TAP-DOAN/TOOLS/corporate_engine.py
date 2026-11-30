@@ -281,6 +281,9 @@ def sync_department_report(dept_entry: Dict[str, Any], all_handoffs: List[Dict[s
     agents = manifest.get("agents", [])
     active_agents = sum(1 for a in agents if a.get("status", "ACTIVE") == "ACTIVE")
     paused_agents = sum(1 for a in agents if a.get("status") == "PAUSED")
+    working_agents = sum(1 for a in agents if a.get("work_status", "WORKING") == "WORKING")
+    idle_agents = sum(1 for a in agents if a.get("work_status") == "IDLE")
+    resting_agents = sum(1 for a in agents if a.get("work_status") in ("ON_BREAK", "OFFLINE", "PAUSED"))
     kpi_summary = compute_kpi_score(kpi_data.get("kpis", []))
 
     open_directives = [d for d in directives_data.get("directives", []) if d.get("status", "OPEN") != "COMPLETED"]
@@ -315,6 +318,9 @@ def sync_department_report(dept_entry: Dict[str, Any], all_handoffs: List[Dict[s
             "total": len(agents),
             "active": active_agents,
             "paused": paused_agents,
+            "working": working_agents,
+            "idle": idle_agents,
+            "resting": resting_agents,
         },
         "kpi_summary": kpi_summary,
         "resources_count": len(resources.get("allocated_resources", [])),
@@ -359,8 +365,37 @@ def sync_entire_corporation(run_marketing_runner: bool = False) -> Dict[str, Any
     all_handoffs = load_all_handoffs()
 
     dept_reports: List[Dict[str, Any]] = []
+    hr_master_roster: List[Dict[str, Any]] = []
     for d in cfg.get("departments_registry", []):
         dept_reports.append(sync_department_report(d, all_handoffs))
+        m_data = load_json(GROUP_ROOT / d["path"] / "department.manifest.json", {})
+        for ag in m_data.get("agents", []):
+            item = dict(ag)
+            item["department_id"] = d["id"]
+            item["department_name"] = d["name"]
+            item["department_code"] = d.get("code", "")
+            hr_master_roster.append(item)
+
+    # Export official HR Master Roster inside PHONG NHAN SU
+    hr_roster_path = GROUP_ROOT / "TỔNG GIÁM ĐỐC (CEO)" / "PHÒNG NHÂN SỰ" / "SAN-PHAM" / "HR_AGENT_ROSTER_MASTER.json"
+    workforce_action = {
+        "total": len(hr_master_roster),
+        "working": sum(1 for a in hr_master_roster if a.get("work_status", "WORKING") == "WORKING"),
+        "idle": sum(1 for a in hr_master_roster if a.get("work_status") == "IDLE"),
+        "on_break": sum(1 for a in hr_master_roster if a.get("work_status") == "ON_BREAK"),
+        "offline": sum(1 for a in hr_master_roster if a.get("work_status") == "OFFLINE"),
+        "paused": sum(1 for a in hr_master_roster if a.get("work_status") == "PAUSED" or a.get("status") == "PAUSED"),
+    }
+    save_json(
+        hr_roster_path,
+        {
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "owner_department": "orch-nhan-su",
+            "policy": "Phòng Nhân sự kiểm soát sổ bộ, cấp mã NV-AI-*, đặt tên nhân sự, bổ nhiệm chức vụ, trạng thái Action & tọa độ Văn phòng 3D ảo (không giới hạn số lượng).",
+            "workforce_action_summary": workforce_action,
+            "agents": hr_master_roster,
+        },
+    )
 
     audit_report = _scan_independent_audit(dept_reports, tool_health)
     escalations = ensure_default_escalations(free_port)
@@ -389,6 +424,9 @@ def sync_entire_corporation(run_marketing_runner: bool = False) -> Dict[str, Any
             "total_ai_agents": total_agents,
             "active_ai_agents": active_agents,
             "paused_ai_agents": paused_agents,
+            "working_ai_agents": workforce_action["working"],
+            "idle_ai_agents": workforce_action["idle"],
+            "resting_ai_agents": workforce_action["on_break"] + workforce_action["offline"] + workforce_action["paused"],
             "agent_limit": "KHÔNG GIỚI HẠN",
             "group_kpi_avg_pct": group_kpi_summary["avg_progress_pct"],
             "pending_escalations": len(pending_escalations),

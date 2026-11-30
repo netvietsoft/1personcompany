@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-ceo",
   "code": "CEO",
   "name": "TỔNG GIÁM ĐỐC (CEO)",
@@ -18,6 +18,12 @@
   "forbidden": [
     "Không được bỏ qua cổng Ban Giám sát và không tự quyết các hạng mục vượt thẩm quyền Escalation của Chủ tịch."
   ],
+  "office_3d_zone": {
+    "x": 18,
+    "z": -16,
+    "color": "#38bdf8",
+    "label": "Tổng Giám Đốc (CEO)"
+  },
   "orchestrator": {
     "name": "CEO Executive Orchestrator (Tổng Giám Đốc)",
     "model_tier": "Opus / Pro",
@@ -34,7 +40,22 @@
       "team": "Ban Điều Hành",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Điều phối nhịp độ hoạt động giữa Marketing, Kinh doanh, Tài chính, SP&CN, Vận hành và Ban Đầu tư."
+      "task": "Điều phối nhịp độ hoạt động giữa Marketing, Kinh doanh, Tài chính, SP&CN, Vận hành và Ban Đầu tư.",
+      "employee_code": "NV-AI-010",
+      "display_name": "Ngọc Hân",
+      "job_title": "Tổng Giám Đốc Điều Hành AI",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#38bdf8",
+      "work_status": "WORKING",
+      "current_task": "Điều phối nhịp độ hoạt động giữa Marketing, Kinh doanh, Tài chính, SP&CN, Vận hành và Ban Đầu tư.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 14.4,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Tổng Giám Đốc (CEO)"
+      }
     },
     {
       "id": "CEO-AG-002",
@@ -43,7 +64,22 @@
       "team": "Ban Điều Hành",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Theo dõi mọi phiếu Handoff (CT-01..CT-07) để không bị tắc nghẽn giữa các khối/phòng."
+      "task": "Theo dõi mọi phiếu Handoff (CT-01..CT-07) để không bị tắc nghẽn giữa các khối/phòng.",
+      "employee_code": "NV-AI-011",
+      "display_name": "Đức Anh",
+      "job_title": "Điều phối viên Liên thông Liên phòng",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#38bdf8",
+      "work_status": "WORKING",
+      "current_task": "Theo dõi mọi phiếu Handoff (CT-01..CT-07) để không bị tắc nghẽn giữa các khối/phòng.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.8,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Tổng Giám Đốc (CEO)"
+      }
     },
     {
       "id": "CEO-AG-003",
@@ -52,8 +88,23 @@
       "team": "Ban Điều Hành",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Phát hiện phòng bị quá tải hoặc thiếu tài nguyên để đề xuất tái phân bổ kịp thời."
+      "task": "Phát hiện phòng bị quá tải hoặc thiếu tài nguyên để đề xuất tái phân bổ kịp thời.",
+      "employee_code": "NV-AI-012",
+      "display_name": "Phương Linh",
+      "job_title": "Chuyên viên Cân đối KPI & Tài nguyên Phòng ban",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#38bdf8",
+      "work_status": "IDLE",
+      "current_task": "Đang chờ đầu việc mới từ Orchestrator",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 19.2,
+        "y": 0.0,
+        "z": -16.0,
+        "zone": "Tổng Giám Đốc (CEO)"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }

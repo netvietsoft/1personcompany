@@ -1,0 +1,28 @@
+{
+  "name": "nextai-chairman-web-portal",
+  "version": "5.1.0",
+  "private": true,
+  "description": "NextAI Group Chairman Command Web Portal — Next.js + Node.js + MySQL + HR Roster + Live Action + 3D Virtual Office + Cloudflare Tunnel Ready",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "db:init": "node scripts/db-init.mjs",
+    "db:sync": "node scripts/db-sync.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "mysql2": "^3.14.1",
+    "next": "^15.3.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.176.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.176.0",
+    "typescript": "^5.8.3"
+  }
+}

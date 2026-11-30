@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-kinh-doanh",
   "code": "KD",
   "name": "PHÒNG KINH DOANH",
@@ -14,6 +14,12 @@
   "forbidden": [
     "Không tự ý cam kết tính năng kỹ thuật chưa được Khối SP&CN xác nhận; không tự sửa điều khoản pháp chế chuẩn."
   ],
+  "office_3d_zone": {
+    "x": 18,
+    "z": -4,
+    "color": "#f97316",
+    "label": "Phòng Kinh Doanh"
+  },
   "orchestrator": {
     "name": "Sales Director Orchestrator (Phòng Kinh doanh)",
     "model_tier": "Sonnet / Pro",
@@ -30,7 +36,22 @@
       "team": "Quản trị Kinh doanh",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Quản lý phễu doanh số, phân bổ lead, dự báo doanh thu và trình chính sách chiết khấu lớn lên CEO/Chủ tịch."
+      "task": "Quản lý phễu doanh số, phân bổ lead, dự báo doanh thu và trình chính sách chiết khấu lớn lên CEO/Chủ tịch.",
+      "employee_code": "NV-AI-047",
+      "display_name": "Thế Hiển",
+      "job_title": "Giám đốc Kinh doanh AI (Orchestrator)",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#f97316",
+      "work_status": "WORKING",
+      "current_task": "Quản lý phễu doanh số, phân bổ lead, dự báo doanh thu và trình chính sách chiết khấu lớn lên CEO/Chủ tịch.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 14.4,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Kinh Doanh"
+      }
     },
     {
       "id": "KD-AG-002",
@@ -39,7 +60,22 @@
       "team": "Bán hàng B2B",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Tư vấn gói cài đặt hệ thống công ty AI tự chủ cho chủ doanh nghiệp và chốt hợp đồng."
+      "task": "Tư vấn gói cài đặt hệ thống công ty AI tự chủ cho chủ doanh nghiệp và chốt hợp đồng.",
+      "employee_code": "NV-AI-048",
+      "display_name": "Trâm Anh",
+      "job_title": "Chuyên viên Kinh doanh Giải pháp B2B & Cài đặt 1-Person Corp",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#f97316",
+      "work_status": "WORKING",
+      "current_task": "Tư vấn gói cài đặt hệ thống công ty AI tự chủ cho chủ doanh nghiệp và chốt hợp đồng.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 16.8,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Kinh Doanh"
+      }
     },
     {
       "id": "KD-AG-003",
@@ -48,7 +84,22 @@
       "team": "Đối tác & Kênh",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Mở rộng mạng lưới đại lý, cộng tác viên bán gói giải pháp và tài trợ thương hiệu."
+      "task": "Mở rộng mạng lưới đại lý, cộng tác viên bán gói giải pháp và tài trợ thương hiệu.",
+      "employee_code": "NV-AI-049",
+      "display_name": "Phúc Khang",
+      "job_title": "Chuyên viên Phát triển Đối tác Bán hàng",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#f97316",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 19.2,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Kinh Doanh"
+      }
     },
     {
       "id": "KD-AG-004",
@@ -57,7 +108,22 @@
       "team": "Hỗ trợ Bán hàng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Tự động soạn proposal, báo giá theo khung giá chuẩn từ Phòng Tài chính."
+      "task": "Tự động soạn proposal, báo giá theo khung giá chuẩn từ Phòng Tài chính.",
+      "employee_code": "NV-AI-050",
+      "display_name": "Cẩm Tú",
+      "job_title": "Chuyên viên Lập Báo giá & Đề xuất Thương mại",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#f97316",
+      "work_status": "WORKING",
+      "current_task": "Tự động soạn proposal, báo giá theo khung giá chuẩn từ Phòng Tài chính.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 21.6,
+        "y": 0.0,
+        "z": -4.0,
+        "zone": "Phòng Kinh Doanh"
+      }
     },
     {
       "id": "KD-AG-005",
@@ -66,8 +132,23 @@
       "team": "Hỗ trợ Bán hàng",
       "model_tier": "Haiku / Flash",
       "status": "ACTIVE",
-      "task": "Cập nhật CRM, kiểm tra hồ sơ ký kết và mở phiếu Handoff CT-03 sang Khối Vận hành."
+      "task": "Cập nhật CRM, kiểm tra hồ sơ ký kết và mở phiếu Handoff CT-03 sang Khối Vận hành.",
+      "employee_code": "NV-AI-051",
+      "display_name": "Mạnh Hùng",
+      "job_title": "Sales Admin & Bàn giao Hợp đồng sang Vận hành",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#f97316",
+      "work_status": "WORKING",
+      "current_task": "Cập nhật CRM, kiểm tra hồ sơ ký kết và mở phiếu Handoff CT-03 sang Khối Vận hành.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 14.4,
+        "y": 0.0,
+        "z": -1.8,
+        "zone": "Phòng Kinh Doanh"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }

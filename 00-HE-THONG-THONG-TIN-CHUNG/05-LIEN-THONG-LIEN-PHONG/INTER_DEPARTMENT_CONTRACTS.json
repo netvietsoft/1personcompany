@@ -54,9 +54,17 @@
       "contract_id": "CT-07",
       "from_department": "orch-van-hanh-ho-tro",
       "to_department": "ALL_DEPARTMENTS",
-      "artifact_type": "HR_LEGAL_AND_SOP_ENABLEMENT",
-      "description": "Khối Vận hành & Hỗ trợ (Nhân sự-Hành chính, Pháp chế, Quy trình) cung cấp quy chuẩn hợp đồng, chính sách bản quyền, onboarding AI Agent/nhân sự và cập nhật kho SOP chuẩn.",
-      "no_overlap_rule": "Khối Vận hành chuẩn hóa biểu mẫu & tuân thủ; từng phòng chịu trách nhiệm thực thi đúng KPI chuyên môn."
+      "artifact_type": "LEGAL_CSKH_AND_SOP_ENABLEMENT",
+      "description": "Khối Vận hành & Hỗ trợ (Triển khai, CSKH, Pháp chế) cung cấp quy chuẩn hợp đồng, chính sách bản quyền, chăm sóc khách hàng và cập nhật kho SOP chuẩn.",
+      "no_overlap_rule": "Khối Vận hành chuẩn hóa biểu mẫu & triển khai sau bán; không tự bổ nhiệm/đặt tên nhân sự AI (thuộc thẩm quyền Phòng Nhân sự)."
+    },
+    {
+      "contract_id": "CT-08",
+      "from_department": "orch-nhan-su",
+      "to_department": "ALL_DEPARTMENTS",
+      "artifact_type": "HR_ROSTER_NAMING_TITLE_AND_ACTION_STATUS",
+      "description": "Phòng Nhân sự kiểm soát toàn bộ Sổ bộ Nhân sự AI Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên chính thức cho nhân sự Agent, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, theo dõi trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và bố trí vị trí bàn Văn phòng 3D ảo.",
+      "no_overlap_rule": "Mọi phòng ban có quyền đề xuất tăng/giảm nhân sự AI, nhưng việc cấp mã, đặt tên chuẩn, bổ nhiệm chức vụ và chấm trạng thái biên chế phải đồng bộ qua Phòng Nhân sự (HR_AGENT_ROSTER_MASTER.json & MySQL DB)."
     }
   ]
 }

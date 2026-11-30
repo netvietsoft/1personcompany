@@ -1,0 +1,584 @@
+import fs from "fs";
+import path from "path";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import { getPool, probeMySql } from "./db";
+import type { ActivityLogEntry, AgentRecord, WorkStatus } from "./types";
+
+const execFileAsync = promisify(execFile);
+
+export function getGroupRoot(): string {
+  if (process.env.NEXTAI_GROUP_ROOT && fs.existsSync(process.env.NEXTAI_GROUP_ROOT)) {
+    return path.resolve(process.env.NEXTAI_GROUP_ROOT);
+  }
+  return path.resolve(process.cwd(), "..", "..");
+}
+
+function nowStr(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export function readJsonSafe<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeJsonSafe(filePath: string, payload: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf-8");
+}
+
+export function checkChairmanPin(reqHeaders: Headers): { ok: boolean; error?: string } {
+  const requiredPin = (process.env.CHAIRMAN_ACCESS_PIN || "").trim();
+  if (!requiredPin) return { ok: true };
+  const provided = (reqHeaders.get("x-chairman-pin") || "").trim();
+  if (provided === requiredPin) return { ok: true };
+  return { ok: false, error: "Yêu cầu mã PIN Chủ tịch (CHAIRMAN_ACCESS_PIN) khi truy cập từ bên ngoài." };
+}
+
+export function getCompanyConfig() {
+  const root = getGroupRoot();
+  return readJsonSafe<Record<string, any>>(
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json"),
+    { company_name: "NextAI", departments_registry: [] }
+  );
+}
+
+export function getExecutiveReport() {
+  const root = getGroupRoot();
+  return readJsonSafe<Record<string, any>>(
+    path.join(root, "00-BAO-CAO-CHU-TICH", "EXECUTIVE_REPORT_CHAIRMAN.json"),
+    {}
+  );
+}
+
+export function getAllAgentsMaster(): AgentRecord[] {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const list: AgentRecord[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const manifestPath = path.join(root, d.path, "department.manifest.json");
+    const m = readJsonSafe<Record<string, any>>(manifestPath, {});
+    const zone = m.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: d.name };
+    const agents = Array.isArray(m.agents) ? m.agents : [];
+    agents.forEach((ag: any, idx: number) => {
+      list.push({
+        id: ag.id,
+        employee_code: ag.employee_code || `NV-AI-${String(list.length + 1).padStart(3, "0")}`,
+        department_id: d.id,
+        department_name: d.name,
+        department_code: d.code || "",
+        display_name: ag.display_name || ag.name,
+        name: ag.name,
+        job_title: ag.job_title || ag.role || "Chuyên viên AI",
+        role: ag.role || ag.job_title || "Chuyên viên AI",
+        level: ag.level || "Specialist",
+        team: ag.team || "Chung",
+        model_tier: ag.model_tier || "Haiku / Flash",
+        status: ag.status === "PAUSED" ? "PAUSED" : "ACTIVE",
+        work_status: (ag.work_status || (ag.status === "PAUSED" ? "PAUSED" : "WORKING")) as WorkStatus,
+        task: ag.task || "",
+        current_task: ag.current_task || ag.task || "",
+        avatar_color: ag.avatar_color || zone.color || "#38bdf8",
+        desk_position: ag.desk_position || {
+          x: Number(zone.x || 0) + (idx % 4) * 2.4,
+          y: 0,
+          z: Number(zone.z || 0) + Math.floor(idx / 4) * 2.2,
+          zone: zone.label || d.name,
+        },
+        managed_by_hr: ag.managed_by_hr || "orch-nhan-su",
+        last_action_at: ag.last_action_at || m.updated_at || nowStr(),
+      });
+    });
+  }
+  return list;
+}
+
+export function getActivityLogs(): ActivityLogEntry[] {
+  const root = getGroupRoot();
+  const logPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "BAO-CAO", "ACTION_ACTIVITY_LOG.json");
+  const data = readJsonSafe<{ logs: ActivityLogEntry[] }>(logPath, { logs: [] });
+  return data.logs || [];
+}
+
+export async function appendActivityLog(entry: Omit<ActivityLogEntry, "created_at">): Promise<ActivityLogEntry> {
+  const root = getGroupRoot();
+  const logPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "BAO-CAO", "ACTION_ACTIVITY_LOG.json");
+  const data = readJsonSafe<{ logs: ActivityLogEntry[] }>(logPath, { logs: [] });
+  const full: ActivityLogEntry = { ...entry, created_at: nowStr() };
+  data.logs = [full, ...(data.logs || [])].slice(0, 250);
+  writeJsonSafe(logPath, data);
+
+  const dbStatus = await probeMySql();
+  if (dbStatus.connected) {
+    try {
+      await getPool().execute(
+        `INSERT INTO agent_activity_logs (agent_id, employee_code, department_id, previous_status, new_status, action_note, actor, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          full.agent_id,
+          full.employee_code,
+          full.department_id,
+          full.previous_status,
+          full.new_status,
+          full.action_note,
+          full.actor,
+          full.created_at,
+        ]
+      );
+    } catch {
+      // Non-fatal if DB table not initialized yet
+    }
+  }
+  return full;
+}
+
+export async function runPythonCorporateSync(withMarketing = false): Promise<{ ok: boolean; stdout: string }> {
+  const root = getGroupRoot();
+  const enginePy = path.join(root, "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "corporate_engine.py");
+  const args = [enginePy];
+  if (withMarketing) args.push("--with-marketing");
+  const { stdout } = await execFileAsync("python", args, { cwd: root, timeout: 40000 });
+  return { ok: true, stdout };
+}
+
+/**
+ * Push ALL corporate reports, 10 departments, unlimited HR agents, KPIs,
+ * escalations, interventions, handoffs & distilled knowledge into MySQL DB.
+ */
+export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Awaited<ReturnType<typeof probeMySql>>; counts: Record<string, number> }> {
+  const dbStatus = await probeMySql(true);
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const execRep = getExecutiveReport();
+  const allAgents = getAllAgentsMaster();
+  const contracts = readJsonSafe<Record<string, any>>(
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "05-LIEN-THONG-LIEN-PHONG", "INTER_DEPARTMENT_CONTRACTS.json"),
+    { contracts: [] }
+  );
+  const errorsReg = readJsonSafe<Record<string, any>>(
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "02-CHUNG-CAT-LOI", "errors_registry.json"),
+    { errors: [] }
+  );
+  const playbooksReg = readJsonSafe<Record<string, any>>(
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "03-CHUNG-CAT-QUY-TRINH", "playbooks_registry.json"),
+    { playbooks: [] }
+  );
+
+  const counts = {
+    departments: (cfg.departments_registry || []).length,
+    agents: allAgents.length,
+    escalations: (execRep.escalations || []).length,
+    errors: (errorsReg.errors || []).length,
+    playbooks: (playbooksReg.playbooks || []).length,
+  };
+
+  if (!dbStatus.connected) {
+    return { synced: false, db_status: dbStatus, counts };
+  }
+
+  const pool = getPool();
+  // 1. Company
+  await pool.execute(
+    `INSERT INTO companies (id, company_name, legal_display_name, chairman_name, is_reference_template, package_root, config_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE company_name=VALUES(company_name), legal_display_name=VALUES(legal_display_name),
+       chairman_name=VALUES(chairman_name), config_json=VALUES(config_json)`,
+    [
+      cfg.company_id || "nextai-group-template",
+      cfg.company_name || "NextAI",
+      cfg.legal_display_name || "Tập đoàn NextAI",
+      cfg.chairman?.name || "Tony Phạm",
+      cfg.is_reference_template ? 1 : 0,
+      cfg.brand?.package_root || "com.nextai.solution",
+      JSON.stringify(cfg),
+    ]
+  );
+
+  // 2. Departments + per-dept KPIs + department_reports
+  for (const d of cfg.departments_registry || []) {
+    const deptDir = path.join(root, d.path);
+    const m = readJsonSafe<Record<string, any>>(path.join(deptDir, "department.manifest.json"), {});
+    const rep = readJsonSafe<Record<string, any>>(path.join(deptDir, "BAO-CAO", "department_report.json"), {});
+    const res = readJsonSafe<Record<string, any>>(path.join(deptDir, "TAI-NGUYEN", "resources.json"), {});
+    const tools = readJsonSafe<Record<string, any>>(path.join(deptDir, "TOOLS", "tools.json"), {});
+    const deliv = readJsonSafe<Record<string, any>>(path.join(deptDir, "SAN-PHAM", "deliverables.json"), {});
+    const kpiData = readJsonSafe<Record<string, any>>(path.join(deptDir, "KPI", "kpi.json"), { kpis: [] });
+    const zone = m.office_3d_zone || { x: 0, z: 0, color: "#38bdf8" };
+
+    await pool.execute(
+      `INSERT INTO departments (id, code, name, rel_path, parent_id, tier, reports_to, status, health, mission,
+        orchestrator_name, orchestrator_model, kpi_avg_pct, zone_x, zone_z, zone_color,
+        owns_json, forbidden_json, resources_json, tools_json, deliverables_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE name=VALUES(name), status=VALUES(status), health=VALUES(health),
+        kpi_avg_pct=VALUES(kpi_avg_pct), resources_json=VALUES(resources_json),
+        tools_json=VALUES(tools_json), deliverables_json=VALUES(deliverables_json)`,
+      [
+        d.id,
+        d.code || "",
+        d.name,
+        d.path,
+        d.parent_id || "orch-ceo",
+        d.tier || "DEPARTMENT",
+        d.reports_to || "",
+        m.status === "PAUSED" ? "PAUSED" : "ACTIVE",
+        rep.health || "HEALTHY",
+        m.mission || "",
+        m.orchestrator?.name || "",
+        m.orchestrator?.model_tier || "",
+        Number(rep.kpi_summary?.avg_progress_pct || 0),
+        Number(zone.x || 0),
+        Number(zone.z || 0),
+        zone.color || "#38bdf8",
+        JSON.stringify(m.owns || []),
+        JSON.stringify(m.forbidden || []),
+        JSON.stringify(res.allocated_resources || []),
+        JSON.stringify(tools.tools || []),
+        JSON.stringify(deliv.deliverables || []),
+      ]
+    );
+
+    for (const k of kpiData.kpis || []) {
+      await pool.execute(
+        `INSERT INTO kpis (id, scope, department_id, name, target_value, current_value, unit, status)
+         VALUES (?, 'DEPARTMENT', ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE name=VALUES(name), target_value=VALUES(target_value), current_value=VALUES(current_value), status=VALUES(status)`,
+        [k.id, d.id, k.name, Number(k.target || 100), Number(k.current || 0), k.unit || "%", k.status || "ON_TRACK"]
+      );
+    }
+
+    await pool.execute(
+      `INSERT INTO department_reports (department_id, generated_at, status, health, total_agents, working_agents, resting_agents, kpi_avg_pct, report_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        d.id,
+        rep.generated_at || nowStr(),
+        rep.status || "ACTIVE",
+        rep.health || "HEALTHY",
+        Number(rep.agents_summary?.total || 0),
+        Number(rep.agents_summary?.working || 0),
+        Number(rep.agents_summary?.resting || 0),
+        Number(rep.kpi_summary?.avg_progress_pct || 0),
+        JSON.stringify(rep),
+      ]
+    );
+  }
+
+  // 3. Agents (HR Master Roster)
+  for (const ag of allAgents) {
+    await pool.execute(
+      `INSERT INTO agents (id, employee_code, department_id, display_name, codename, job_title, level, team, model_tier,
+        account_status, work_status, task_description, current_task, avatar_color, desk_x, desk_y, desk_z, desk_zone, managed_by_hr, last_action_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE department_id=VALUES(department_id), display_name=VALUES(display_name),
+        codename=VALUES(codename), job_title=VALUES(job_title), level=VALUES(level), team=VALUES(team),
+        model_tier=VALUES(model_tier), account_status=VALUES(account_status), work_status=VALUES(work_status),
+        current_task=VALUES(current_task), desk_x=VALUES(desk_x), desk_y=VALUES(desk_y), desk_z=VALUES(desk_z),
+        desk_zone=VALUES(desk_zone), last_action_at=VALUES(last_action_at)`,
+      [
+        ag.id,
+        ag.employee_code,
+        ag.department_id,
+        ag.display_name,
+        ag.name,
+        ag.job_title,
+        ag.level,
+        ag.team,
+        ag.model_tier,
+        ag.status,
+        ag.work_status,
+        ag.task,
+        ag.current_task,
+        ag.avatar_color,
+        Number(ag.desk_position?.x || 0),
+        Number(ag.desk_position?.y || 0),
+        Number(ag.desk_position?.z || 0),
+        ag.desk_position?.zone || "",
+        ag.managed_by_hr || "orch-nhan-su",
+        ag.last_action_at || nowStr(),
+      ]
+    );
+  }
+
+  // 4. Group KPIs + Chairman Report Snapshot + Escalations
+  for (const gk of execRep.group_kpis || []) {
+    await pool.execute(
+      `INSERT INTO kpis (id, scope, department_id, name, target_value, current_value, unit, status)
+       VALUES (?, 'GROUP', ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE name=VALUES(name), target_value=VALUES(target_value), current_value=VALUES(current_value), status=VALUES(status)`,
+      [gk.id, gk.owner_department || "orch-ceo", gk.name, Number(gk.target || 100), Number(gk.current || 0), gk.unit || "%", gk.status || "ON_TRACK"]
+    );
+  }
+
+  const ek = execRep.executive_kpis || {};
+  await pool.execute(
+    `INSERT INTO chairman_reports (generated_at, total_orchestrators, total_agents, working_agents, resting_agents, group_kpi_avg_pct, audit_verdict, pending_escalations, report_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      execRep.generated_at || nowStr(),
+      Number(ek.total_orchestrators || 0),
+      Number(ek.total_ai_agents || 0),
+      Number(ek.working_ai_agents || 0),
+      Number(ek.resting_ai_agents || 0),
+      Number(ek.group_kpi_avg_pct || 0),
+      ek.audit_verdict || "UNKNOWN",
+      Number(ek.pending_escalations || 0),
+      JSON.stringify(execRep),
+    ]
+  );
+
+  for (const esc of execRep.escalations || []) {
+    await pool.execute(
+      `INSERT INTO escalations (escalation_id, priority, status, from_department, from_agent, title, question, action_required, chairman_decision_note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status=VALUES(status), chairman_decision_note=VALUES(chairman_decision_note)`,
+      [
+        esc.escalation_id,
+        esc.priority || "HIGH",
+        esc.status || "PENDING",
+        esc.from_department || "orch-ceo",
+        esc.from_agent || "",
+        esc.title || "",
+        esc.question || "",
+        esc.action_required || "",
+        esc.chairman_decision_note || "",
+      ]
+    );
+  }
+
+  for (const c of contracts.contracts || []) {
+    await pool.execute(
+      `INSERT INTO department_contracts (contract_id, from_department, to_department, artifact_type, description, no_overlap_rule)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE description=VALUES(description), no_overlap_rule=VALUES(no_overlap_rule)`,
+      [c.contract_id, c.from_department, c.to_department, c.artifact_type, c.description || "", c.no_overlap_rule || ""]
+    );
+  }
+
+  for (const e of errorsReg.errors || []) {
+    await pool.execute(
+      `INSERT INTO distilled_errors (id, title, department, severity, symptom, root_cause, guardrail, reusable_for_future_companies, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE title=VALUES(title), guardrail=VALUES(guardrail), status=VALUES(status)`,
+      [e.id, e.title, e.department, e.severity || "HIGH", e.symptom || "", e.root_cause || "", e.guardrail || "", e.reusable_for_future_companies ? 1 : 0, e.status || "DISTILLED_ACTIVE"]
+    );
+  }
+
+  for (const pb of playbooksReg.playbooks || []) {
+    await pool.execute(
+      `INSERT INTO proven_playbooks (id, name, owner_department, category, summary, expected_impact, reusable_for_future_companies, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE name=VALUES(name), summary=VALUES(summary), status=VALUES(status)`,
+      [pb.id, pb.name, pb.owner_department, pb.category || "OPERATIONS", pb.summary || "", pb.expected_impact || "", pb.reusable_for_future_companies ? 1 : 0, pb.status || "PROVEN_BLUEPRINT"]
+    );
+  }
+
+  return { synced: true, db_status: dbStatus, counts };
+}
+
+/**
+ * HR Operation: Hire a brand-new AI Agent (UNLIMITED) with HR Employee Code, Display Name, Title & 3D Seat
+ */
+export async function hrHireAgent(payload: {
+  department_id: string;
+  display_name: string;
+  codename: string;
+  job_title: string;
+  level?: string;
+  team?: string;
+  model_tier?: string;
+  task?: string;
+  work_status?: WorkStatus;
+}): Promise<AgentRecord> {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
+  if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
+
+  const manifestPath = path.join(root, dept.path, "department.manifest.json");
+  const manifest = readJsonSafe<Record<string, any>>(manifestPath, { agents: [] });
+  const existingAll = getAllAgentsMaster();
+  const nextEmpNum = existingAll.length + 1;
+  const deptAgents = Array.isArray(manifest.agents) ? manifest.agents : [];
+  const zone = manifest.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: dept.name };
+  const idx = deptAgents.length;
+  const cols = deptAgents.length >= 12 ? 6 : 4;
+  const ws: WorkStatus = payload.work_status || "WORKING";
+
+  const newAgent: AgentRecord = {
+    id: `${dept.code || "AG"}-AG-${String(idx + 1).padStart(3, "0")}`,
+    employee_code: `NV-AI-${String(nextEmpNum).padStart(3, "0")}`,
+    department_id: dept.id,
+    department_name: dept.name,
+    department_code: dept.code || "",
+    display_name: payload.display_name.trim(),
+    name: payload.codename.trim() || payload.display_name.trim().replace(/\s+/g, "_"),
+    job_title: payload.job_title.trim(),
+    role: payload.job_title.trim(),
+    level: payload.level || "Specialist",
+    team: payload.team?.trim() || "Mở rộng",
+    model_tier: payload.model_tier || "Haiku / Flash",
+    status: ws === "PAUSED" ? "PAUSED" : "ACTIVE",
+    work_status: ws,
+    task: payload.task?.trim() || payload.job_title.trim(),
+    current_task: payload.task?.trim() || payload.job_title.trim(),
+    avatar_color: zone.color || "#38bdf8",
+    desk_position: {
+      x: Number((Number(zone.x || 0) + ((idx % cols) - (cols - 1) / 2) * 2.4).toFixed(2)),
+      y: 0,
+      z: Number((Number(zone.z || 0) + Math.floor(idx / cols) * 2.2).toFixed(2)),
+      zone: zone.label || dept.name,
+    },
+    managed_by_hr: "orch-nhan-su",
+    last_action_at: nowStr(),
+    added_at: nowStr(),
+  };
+
+  deptAgents.push(newAgent);
+  manifest.agents = deptAgents;
+  manifest.updated_at = nowStr();
+  writeJsonSafe(manifestPath, manifest);
+
+  await appendActivityLog({
+    agent_id: newAgent.id,
+    employee_code: newAgent.employee_code,
+    display_name: newAgent.display_name,
+    department_id: dept.id,
+    department_name: dept.name,
+    previous_status: "NEW_HIRE",
+    new_status: ws,
+    action_note: `Phòng Nhân sự tuyển dụng & bổ nhiệm '${newAgent.display_name}' chức vụ '${newAgent.job_title}' vào ${dept.name}.`,
+    actor: "Phòng Nhân sự (orch-nhan-su)",
+  });
+
+  await runPythonCorporateSync(false);
+  await syncAllToMySql();
+  return newAgent;
+}
+
+/**
+ * HR Operation: Rename Agent, Change Job Title / Level / Team / Model, Transfer Department, or Change Work Status
+ */
+export async function hrUpdateAgent(
+  agentId: string,
+  updates: {
+    display_name?: string;
+    codename?: string;
+    job_title?: string;
+    level?: string;
+    team?: string;
+    model_tier?: string;
+    task?: string;
+    current_task?: string;
+    work_status?: WorkStatus;
+    target_department_id?: string;
+    actor?: string;
+  }
+): Promise<AgentRecord> {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  let sourceDept: any = null;
+  let sourceManifest: Record<string, any> | null = null;
+  let sourceManifestPath = "";
+  let agentIdx = -1;
+
+  for (const d of cfg.departments_registry || []) {
+    const mp = path.join(root, d.path, "department.manifest.json");
+    const m = readJsonSafe<Record<string, any>>(mp, {});
+    const idx = (m.agents || []).findIndex((a: any) => a.id === agentId || a.employee_code === agentId);
+    if (idx !== -1) {
+      sourceDept = d;
+      sourceManifest = m;
+      sourceManifestPath = mp;
+      agentIdx = idx;
+      break;
+    }
+  }
+
+  if (!sourceDept || !sourceManifest || agentIdx === -1) {
+    throw new Error(`Không tìm thấy nhân sự AI '${agentId}' trong Tập đoàn.`);
+  }
+
+  const ag = { ...sourceManifest.agents[agentIdx] };
+  const prevWorkStatus = ag.work_status || "WORKING";
+
+  if (updates.display_name !== undefined && updates.display_name.trim()) ag.display_name = updates.display_name.trim();
+  if (updates.codename !== undefined && updates.codename.trim()) ag.name = updates.codename.trim();
+  if (updates.job_title !== undefined && updates.job_title.trim()) {
+    ag.job_title = updates.job_title.trim();
+    ag.role = updates.job_title.trim();
+  }
+  if (updates.level !== undefined && updates.level.trim()) ag.level = updates.level.trim();
+  if (updates.team !== undefined && updates.team.trim()) ag.team = updates.team.trim();
+  if (updates.model_tier !== undefined && updates.model_tier.trim()) ag.model_tier = updates.model_tier.trim();
+  if (updates.task !== undefined) ag.task = updates.task.trim();
+  if (updates.current_task !== undefined) ag.current_task = updates.current_task.trim();
+  if (updates.work_status !== undefined) {
+    ag.work_status = updates.work_status;
+    ag.status = updates.work_status === "PAUSED" ? "PAUSED" : "ACTIVE";
+  }
+  ag.last_action_at = nowStr();
+
+  let finalDept = sourceDept;
+  // Department transfer handled cleanly by HR!
+  if (updates.target_department_id && updates.target_department_id !== sourceDept.id) {
+    const targetDept = (cfg.departments_registry || []).find((d: any) => d.id === updates.target_department_id);
+    if (!targetDept) throw new Error(`Không tìm thấy phòng chuyển đến '${updates.target_department_id}'`);
+    const targetMp = path.join(root, targetDept.path, "department.manifest.json");
+    const targetManifest = readJsonSafe<Record<string, any>>(targetMp, { agents: [] });
+    const targetZone = targetManifest.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: targetDept.name };
+    const newIdx = (targetManifest.agents || []).length;
+    const cols = newIdx >= 12 ? 6 : 4;
+    ag.avatar_color = targetZone.color || "#38bdf8";
+    ag.desk_position = {
+      x: Number((Number(targetZone.x || 0) + ((newIdx % cols) - (cols - 1) / 2) * 2.4).toFixed(2)),
+      y: 0,
+      z: Number((Number(targetZone.z || 0) + Math.floor(newIdx / cols) * 2.2).toFixed(2)),
+      zone: targetZone.label || targetDept.name,
+    };
+
+    sourceManifest.agents.splice(agentIdx, 1);
+    sourceManifest.updated_at = nowStr();
+    writeJsonSafe(sourceManifestPath, sourceManifest);
+
+    targetManifest.agents = [...(targetManifest.agents || []), ag];
+    targetManifest.updated_at = nowStr();
+    writeJsonSafe(targetMp, targetManifest);
+    finalDept = targetDept;
+  } else {
+    sourceManifest.agents[agentIdx] = ag;
+    sourceManifest.updated_at = nowStr();
+    writeJsonSafe(sourceManifestPath, sourceManifest);
+  }
+
+  await appendActivityLog({
+    agent_id: ag.id,
+    employee_code: ag.employee_code || ag.id,
+    display_name: ag.display_name || ag.name,
+    department_id: finalDept.id,
+    department_name: finalDept.name,
+    previous_status: prevWorkStatus,
+    new_status: ag.work_status || "WORKING",
+    action_note:
+      updates.current_task ||
+      `Cập nhật hồ sơ nhân sự (${ag.display_name} — ${ag.job_title} · ${finalDept.name} · Trạng thái: ${ag.work_status})`,
+    actor: updates.actor || "Phòng Nhân sự (orch-nhan-su)",
+  });
+
+  await runPythonCorporateSync(false);
+  await syncAllToMySql();
+
+  return {
+    ...ag,
+    department_id: finalDept.id,
+    department_name: finalDept.name,
+    department_code: finalDept.code || "",
+  };
+}

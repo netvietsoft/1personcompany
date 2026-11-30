@@ -1,5 +1,5 @@
 {
-  "schema_version": "5.0.0",
+  "schema_version": "5.1.0",
   "id": "orch-dau-tu-du-an",
   "code": "DTDA",
   "name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
@@ -15,6 +15,12 @@
   "forbidden": [
     "Không tự ý giải ngân đầu tư hoặc mở công ty con thực tế trước khi Chủ tịch phê duyệt Escalation."
   ],
+  "office_3d_zone": {
+    "x": 10,
+    "z": 24,
+    "color": "#a855f7",
+    "label": "Ban Đầu Tư & 10x"
+  },
   "orchestrator": {
     "name": "Ventures & 10x Blueprint Orchestrator (Ban Đầu tư & Phát triển dự án)",
     "model_tier": "Opus / Pro",
@@ -31,7 +37,22 @@
       "team": "Chiến lược & Đầu tư",
       "model_tier": "Opus / Pro",
       "status": "ACTIVE",
-      "task": "Đề xuất các sáng kiến nhân 10 doanh thu (Mini-Game/Web Tool theo trend, 5 ngôn ngữ RPM cao, nhân bản mô hình Tập đoàn)."
+      "task": "Đề xuất các sáng kiến nhân 10 doanh thu (Mini-Game/Web Tool theo trend, 5 ngôn ngữ RPM cao, nhân bản mô hình Tập đoàn).",
+      "employee_code": "NV-AI-078",
+      "display_name": "Phương Anh",
+      "job_title": "Trưởng Ban Đầu tư & Giám Đốc Khát Vọng 10x",
+      "level": "C-Level / Director",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#a855f7",
+      "work_status": "WORKING",
+      "current_task": "Đề xuất các sáng kiến nhân 10 doanh thu (Mini-Game/Web Tool theo trend, 5 ngôn ngữ RPM cao, nhân bản mô hình Tập đoàn).",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 6.4,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Ban Đầu Tư & 10x"
+      }
     },
     {
       "id": "DTDA-AG-002",
@@ -40,7 +61,22 @@
       "team": "Thẩm định Dự án",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Đánh giá điểm hòa vốn, biên lợi nhuận, rủi ro vốn cho từng dự án mới trước khi trình CEO & Chủ tịch."
+      "task": "Đánh giá điểm hòa vốn, biên lợi nhuận, rủi ro vốn cho từng dự án mới trước khi trình CEO & Chủ tịch.",
+      "employee_code": "NV-AI-079",
+      "display_name": "Gia Bảo",
+      "job_title": "Chuyên viên Phân tích & Thẩm định Dự án (ROI)",
+      "level": "Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#a855f7",
+      "work_status": "WORKING",
+      "current_task": "Đánh giá điểm hòa vốn, biên lợi nhuận, rủi ro vốn cho từng dự án mới trước khi trình CEO & Chủ tịch.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 8.8,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Ban Đầu Tư & 10x"
+      }
     },
     {
       "id": "DTDA-AG-003",
@@ -49,8 +85,23 @@
       "team": "Nhân bản Mô hình",
       "model_tier": "Sonnet / Standard",
       "status": "ACTIVE",
-      "task": "Đóng gói preset ngành nghề (Tech/Media, Game Studio, DTC, AI Agency) để khởi tạo công ty mới trong 1 lệnh."
+      "task": "Đóng gói preset ngành nghề (Tech/Media, Game Studio, DTC, AI Agency) để khởi tạo công ty mới trong 1 lệnh.",
+      "employee_code": "NV-AI-080",
+      "display_name": "Trúc Linh",
+      "job_title": "Kiến trúc sư Nhân bản Công ty 1 Người Mẫu",
+      "level": "Senior Specialist",
+      "managed_by_hr": "orch-nhan-su",
+      "avatar_color": "#a855f7",
+      "work_status": "WORKING",
+      "current_task": "Đóng gói preset ngành nghề (Tech/Media, Game Studio, DTC, AI Agency) để khởi tạo công ty mới trong 1 lệnh.",
+      "last_action_at": "2026-11-30 11:46:43",
+      "desk_position": {
+        "x": 11.2,
+        "y": 0.0,
+        "z": 24.0,
+        "zone": "Ban Đầu Tư & 10x"
+      }
     }
   ],
-  "updated_at": "2026-11-30 11:17:31"
+  "updated_at": "2026-11-30 11:46:43"
 }
