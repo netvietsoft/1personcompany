@@ -46,3 +46,7 @@ Bắt buộc gửi Escalation chờ Chủ tịch duyệt trước khi thực hi�
 ## Điều 10 — Chuẩn tên file & Ghi đủ 6 hạng mục sau mọi đầu việc
 - Mọi file báo cáo/tài liệu sinh mới phải tuân thủ [03_FILE_NAMING_HARD_RULE.md](03_FILE_NAMING_HARD_RULE.md).
 - Mọi công việc hoàn thành (hoặc dừng do lỗi) đều phải đóng sổ đủ 6 hạng mục theo [04_POST_TASK_MANDATORY_PROTOCOL.md](04_POST_TASK_MANDATORY_PROTOCOL.md).
+
+## Điều 11 — Luồng Dữ liệu Doanh nghiệp (`BUSINESS DATA/IN` ➔ `OUT` — Hợp đồng `CT-09`)
+- **`BUSINESS DATA/IN/`** chứa dữ liệu gốc hiện có của doanh nghiệp do Chủ tịch đưa vào/import: mọi AI Agent chỉ có quyền **ĐỌC & PHÂN TÍCH**, tuyệt đối **KHÔNG xóa hoặc ghi đè** file gốc trong `IN/`.
+- **`BUSINESS DATA/OUT/`** chứa dữ liệu đã làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm chính thức: mọi báo cáo/thành phẩm xuất vào `OUT/` phải chuẩn hóa theo luật đặt tên file và liên kết đầy đủ lên Web Portal (`/du-lieu-doanh-nghiep`).

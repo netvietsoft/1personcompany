@@ -63,3 +63,8 @@ Mọi AI Agent (không ngoại lệ bất kỳ model/hãng nào) **BẮT BUỘC 
 4. **Chuỗi Giao việc 3 tầng & Tự báo cáo sự cố:**
    - Chủ tịch đưa yêu cầu ➔ CEO phân công từng đơn vị kèm tiến độ & deadline ➔ Phòng ban phân công từng Agent (`ONE_TIME` / `DAILY_RECURRING`). Mọi trạng thái `AGENT_ERROR`, `CANNOT_HANDLE`, `DELAYED` tự động báo lên Giám đốc phòng xử lý trực tiếp hoặc đẩy lên CEO / Chủ tịch.
 
+## 5. KHO DỮ LIỆU DOANH NGHIỆP TẬP TRUNG (`BUSINESS DATA/IN` & `BUSINESS DATA/OUT` — `CT-09`)
+
+* **`BUSINESS DATA/IN/` (Đầu vào — `READ-ONLY` cho AI Agents):** Chứa toàn bộ dữ liệu hiện có của doanh nghiệp đã vận hành từ trước do Chủ tịch đưa vào / import để 10 Orchestrators đọc và phân tích. Cấm xóa/ghi đè tệp gốc trong `IN/`.
+* **`BUSINESS DATA/OUT/` (Đầu ra — Báo cáo sức khỏe, Sản phẩm & Thành phẩm):** Chứa dữ liệu đã làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm bàn giao chính thức — tự động đồng bộ lên Web Portal (`/du-lieu-doanh-nghiep` & `/bao-cao-ket-qua-hoan-thanh`) với đầy đủ định dạng Docs / Word / Excel, Đã đọc / Chưa đọc và URL chia sẻ SEO.
+

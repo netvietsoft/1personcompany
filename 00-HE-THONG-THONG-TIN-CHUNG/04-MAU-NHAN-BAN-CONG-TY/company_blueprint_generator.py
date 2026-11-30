@@ -173,6 +173,23 @@ def generate_company_instance(
             if (src_dept / fname).exists():
                 shutil.copy2(src_dept / fname, dst_dept / fname)
 
+    # 4b. Initialize clean BUSINESS DATA (IN / OUT) vault for the new company (never copying confidential template data)
+    biz_in_dir = output_dir / "BUSINESS DATA" / "IN"
+    biz_out_dir = output_dir / "BUSINESS DATA" / "OUT"
+    biz_in_dir.mkdir(parents=True, exist_ok=True)
+    biz_out_dir.mkdir(parents=True, exist_ok=True)
+    biz_readme_src = GROUP_ROOT / "BUSINESS DATA" / "README.md"
+    if biz_readme_src.exists():
+        shutil.copy2(biz_readme_src, output_dir / "BUSINESS DATA" / "README.md")
+    (biz_in_dir / "input_business_data.txt").write_text(
+        f"Là nơi Chủ tịch {chairman_name} đưa data / import dữ liệu hiện có của {company_name} để vận hành và phân tích (AI Agents chỉ đọc).\n",
+        encoding="utf-8",
+    )
+    (biz_out_dir / "Output_Business_data.txt").write_text(
+        f"Là nơi lưu trữ dữ liệu đã làm sạch, chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm của {company_name}.\n",
+        encoding="utf-8",
+    )
+
     # 5. Copy root control files & launcher bats
     for root_file in (
         "package.json",

@@ -37,6 +37,7 @@ GROUP_ROOT = Path(os.environ.get("NEXTAI_GROUP_ROOT") or Path(__file__).resolve(
 INFO_DIR = GROUP_ROOT / "00-HE-THONG-THONG-TIN-CHUNG"
 CORP_RES_DIR = GROUP_ROOT / "00-TAI-NGUYEN-TAP-DOAN"
 CHAIRMAN_DIR = GROUP_ROOT / "00-BAO-CAO-CHU-TICH"
+BUSINESS_DATA_DIR = GROUP_ROOT / "BUSINESS DATA"
 
 CONFIG_PATH = INFO_DIR / "01-DINH-HUONG-TAM-NHIN" / "company.config.json"
 VISION_PATH = INFO_DIR / "01-DINH-HUONG-TAM-NHIN" / "VISION_MISSION_PRODUCTS.md"
@@ -412,6 +413,37 @@ def sync_entire_corporation(run_marketing_runner: bool = False) -> Dict[str, Any
     paused_agents = sum(r["agents_summary"]["paused"] for r in dept_reports)
     pending_escalations = [e for e in escalations if e.get("status", "PENDING") == "PENDING"]
 
+    def _scan_biz_zone(zone: str) -> Dict[str, Any]:
+        zdir = BUSINESS_DATA_DIR / zone
+        zdir.mkdir(parents=True, exist_ok=True)
+        files = []
+        total_bytes = 0
+        for p in sorted(zdir.rglob("*")):
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            st = p.stat()
+            total_bytes += st.st_size
+            files.append({
+                "filename": p.name,
+                "relative_path": str(p.relative_to(GROUP_ROOT)).replace("\\", "/"),
+                "size_bytes": st.st_size,
+                "updated_at": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            })
+        return {"zone": zone, "count": len(files), "total_size_bytes": total_bytes, "files": files[:50]}
+
+    biz_in = _scan_biz_zone("IN")
+    biz_out = _scan_biz_zone("OUT")
+    business_data_summary = {
+        "root_path": "BUSINESS DATA",
+        "in_count": biz_in["count"],
+        "out_count": biz_out["count"],
+        "in_size_bytes": biz_in["total_size_bytes"],
+        "out_size_bytes": biz_out["total_size_bytes"],
+        "portal_route": "/du-lieu-doanh-nghiep",
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    save_json(BUSINESS_DATA_DIR / "data_catalog.json", {**business_data_summary, "in_files": biz_in["files"], "out_files": biz_out["files"]})
+
     chairman_report = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "company_name": cfg.get("company_name", "NextAI"),
@@ -437,8 +469,11 @@ def sync_entire_corporation(run_marketing_runner: bool = False) -> Dict[str, Any
             "distilled_errors_count": len(errors_reg.get("errors", [])),
             "proven_playbooks_count": len(playbooks_reg.get("playbooks", [])),
             "active_handoffs_count": len(all_handoffs),
+            "business_data_in_count": biz_in["count"],
+            "business_data_out_count": biz_out["count"],
             "recommended_backend_port": free_port,
         },
+        "business_data_summary": business_data_summary,
         "group_kpis": group_kpis.get("corporate_kpis", []),
         "department_reports_summary": dept_reports,
         "independent_audit": audit_report,

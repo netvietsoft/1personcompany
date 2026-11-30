@@ -2,6 +2,7 @@ export type PortalTabKey =
   | "overview"
   | "work"
   | "deliverables"
+  | "businessdata"
   | "resources"
   | "autonomy"
   | "keys"
@@ -51,6 +52,16 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     seoTitle: "Báo Cáo Văn Phòng (Docs · Word · Excel) & Kết Quả Hoàn Thành — NextAI",
     seoDescription:
       "Xem báo cáo hoàn thành của 10 phòng ban theo trạng thái Chưa đọc / Đã đọc, đọc dạng văn phòng Docs, tải xuống Word (.docx), Excel (.xlsx), gửi đi và chia sẻ qua URL chuẩn SEO.",
+  },
+  {
+    tab: "businessdata",
+    slug: "du-lieu-doanh-nghiep",
+    href: "/du-lieu-doanh-nghiep",
+    navLabel: "Dữ liệu DN (IN / OUT)",
+    pageTitle: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)",
+    seoTitle: "Dữ Liệu Doanh Nghiệp (BUSINESS DATA · IN / OUT) — NextAI Group OS",
+    seoDescription:
+      "Kết nối tập trung BUSINESS DATA: import dữ liệu đầu vào hiện có (IN) để 10 phòng ban phân tích và quản lý báo cáo sức khỏe doanh nghiệp, dữ liệu làm sạch, sản phẩm và thành phẩm đầu ra (OUT).",
   },
   {
     tab: "resources",

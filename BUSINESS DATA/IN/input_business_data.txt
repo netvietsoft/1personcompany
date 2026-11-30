@@ -1,0 +1,1 @@
+Là nơi chủ tịch đưa data , import data của doanh nghiệp đã có sẵn , dữ liệu đầu vào để vận hành phân tích 

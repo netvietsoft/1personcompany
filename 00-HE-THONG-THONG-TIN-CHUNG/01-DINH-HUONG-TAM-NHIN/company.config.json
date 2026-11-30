@@ -42,6 +42,15 @@
       "custom-cli-webhook"
     ]
   },
+  "business_data": {
+    "root_path": "BUSINESS DATA",
+    "in_path": "BUSINESS DATA/IN",
+    "out_path": "BUSINESS DATA/OUT",
+    "contract_id": "CT-09",
+    "in_description": "Dữ liệu đầu vào hiện có của doanh nghiệp đã vận hành từ trước do Chủ tịch đưa vào / import để vận hành và phân tích (AI Agents chỉ được đọc, cấm ghi đè/xóa).",
+    "out_description": "Dữ liệu đầu ra đã làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm chính thức của doanh nghiệp.",
+    "portal_route": "/du-lieu-doanh-nghiep"
+  },
   "human_headcount_reference": {
     "current_active_humans": 1,
     "lean_stage_reference": 16,

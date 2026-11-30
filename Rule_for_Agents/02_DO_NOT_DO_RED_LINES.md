@@ -19,3 +19,4 @@
 13. **CẤM xóa dữ liệu lịch sử kiểm toán, nhật ký hành động (`ACTION_ACTIVITY_LOG`), kho lỗi (`CORPORATE_ERRORS`) hoặc lịch sử Git (`git push --force`, `git reset --hard`)** khi không có lệnh trực tiếp từ Chủ tịch.
 14. **CẤM tự ý vượt qua hàng rào bảo mật, CAPTCHA hoặc kiểm soát truy cập:** Khi gặp rào chắn xác thực con người / đăng nhập hết hạn, phải dừng lại và báo ngay trên Web Portal để Chủ tịch xử lý.
 15. **CẤM để sót thương hiệu cũ hoặc sao chép mù quáng lỗi cũ (`ERR-*`):** Trước khi nộp sản phẩm phải rà sạch tên thương hiệu `NextAI` và đối chiếu 100% danh mục lỗi `ERR-*` đã chưng cất.
+16. **CẤM xóa hoặc ghi đè dữ liệu đầu vào trong `BUSINESS DATA/IN/` (`CT-09`):** Toàn bộ dữ liệu hiện có của doanh nghiệp trong `BUSINESS DATA/IN/` là tài sản gốc chỉ đọc (`READ-ONLY`) đối với AI Agents; mọi bản làm sạch, phân tích, báo cáo sức khỏe và thành phẩm bắt buộc ghi ra `BUSINESS DATA/OUT/` hoặc thư mục phòng ban.

@@ -20,6 +20,7 @@ import {
   Database,
   ExternalLink,
   FileCheck2,
+  FolderArchive,
   HardDrive,
   KeyRound,
   LayoutDashboard,
@@ -44,6 +45,7 @@ import SmartAutonomyPanel from "./SmartAutonomyPanel";
 import RuleHubPanel from "./RuleHubPanel";
 import ResourcesPanel from "./ResourcesPanel";
 import DeliverablesPanel from "./DeliverablesPanel";
+import BusinessDataPanel from "./BusinessDataPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -94,6 +96,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
   });
   const [pendingResReqs, setPendingResReqs] = useState(0);
   const [unreadReportsCount, setUnreadReportsCount] = useState(0);
+  const [bizDataCounts, setBizDataCounts] = useState({ in_count: 0, out_count: 0 });
 
   useEffect(() => {
     setTab(initialTab);
@@ -249,13 +252,14 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes, provRes, reqRes, resRes, delivRes] = await Promise.all([
+      const [ovRes, actRes, provRes, reqRes, resRes, delivRes, bizRes] = await Promise.all([
         fetch("/api/overview").then((r) => r.json()),
         fetch("/api/action").then((r) => r.json()),
         fetch("/api/providers").then((r) => r.json()),
         fetch("/api/hr/requisitions").then((r) => r.json()),
         fetch("/api/resources").then((r) => r.json()),
         fetch("/api/deliverables").then((r) => r.json()),
+        fetch("/api/business-data").then((r) => r.json()),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
@@ -275,6 +279,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
       if (reqRes.ok) setRequisitions(reqRes.requisitions || []);
       if (resRes.ok) setPendingResReqs(resRes.summary?.pending_requests_count ?? 0);
       if (delivRes.ok) setUnreadReportsCount(delivRes.summary?.unread_count ?? 0);
+      if (bizRes.ok) setBizDataCounts({ in_count: bizRes.summary?.in_count ?? 0, out_count: bizRes.summary?.out_count ?? 0 });
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -754,6 +759,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
     overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
     work: { title: "Giao việc & Tiến độ", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent (1 lần & hằng ngày) & báo sự cố lên Giám đốc" },
     deliverables: { title: "Công việc hoàn thành & Kết quả", sub: "Xem các đầu việc phòng ban đã hoàn thành, biên bản 6 hạng mục và mở đọc trực tiếp tệp báo cáo/sản phẩm" },
+    businessdata: { title: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)", sub: "IN: dữ liệu gốc đầu vào hiện có của doanh nghiệp (AI chỉ đọc) · OUT: dữ liệu sạch, báo cáo sức khỏe & sản phẩm/thành phẩm (CT-09)" },
     resources: { title: "Tài nguyên & Yêu cầu bổ sung", sub: "Theo dõi tài nguyên đang có, tài nguyên còn lại (RAM/Ổ đĩa/Ngân sách/Token/Proxy) và duyệt phiếu yêu cầu thêm tài nguyên" },
     autonomy: { title: "Đa Model · MCP · Skills Tự chủ", sub: "Gán model riêng theo phòng/chức năng (Claude · Codex · Gemini Image · Veo 3), cắm MCP/API/Token ngoài và cấp quyền Do Smart Things" },
     keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
@@ -801,6 +807,18 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
           <FileCheck2 size={17} /> Kết quả hoàn thành
         </span>
         {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount} mới</span>}
+      </Link>
+
+      <Link
+        href={ROUTE_BY_TAB.businessdata.href}
+        className={`nav-btn ${tab === "businessdata" ? "active" : ""}`}
+        aria-current={tab === "businessdata" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
+        <span className="nav-btn-left">
+          <FolderArchive size={17} /> Dữ liệu DN (IN / OUT)
+        </span>
+        <span className="nav-badge">{bizDataCounts.in_count}/{bizDataCounts.out_count}</span>
       </Link>
 
       <Link
@@ -1274,6 +1292,11 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
         {/* TAB 1D: COMPLETED DEPARTMENT TASKS & DIRECT RESULT VIEWER */}
         {tab === "deliverables" && (
           <DeliverablesPanel departments={departments} onNotify={notify} onDataChanged={loadAll} />
+        )}
+
+        {/* TAB 1F: BUSINESS DATA LAKE (IN = EXISTING BUSINESS INPUT, OUT = CLEANED HEALTH REPORTS & FINISHED PRODUCTS) */}
+        {tab === "businessdata" && (
+          <BusinessDataPanel departments={departments} onNotify={notify} onDataChanged={loadAll} />
         )}
 
         {/* TAB 1E: CORPORATE RESOURCES (AVAILABLE / REMAINING / RESOURCE REQUESTS) */}
@@ -2554,7 +2577,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
           <Activity size={20} />
           <span>Action</span>
         </Link>
-        <button className={`bottom-tab ${["resources", "autonomy", "keys", "office3d", "hr", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+        <button className={`bottom-tab ${["businessdata", "resources", "autonomy", "keys", "office3d", "hr", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
           <Menu size={20} />
           <span>Thêm</span>
           {(criticalProviders.length > 0 || pendingReqs.length > 0) && (

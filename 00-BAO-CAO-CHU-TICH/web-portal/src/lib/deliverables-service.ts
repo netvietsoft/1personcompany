@@ -13,7 +13,7 @@ export interface DeliverableArtifact {
   department_id: string;
   department_name: string;
   department_code: string;
-  folder_kind: "BAO-CAO" | "SAN-PHAM" | "PHAN-BIEN" | "CHU-TICH";
+  folder_kind: "BAO-CAO" | "SAN-PHAM" | "PHAN-BIEN" | "CHU-TICH" | "BUSINESS-IN" | "BUSINESS-OUT";
   filename: string;
   relative_path: string;
   size_bytes: number;
@@ -250,6 +250,40 @@ export function getCompletedDeliverablesOverview() {
       pushArtifact("orch-vp-chu-tich", "BÁO CÁO CHỦ TỊCH", "VPCT", "CHU-TICH", path.join(chDir, entry.name), entry.name);
     }
   }
+
+  // BUSINESS DATA (OUT = cleaned data, health reports, finished products; IN = imported raw business data)
+  const scanBusinessZoneRecursive = (
+    dir: string,
+    zone: "IN" | "OUT",
+    folderKind: "BUSINESS-IN" | "BUSINESS-OUT",
+    deptName: string,
+    deptCode: string
+  ) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scanBusinessZoneRecursive(full, zone, folderKind, deptName, deptCode);
+      } else if (entry.isFile()) {
+        pushArtifact("orch-vp-chu-tich", deptName, deptCode, folderKind, full, entry.name);
+      }
+    }
+  };
+  scanBusinessZoneRecursive(
+    path.join(root, "BUSINESS DATA", "OUT"),
+    "OUT",
+    "BUSINESS-OUT",
+    "BUSINESS DATA · ĐẦU RA (OUT)",
+    "BIZ-OUT"
+  );
+  scanBusinessZoneRecursive(
+    path.join(root, "BUSINESS DATA", "IN"),
+    "IN",
+    "BUSINESS-IN",
+    "BUSINESS DATA · ĐẦU VÀO (IN)",
+    "BIZ-IN"
+  );
 
   // Sort: Unread first, then hard-rule-compliant, then newest mtime
   artifacts.sort((a, b) => {

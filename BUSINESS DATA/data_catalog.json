@@ -1,0 +1,32 @@
+{
+  "root_path": "BUSINESS DATA",
+  "in_path": "BUSINESS DATA/IN",
+  "out_path": "BUSINESS DATA/OUT",
+  "portal_route": "/du-lieu-doanh-nghiep",
+  "in_count": 1,
+  "out_count": 1,
+  "out_unread_count": 1,
+  "in_size_bytes": 139,
+  "out_size_bytes": 127,
+  "updated_at": "2026-11-30 17:24:14",
+  "in_files": [
+    {
+      "filename": "input_business_data.txt",
+      "relative_path": "BUSINESS DATA/IN/input_business_data.txt",
+      "category": "DOCUMENT",
+      "size_bytes": 139,
+      "updated_at": "2026-11-30 17:07"
+    }
+  ],
+  "out_files": [
+    {
+      "filename": "Output_Business_data.txt",
+      "relative_path": "BUSINESS DATA/OUT/Output_Business_data.txt",
+      "seo_url": "/bao-cao/biz-out-business-out-output-business-data",
+      "category": "DOCUMENT",
+      "is_read": false,
+      "size_bytes": 127,
+      "updated_at": "2026-11-30 17:08"
+    }
+  ]
+}

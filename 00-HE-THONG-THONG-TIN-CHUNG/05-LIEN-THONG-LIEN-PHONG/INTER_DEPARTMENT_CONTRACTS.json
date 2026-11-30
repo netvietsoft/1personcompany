@@ -65,6 +65,14 @@
       "artifact_type": "HR_STAFFING_REQUISITION_AND_ROSTER_CONTROL",
       "description": "Quy trình 2 chiều chuẩn: Khi bất kỳ Orchestrator phòng ban nào cần thêm nhân sự AI, bổ nhiệm chức vụ/cấp bậc, đổi Model AI (Google/ChatGPT/Claude/DeepSeek/Muse/Grok/Qwen/Local) hoặc điều chuyển phòng ban → gửi Phiếu Yêu Cầu Nhân Sự (HR Requisition) sang Phòng Nhân sự. Phòng Nhân sự thẩm định và thực hiện cấp mã NV-AI-*, đặt tên nhân sự, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng, bố trí bàn 3D và theo dõi trạng thái Làm việc / Nghỉ.",
       "no_overlap_rule": "Các phòng ban KHÔNG tự cấp mã nhân viên hay tự tạo Agent ngoài sổ bộ; chỉ Phòng Nhân sự (orch-nhan-su) có thẩm quyền cấp phát biên chế AI chính thức và đồng bộ lên HR_AGENT_ROSTER_MASTER.json & MySQL DB."
+    },
+    {
+      "contract_id": "CT-09",
+      "from_department": "ALL_DEPARTMENTS",
+      "to_department": "ALL_DEPARTMENTS",
+      "artifact_type": "BUSINESS_DATA_IN_OUT_PIPELINE",
+      "description": "Luồng dữ liệu doanh nghiệp tập trung BUSINESS DATA/: Chủ tịch đưa/import dữ liệu hiện có của doanh nghiệp vào BUSINESS DATA/IN/ → 10 Orchestrators đọc, phân tích, làm sạch, sản xuất → Xuất dữ liệu sạch, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm vào BUSINESS DATA/OUT/ (đồng bộ trực tiếp lên Web Portal /du-lieu-doanh-nghiep và /bao-cao-ket-qua-hoan-thanh).",
+      "no_overlap_rule": "BUSINESS DATA/IN/ là vùng CHỈ ĐỌC (READ-ONLY) đối với mọi AI Agent — tuyệt đối cấm xóa hoặc ghi đè dữ liệu gốc đầu vào. Mọi kết quả đầu ra khi đẩy vào BUSINESS DATA/OUT/ phải tuân thủ luật cứng đặt tên file và ghi đủ 6 hạng mục hậu kiểm."
     }
   ]
 }
