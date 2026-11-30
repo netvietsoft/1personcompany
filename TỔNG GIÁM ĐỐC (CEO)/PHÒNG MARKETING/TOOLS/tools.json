@@ -1,0 +1,30 @@
+{
+  "department_id": "orch-marketing",
+  "updated_at": "2026-11-30 11:17:31",
+  "tools": [
+    {
+      "name": "34+ Agents Marketing Runner (Do Smart Things)",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/SOURCE/scripts/one_company_34_agents_runner.py",
+      "type": "RUNNER"
+    },
+    {
+      "name": "Content Automation & FFmpeg Tools",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/nextai_automation_tools.py",
+      "type": "LIBRARY"
+    },
+    {
+      "name": "Content Monetization Factory Skill",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/.agents/skills/content-monetization-factory/SKILL.md",
+      "type": "SKILL"
+    },
+    {
+      "name": "Do Smart Things Skill",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/.agents/skills/do-smart-things/SKILL.md",
+      "type": "SKILL"
+    }
+  ],
+  "skills": [
+    "do-smart-things",
+    "content-monetization-factory"
+  ]
+}

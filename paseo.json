@@ -1,0 +1,17 @@
+{
+  "name": "nextai-group-corporation",
+  "scripts": {
+    "portal": {
+      "command": "python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/web_portal_server.py --no-browser",
+      "description": "Khởi chạy Web Portal Điều Hành Chủ Tịch NextAI (Live API + Can thiệp Đa kênh)"
+    },
+    "sync-all": {
+      "command": "python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/corporate_engine.py",
+      "description": "Đồng bộ toàn bộ 9 Orchestrator phòng ban, chạy Kiểm toán Ban Giám sát & cập nhật Báo cáo Chủ tịch"
+    },
+    "marketing-run": {
+      "command": "python \"TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/SOURCE/scripts/one_company_34_agents_runner.py\"",
+      "description": "Chạy chu trình Do Smart Things của Phòng Marketing (34+ AI Agents)"
+    }
+  }
+}

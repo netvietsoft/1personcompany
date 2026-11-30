@@ -1,0 +1,20 @@
+{
+  "department_id": "orch-dau-tu-du-an",
+  "updated_at": "2026-11-30 11:17:31",
+  "tools": [
+    {
+      "name": "1-Person Company Blueprint Generator",
+      "path": "00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY/company_blueprint_generator.py",
+      "type": "GENERATOR"
+    },
+    {
+      "name": "Industry Presets Catalog",
+      "path": "00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY/industry_presets.json",
+      "type": "CONFIG"
+    }
+  ],
+  "skills": [
+    "venture-roi-analysis",
+    "company-blueprint-cloning"
+  ]
+}

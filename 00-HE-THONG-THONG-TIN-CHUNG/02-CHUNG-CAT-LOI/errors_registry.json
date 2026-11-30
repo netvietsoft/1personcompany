@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-30 11:10:00",
+  "purpose": "Kho chưng cất lỗi toàn Tập đoàn NextAI — tự động kế thừa sang mọi công ty 1-Person Company nhân bản trong tương lai.",
+  "errors": [
+    {
+      "id": "ERR-001",
+      "title": "Lỗi Whisper CUDA fp16=True trên GPU GTX 1660 Ti",
+      "department": "orch-marketing",
+      "severity": "HIGH",
+      "reusable_for_future_companies": true,
+      "symptom": "Whisper mặc định fp16=True trên GPU Turing gây NaN hoặc sai lệch phụ đề.",
+      "root_cause": "Thiếu cấu hình ép fp16=False cho kiến trúc GPU Turing.",
+      "guardrail": "Luôn truyền fp16=False khi gọi model.transcribe().",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-002",
+      "title": "Lỗi HTTP 429 khi tải phụ đề tự động bằng yt-dlp",
+      "department": "orch-marketing",
+      "severity": "MEDIUM",
+      "reusable_for_future_companies": true,
+      "symptom": "Batch tải video bị dừng giữa chừng do YouTube/Facebook trả HTTP 429.",
+      "root_cause": "Gọi --write-auto-subs không có --ignore-errors.",
+      "guardrail": "Luôn dùng --ignore-errors và tách phụ đề bằng Whisper CUDA cục bộ.",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-003",
+      "title": "Báo cáo xong ảo khi công cụ/thiết bị mất kết nối ngầm",
+      "department": "orch-ban-giam-sat",
+      "severity": "CRITICAL",
+      "reusable_for_future_companies": true,
+      "symptom": "ADB, Proxy hoặc tool hỏng nhưng báo cáo QA vẫn ghi cứng PASS.",
+      "root_cause": "Hardcode chuỗi PASS tĩnh thay vì tính từ trạng thái đo thực tế.",
+      "guardrail": "Mọi báo cáo sức khỏe & QA phải tính động từ tool_health thực tế; offline bắt buộc báo STANDBY/OFFLINE.",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-004",
+      "title": "Rủi ro khóa tài khoản AdMob/AdSense khi test bằng Live Key",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "CRITICAL",
+      "reusable_for_future_companies": true,
+      "symptom": "Test trên máy thật với Live Key làm Google tính Invalid Traffic.",
+      "root_cause": "Không khóa cứng Google Test Ad Unit IDs trong môi trường dev/test.",
+      "guardrail": "Ép dùng ca-app-pub-3940256099942544/...; chỉ bật Live Key khi Chủ tịch duyệt Escalation.",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-005",
+      "title": "Script runner ghi đè xóa trắng hộp thư inbox_links.txt",
+      "department": "orch-marketing",
+      "severity": "HIGH",
+      "reusable_for_future_companies": true,
+      "symptom": "Mọi link mới người dùng dán vào inbox bị mất sạch sau mỗi lần chạy script.",
+      "root_cause": "Dùng open(..., 'w') ghi đè dữ liệu mẫu vô điều kiện.",
+      "guardrail": "Chỉ khởi tạo file mẫu nếu file chưa tồn tại; luôn đọc dữ liệu thực từ inbox.",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-006",
+      "title": "Hardcode đường dẫn ổ đĩa cũ (E:\\1COMPANY\\VAN-HANH)",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "reusable_for_future_companies": true,
+      "symptom": "Batch/Script hỏng khi chuyển thư mục, sang máy khác hoặc chạy trong Git Worktree.",
+      "root_cause": "Ghi cứng đường dẫn tuyệt đối thay vì resolve tương đối.",
+      "guardrail": "Dùng %~dp0 (Batch), $PSScriptRoot (PowerShell) và Path(__file__).resolve() (Python).",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-007",
+      "title": "Gộp Giám sát & Công nghệ vào trong Phòng Marketing gây dẫm chân nhau",
+      "department": "orch-ceo",
+      "severity": "CRITICAL",
+      "reusable_for_future_companies": true,
+      "symptom": "Phòng thực thi tự chấm QA cho chính mình; tài sản công nghệ lẫn trong marketing.",
+      "root_cause": "Thiếu kiến trúc Đa-Orchestrator và hợp đồng phân tách ranh giới sở hữu.",
+      "guardrail": "Mỗi phòng là 1 Orchestrator có owns riêng; Ban Giám sát báo thẳng Chủ tịch; liên kết qua Handoff Bus.",
+      "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-008",
+      "title": "Quét cổng mạng không kiểm tra bind() & làm sạch brand/AdMob thiếu ngữ cảnh",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "MEDIUM",
+      "reusable_for_future_companies": true,
+      "symptom": "Chọn port <1024 không bind được trên Windows; đổi brand tạo com.nextai.nextai; trộn lẫn loại AdMob Unit.",
+      "root_cause": "Dùng connect_ex thay vì bind(); regex thay thế đồng loạt không bảo toàn ngữ cảnh.",
+      "guardrail": "Kiểm tra cổng bằng socket.bind() từ 1025..10000 (ưu tiên >=3000); giữ đúng ngữ cảnh package & loại AdMob Test Unit.",
+      "status": "DISTILLED_ACTIVE"
+    }
+  ]
+}

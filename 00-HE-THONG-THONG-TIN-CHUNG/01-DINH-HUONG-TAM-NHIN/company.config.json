@@ -1,0 +1,133 @@
+{
+  "schema_version": "5.0.0",
+  "company_id": "nextai-group-template",
+  "company_name": "NextAI",
+  "legal_display_name": "Tập đoàn Công nghệ & AI Tự chủ NextAI",
+  "is_reference_template": true,
+  "template_purpose": "Công ty Mẫu 1 Người (NextAI Group OS) — dùng vận hành thực tế và nhân bản cài đặt cho nhiều công ty khác nhau.",
+  "chairman": {
+    "name": "Tony Phạm",
+    "title": "Chủ tịch Tập đoàn (Single Human Owner)",
+    "governance_mode": "WAITING_FOR_ESCALATIONS_AND_DIRECT_INTERVENTION"
+  },
+  "brand": {
+    "primary_name": "NextAI",
+    "package_root": "com.nextai.solution",
+    "allowed_identifiers": [
+      "next",
+      "nextai",
+      "next.ai",
+      "nextai.solution",
+      "nextai.technology",
+      "nextai.global",
+      "nextaiglobal",
+      "nextaitechnology",
+      "nextaisolution"
+    ],
+    "domains": {
+      "primary": "https://nextai.solution",
+      "global_portal": "https://nextai.global",
+      "technology": "https://nextai.technology"
+    }
+  },
+  "architecture": {
+    "model": "MULTI_ORCHESTRATOR_FRACTAL_CORPORATION",
+    "max_agents_per_department": null,
+    "agent_limit_policy": "UNLIMITED_PER_DEPARTMENT",
+    "supported_control_channels": [
+      "web-portal",
+      "agent-orchestrator-ao",
+      "paseo",
+      "custom-cli-webhook"
+    ]
+  },
+  "human_headcount_reference": {
+    "current_active_humans": 1,
+    "lean_stage_reference": 16,
+    "full_scale_reference": 50,
+    "rule": "Không cộng AI Agents vào biên chế con người; AI Agents được quản lý động theo từng Department Orchestrator."
+  },
+  "departments_registry": [
+    {
+      "id": "orch-vp-chu-tich",
+      "code": "VPCT",
+      "name": "VĂN PHÒNG CHỦ TỊCH",
+      "path": "VĂN PHÒNG CHỦ TỊCH",
+      "parent_id": "CHAIRMAN",
+      "tier": "EXECUTIVE_OFFICE",
+      "reports_to": "Chủ tịch Tony Phạm"
+    },
+    {
+      "id": "orch-ban-giam-sat",
+      "code": "BGS",
+      "name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "path": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "parent_id": "CHAIRMAN",
+      "tier": "INDEPENDENT_AUDIT",
+      "reports_to": "Chủ tịch Tony Phạm"
+    },
+    {
+      "id": "orch-ceo",
+      "code": "CEO",
+      "name": "TỔNG GIÁM ĐỐC (CEO)",
+      "path": "TỔNG GIÁM ĐỐC (CEO)",
+      "parent_id": "CHAIRMAN",
+      "tier": "EXECUTIVE_MANAGEMENT",
+      "reports_to": "Chủ tịch Tony Phạm"
+    },
+    {
+      "id": "orch-marketing",
+      "code": "MKT",
+      "name": "PHÒNG MARKETING",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING",
+      "parent_id": "orch-ceo",
+      "tier": "DEPARTMENT",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
+      "id": "orch-kinh-doanh",
+      "code": "KD",
+      "name": "PHÒNG KINH DOANH",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG KINH DOANH",
+      "parent_id": "orch-ceo",
+      "tier": "DEPARTMENT",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
+      "id": "orch-tai-chinh",
+      "code": "TCKT",
+      "name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN",
+      "parent_id": "orch-ceo",
+      "tier": "DEPARTMENT",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
+      "id": "orch-san-pham-cong-nghe",
+      "code": "SPCN",
+      "name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "parent_id": "orch-ceo",
+      "tier": "DIVISION",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
+      "id": "orch-van-hanh-ho-tro",
+      "code": "VHHT",
+      "name": "KHỐI VẬN HÀNH & HỖ TRỢ",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ",
+      "parent_id": "orch-ceo",
+      "tier": "DIVISION",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    },
+    {
+      "id": "orch-dau-tu-du-an",
+      "code": "DTDA",
+      "name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+      "parent_id": "orch-ceo",
+      "tier": "STRATEGIC_BOARD",
+      "reports_to": "Tổng Giám Đốc (CEO)"
+    }
+  ]
+}

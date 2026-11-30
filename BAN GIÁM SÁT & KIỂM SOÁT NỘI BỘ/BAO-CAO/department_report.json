@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-30 11:22:44",
+  "department_id": "orch-ban-giam-sat",
+  "department_code": "BGS",
+  "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+  "path": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+  "parent_id": "CHAIRMAN",
+  "tier": "INDEPENDENT_AUDIT",
+  "reports_to": "Chủ tịch Tony Phạm",
+  "orchestrator": {
+    "name": "Independent Audit Orchestrator (Ban Giám sát & Kiểm soát nội bộ)",
+    "model_tier": "Opus / Pro (Khác hãng với Worker)",
+    "ao_project_id": "nextai-orch-ban-giam-sat",
+    "paseo_workspace_path": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "status": "ACTIVE",
+  "health": "HEALTHY",
+  "agent_policy": "UNLIMITED",
+  "agents_summary": {
+    "total": 5,
+    "active": 5,
+    "paused": 0
+  },
+  "kpi_summary": {
+    "avg_progress_pct": 98.3,
+    "on_track": 3,
+    "at_risk": 0,
+    "off_track": 0,
+    "total": 3
+  },
+  "resources_count": 4,
+  "tools_count": 4,
+  "deliverables_count": 1,
+  "open_directives_count": 0,
+  "open_reworks_count": 0,
+  "incoming_handoffs_count": 0,
+  "outgoing_handoffs_count": 0,
+  "qa_status": "READY",
+  "highlights": "Kiểm toán độc lập 100% các phòng ban, phát hiện báo cáo ảo (ERR-003), chống rò rỉ Live Ads Keys (ERR-004), kiểm tra tuân thủ thương hiệu NextAI, ngân sách và hợp đồng liên phòng — BÁO CÁO TRỰC TIẾP CHỦ TỊCH."
+}

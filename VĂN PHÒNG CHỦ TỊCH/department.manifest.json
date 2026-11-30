@@ -1,0 +1,66 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-vp-chu-tich",
+  "code": "VPCT",
+  "name": "VĂN PHÒNG CHỦ TỊCH",
+  "parent_id": "CHAIRMAN",
+  "tier": "EXECUTIVE_OFFICE",
+  "reports_to": "Chủ tịch Tony Phạm",
+  "status": "ACTIVE",
+  "mission": "Hỗ trợ Chủ tịch Tony Phạm tổng hợp Báo cáo riêng của Chủ tịch, lọc hàng đợi Escalation, theo dõi chỉ thị can thiệp toàn Tập đoàn và vận hành Hệ thống Thông tin Chung.",
+  "owns": [
+    "VĂN PHÒNG CHỦ TỊCH/",
+    "00-BAO-CAO-CHU-TICH/",
+    "00-HE-THONG-THONG-TIN-CHUNG/"
+  ],
+  "forbidden": [
+    "Không tự ý sửa mã nguồn sản phẩm của Khối SP&CN hoặc tự duyệt báo cáo kiểm toán thay Ban Giám sát."
+  ],
+  "orchestrator": {
+    "name": "Chief of Staff Orchestrator (Văn phòng Chủ tịch)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-vp-chu-tich",
+    "paseo_workspace_path": "VĂN PHÒNG CHỦ TỊCH",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "VPCT-AG-001",
+      "name": "Chairman_ChiefOfStaff_Simon",
+      "role": "Chánh Văn Phòng Chủ Tịch (Orchestrator)",
+      "team": "Điều phối Chủ tịch",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Tổng hợp báo cáo toàn Tập đoàn mỗi ngày để Chủ tịch nắm trọn trong 10–15 phút."
+    },
+    {
+      "id": "VPCT-AG-002",
+      "name": "Escalation_Triage_Secretary",
+      "role": "Thư ký Phân loại Quyết định Vượt cấp",
+      "team": "Điều phối Chủ tịch",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Sắp xếp ưu tiên Escalation (Live Keys, Ngân sách, Phát hành, Công ty mới) trình Chủ tịch."
+    },
+    {
+      "id": "VPCT-AG-003",
+      "name": "Chairman_Directive_Tracker",
+      "role": "Chuyên viên Theo dõi Chỉ thị Can thiệp",
+      "team": "Điều phối Chủ tịch",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Đảm bảo 100% lệnh can thiệp từ Web Portal / ao / paseo được phòng ban xử lý đúng hạn."
+    },
+    {
+      "id": "VPCT-AG-004",
+      "name": "Corporate_Knowledge_Curator",
+      "role": "Thủ thư Hệ thống Thông tin Chung & Chưng cất",
+      "team": "Tri thức Tập đoàn",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Chưng cất Lỗi & Quy trình hiệu quả để sẵn sàng nhân bản cho các Công ty 1 Người tương lai."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

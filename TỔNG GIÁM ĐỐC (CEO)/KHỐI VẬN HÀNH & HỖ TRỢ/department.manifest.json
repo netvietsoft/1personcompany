@@ -1,0 +1,73 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-van-hanh-ho-tro",
+  "code": "VHHT",
+  "name": "KHỐI VẬN HÀNH & HỖ TRỢ",
+  "parent_id": "orch-ceo",
+  "tier": "DIVISION",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Phòng Nhân sự - Hành chính (bao gồm hồ sơ AI Agents & tuyển dụng khi mở rộng), Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ/"
+  ],
+  "forbidden": [
+    "Không tự ý thay đổi kiến trúc mã nguồn của Khối SP&CN hoặc tự phê duyệt chi ngân sách."
+  ],
+  "orchestrator": {
+    "name": "COO Operations & Support Orchestrator (Khối Vận hành & Hỗ trợ)",
+    "model_tier": "Sonnet / Pro",
+    "ao_project_id": "nextai-orch-van-hanh-ho-tro",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI VẬN HÀNH & HỖ TRỢ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "VHHT-AG-001",
+      "name": "COO_Operations_Orchestrator",
+      "role": "Giám đốc Vận hành AI (COO Orchestrator)",
+      "team": "Ban Lãnh Đạo COO",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Bảo đảm 4 mảng Triển khai, Nhân sự-Hành chính, CSKH và Pháp chế vận hành đồng bộ không đứt gãy."
+    },
+    {
+      "id": "VHHT-AG-002",
+      "name": "Client_Delivery_SOP_Lead",
+      "role": "Trưởng bộ phận Triển khai & Chuẩn hóa Quy trình",
+      "team": "01-Triển khai & Quy trình",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Triển khai gói Công ty 1 Người cho khách hàng (nhận từ CT-03) và đóng gói quy trình hiệu quả vào 03-CHUNG-CAT-QUY-TRINH/."
+    },
+    {
+      "id": "VHHT-AG-003",
+      "name": "HR_Admin_Agent_Registry_Manager",
+      "role": "Trưởng phòng Nhân sự - Hành chính & Danh bạ AI Agents",
+      "team": "Phòng Nhân sự - Hành chính",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Quản trị hồ sơ nhân sự con người (khi mở rộng 16→50 người) tách bạch hoàn toàn với hồ sơ onboarding AI Agents."
+    },
+    {
+      "id": "VHHT-AG-004",
+      "name": "Customer_Success_Support_Bot",
+      "role": "Trưởng phòng Chăm sóc Khách hàng (CSKH)",
+      "team": "02-Chăm sóc khách hàng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN."
+    },
+    {
+      "id": "VHHT-AG-005",
+      "name": "Legal_IP_Compliance_Counsel",
+      "role": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ",
+      "team": "03-Pháp chế & SHTT",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Rà soát hợp đồng B2B, chính sách bản quyền nội dung, Google Play / AdMob / AdSense policy."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-30 11:15:00",
+  "owner": "Tập đoàn NextAI (Chủ tịch Tony Phạm)",
+  "shared_pool": [
+    {
+      "id": "RES-GPU-01",
+      "name": "Local AI Compute Node (GPU NVIDIA GTX 1660 Ti)",
+      "type": "HARDWARE",
+      "status": "AVAILABLE",
+      "notes": "Chạy Whisper CUDA (bắt buộc fp16=False theo ERR-001) & FFmpeg render 0-token.",
+      "allocated_to": ["orch-marketing", "orch-san-pham-cong-nghe"]
+    },
+    {
+      "id": "RES-DEV-A50",
+      "name": "Thiết bị kiểm thử thật SAMSUNG A50 (ADB 192.168.1.2:35977)",
+      "type": "TEST_DEVICE",
+      "status": "STANDBY",
+      "notes": "Pairing port 28721, mã ghép 741742. Cấm dùng Live AdMob Key khi test (ERR-004).",
+      "allocated_to": ["orch-san-pham-cong-nghe", "orch-ban-giam-sat"]
+    },
+    {
+      "id": "RES-AI-MODELS",
+      "name": "Quỹ Token & AI Coding CLI (Claude Code / Codex / Gemini / Qwen / DeepSeek)",
+      "type": "AI_COMPUTE_BUDGET",
+      "status": "ACTIVE",
+      "notes": "Áp dụng PB-005: Chỉ Orchestrator dùng model cao cấp, Worker dùng model trung/nhẹ, Media dùng script 0-token.",
+      "allocated_to": ["ALL_ORCHESTRATORS"]
+    },
+    {
+      "id": "RES-BRAND-DOMAINS",
+      "name": "Hệ thống Thương hiệu & Tên miền NextAI (nextai.solution / nextai.global / nextai.technology)",
+      "type": "BRAND_ASSET",
+      "status": "ACTIVE",
+      "notes": "Quy chuẩn duy nhất cho mọi sản phẩm Owned Media & truyền thông.",
+      "allocated_to": ["orch-marketing", "orch-san-pham-cong-nghe", "orch-kinh-doanh"]
+    },
+    {
+      "id": "RES-ORCH-TOOLS",
+      "name": "Hạ tầng Điều phối Đa Kênh (Web Portal + Agent Orchestrator ao + Paseo CLI)",
+      "type": "PLATFORM",
+      "status": "ACTIVE",
+      "notes": "Cho phép Chủ tịch giám sát & can thiệp tức thời tới mọi phòng ban và từng AI Agent.",
+      "allocated_to": ["ALL_ORCHESTRATORS"]
+    },
+    {
+      "id": "RES-ADS-TEST",
+      "name": "Bộ mã Quảng cáo Google AdMob/AdSense Test Keys (Safe Mode)",
+      "type": "MONETIZATION_CREDENTIAL",
+      "status": "LOCKED_SAFE_TEST",
+      "notes": "Chuyển sang Live Keys bắt buộc qua Escalation Chủ tịch duyệt.",
+      "allocated_to": ["orch-san-pham-cong-nghe", "orch-tai-chinh", "orch-ban-giam-sat"]
+    }
+  ],
+  "department_allocations": {
+    "orch-vp-chu-tich": ["RES-AI-MODELS", "RES-ORCH-TOOLS"],
+    "orch-ban-giam-sat": ["RES-AI-MODELS", "RES-ORCH-TOOLS", "RES-DEV-A50", "RES-ADS-TEST"],
+    "orch-ceo": ["RES-AI-MODELS", "RES-ORCH-TOOLS"],
+    "orch-marketing": ["RES-GPU-01", "RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ORCH-TOOLS"],
+    "orch-kinh-doanh": ["RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ORCH-TOOLS"],
+    "orch-tai-chinh": ["RES-AI-MODELS", "RES-ADS-TEST", "RES-ORCH-TOOLS"],
+    "orch-san-pham-cong-nghe": ["RES-GPU-01", "RES-DEV-A50", "RES-AI-MODELS", "RES-BRAND-DOMAINS", "RES-ADS-TEST", "RES-ORCH-TOOLS"],
+    "orch-van-hanh-ho-tro": ["RES-AI-MODELS", "RES-ORCH-TOOLS"],
+    "orch-dau-tu-du-an": ["RES-AI-MODELS", "RES-ORCH-TOOLS"]
+  }
+}

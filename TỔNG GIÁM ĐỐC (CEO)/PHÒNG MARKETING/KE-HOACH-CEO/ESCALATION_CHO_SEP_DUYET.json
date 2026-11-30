@@ -1,0 +1,23 @@
+[
+  {
+    "escalation_id": "CEO_DECISION_01",
+    "priority": "HIGH",
+    "from_agent": "Simon (Chief of Staff) & Joey (Distribution Director)",
+    "question": "Gói nội dung Đa kênh đầu tiên (Video + Phụ đề Việt hóa + Lệnh FFmpeg lách bản quyền + Bài đăng FB Reels / YT Shorts / Threads / X) đã chuẩn bị xong trong NHIEM-VU/. Sếp có duyệt kết nối Token/Profile để lên lịch đăng tự động không?",
+    "action_required": "Duyệt danh sách kênh đích hoặc thả thêm link video mới vào NHIEM-VU/inbox_links.txt"
+  },
+  {
+    "escalation_id": "CEO_DECISION_02",
+    "priority": "HIGH",
+    "from_agent": "Ross (Product Director) & Rachel (Monetization Director)",
+    "question": "Cổng Web Game HTML5 NextAI (SOURCE/nextai_web_game_portal.html) và cấu hình Backend (Port trống :1000) đã dựng xong với mã Quảng cáo TEST an toàn. Khi nào Sếp muốn thay mã AdSense / AdMob thật (Live Production Keys) để bắt đầu thu tiền?",
+    "action_required": "Chỉ bật Live Keys khi Sếp bấm duyệt để bảo vệ tuyệt đối tài khoản AdSense/AdMob"
+  },
+  {
+    "escalation_id": "CEO_DECISION_03",
+    "priority": "MEDIUM",
+    "from_agent": "Toby (Process & MCP Watchdog)",
+    "question": "Khi cần test APK trực tiếp lên điện thoại SAMSUNG A50 (192.168.1.2:35977), mời Sếp bật 'Gỡ lỗi không dây (Wireless Debugging)' trên máy và chạy file NHIEM-VU-LAM-LAI/AUTO_RETRY_ADB_SAMSUNG_A50.bat.",
+    "action_required": "Bật Wireless Debugging trên Samsung A50 khi sẵn sàng test APK"
+  }
+]

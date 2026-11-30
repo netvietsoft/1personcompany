@@ -1,0 +1,32 @@
+{
+  "department_id": "orch-tai-chinh",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "TCKT-KPI-01",
+      "name": "Tỷ lệ kiểm soát chi phí Token & Ads trong giới hạn ngân sách duyệt",
+      "target": 100,
+      "current": 96,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "TCKT-KPI-02",
+      "name": "Tỷ lệ đối soát chính xác doanh thu 3 kênh (AdSense/AdMob, Affiliate, Direct)",
+      "target": 100,
+      "current": 92,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "TCKT-KPI-03",
+      "name": "Tỷ lệ khoản chi tuân thủ đủ quy trình 4 bước (Đề nghị–Đối chiếu–Duyệt–Chi)",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    }
+  ]
+}

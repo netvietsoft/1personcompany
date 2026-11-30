@@ -1,0 +1,56 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-dau-tu-du-an",
+  "code": "DTDA",
+  "name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+  "parent_id": "orch-ceo",
+  "tier": "STRATEGIC_BOARD",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Thẩm định cơ hội kinh doanh mới, thiết kế sáng kiến đột phá 10x (Phoebe Chief Dreaming Officer) và vận hành Nhà máy Nhân bản Công ty Mẫu 1 Người (company_blueprint_generator.py) cho các công ty con/khách hàng tương lai.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN/",
+    "00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY/"
+  ],
+  "forbidden": [
+    "Không tự ý giải ngân đầu tư hoặc mở công ty con thực tế trước khi Chủ tịch phê duyệt Escalation."
+  ],
+  "orchestrator": {
+    "name": "Ventures & 10x Blueprint Orchestrator (Ban Đầu tư & Phát triển dự án)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-dau-tu-du-an",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "DTDA-AG-001",
+      "name": "Phoebe_Chief_Dreaming_Investment_Lead",
+      "role": "Trưởng Ban Đầu tư & Giám Đốc Khát Vọng 10x",
+      "team": "Chiến lược & Đầu tư",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Đề xuất các sáng kiến nhân 10 doanh thu (Mini-Game/Web Tool theo trend, 5 ngôn ngữ RPM cao, nhân bản mô hình Tập đoàn)."
+    },
+    {
+      "id": "DTDA-AG-002",
+      "name": "Project_ROI_Feasibility_Analyst",
+      "role": "Chuyên viên Phân tích & Thẩm định Dự án (ROI)",
+      "team": "Thẩm định Dự án",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Đánh giá điểm hòa vốn, biên lợi nhuận, rủi ro vốn cho từng dự án mới trước khi trình CEO & Chủ tịch."
+    },
+    {
+      "id": "DTDA-AG-003",
+      "name": "Company_Blueprint_Factory_Architect",
+      "role": "Kiến trúc sư Nhân bản Công ty 1 Người Mẫu",
+      "team": "Nhân bản Mô hình",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Đóng gói preset ngành nghề (Tech/Media, Game Studio, DTC, AI Agency) để khởi tạo công ty mới trong 1 lệnh."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

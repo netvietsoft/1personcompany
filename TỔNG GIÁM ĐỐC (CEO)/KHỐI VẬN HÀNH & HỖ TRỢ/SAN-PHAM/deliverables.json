@@ -1,0 +1,12 @@
+{
+  "department_id": "orch-van-hanh-ho-tro",
+  "updated_at": "2026-11-30 11:17:31",
+  "deliverables": [
+    {
+      "id": "VHHT-DEL-01",
+      "name": "Bộ 6 Quy Trình Chuẩn Đã Chưng Cất (PROVEN_PLAYBOOKS)",
+      "path": "00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH/PROVEN_PLAYBOOKS.md",
+      "status": "LIVE"
+    }
+  ]
+}

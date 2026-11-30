@@ -1,0 +1,73 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-kinh-doanh",
+  "code": "KD",
+  "name": "PHÒNG KINH DOANH",
+  "parent_id": "orch-ceo",
+  "tier": "DEPARTMENT",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Tiếp nhận Leads từ Marketing (CT-02), tư vấn & chốt hợp đồng B2B/B2C, phát triển đối tác phân phối/cài đặt Công ty 1 Người Mẫu và bàn giao đơn hàng cho Khối Vận hành (CT-03).",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/PHÒNG KINH DOANH/"
+  ],
+  "forbidden": [
+    "Không tự ý cam kết tính năng kỹ thuật chưa được Khối SP&CN xác nhận; không tự sửa điều khoản pháp chế chuẩn."
+  ],
+  "orchestrator": {
+    "name": "Sales Director Orchestrator (Phòng Kinh doanh)",
+    "model_tier": "Sonnet / Pro",
+    "ao_project_id": "nextai-orch-kinh-doanh",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG KINH DOANH",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "KD-AG-001",
+      "name": "Sales_Director_Orchestrator",
+      "role": "Giám đốc Kinh doanh AI (Orchestrator)",
+      "team": "Quản trị Kinh doanh",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Quản lý phễu doanh số, phân bổ lead, dự báo doanh thu và trình chính sách chiết khấu lớn lên CEO/Chủ tịch."
+    },
+    {
+      "id": "KD-AG-002",
+      "name": "B2B_Solution_Account_Exec",
+      "role": "Chuyên viên Kinh doanh Giải pháp B2B & Cài đặt 1-Person Corp",
+      "team": "Bán hàng B2B",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Tư vấn gói cài đặt hệ thống công ty AI tự chủ cho chủ doanh nghiệp và chốt hợp đồng."
+    },
+    {
+      "id": "KD-AG-003",
+      "name": "Channel_Partner_Dev_Bot",
+      "role": "Chuyên viên Phát triển Đối tác Bán hàng",
+      "team": "Đối tác & Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Mở rộng mạng lưới đại lý, cộng tác viên bán gói giải pháp và tài trợ thương hiệu."
+    },
+    {
+      "id": "KD-AG-004",
+      "name": "Sales_Proposal_Quote_Builder",
+      "role": "Chuyên viên Lập Báo giá & Đề xuất Thương mại",
+      "team": "Hỗ trợ Bán hàng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tự động soạn proposal, báo giá theo khung giá chuẩn từ Phòng Tài chính."
+    },
+    {
+      "id": "KD-AG-005",
+      "name": "Sales_Admin_CRM_Handoff_Bot",
+      "role": "Sales Admin & Bàn giao Hợp đồng sang Vận hành",
+      "team": "Hỗ trợ Bán hàng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Cập nhật CRM, kiểm tra hồ sơ ký kết và mở phiếu Handoff CT-03 sang Khối Vận hành."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

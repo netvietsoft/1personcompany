@@ -1,0 +1,32 @@
+{
+  "department_id": "orch-kinh-doanh",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "KD-KPI-01",
+      "name": "Tỷ lệ phản hồi Lead nhận từ Marketing trong vòng 2 giờ",
+      "target": 95,
+      "current": 88,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "KD-KPI-02",
+      "name": "Số hợp đồng / đối tác triển khai gói giải pháp NextAI mới/quý",
+      "target": 10,
+      "current": 4,
+      "unit": "hợp đồng",
+      "status": "AT_RISK"
+    },
+    {
+      "id": "KD-KPI-03",
+      "name": "Tỷ lệ hồ sơ hợp đồng đầy đủ bàn giao sạch sang Khối Vận hành",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-ban-giam-sat",
+  "code": "BGS",
+  "name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+  "parent_id": "CHAIRMAN",
+  "tier": "INDEPENDENT_AUDIT",
+  "reports_to": "Chủ tịch Tony Phạm",
+  "status": "ACTIVE",
+  "mission": "Kiểm toán độc lập 100% các phòng ban, phát hiện báo cáo ảo (ERR-003), chống rò rỉ Live Ads Keys (ERR-004), kiểm tra tuân thủ thương hiệu NextAI, ngân sách và hợp đồng liên phòng — BÁO CÁO TRỰC TIẾP CHỦ TỊCH.",
+  "owns": [
+    "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ/"
+  ],
+  "forbidden": [
+    "Tuyệt đối KHÔNG trực tiếp làm thay sản xuất nội dung/code của các phòng để bảo toàn tính độc lập kiểm toán (ERR-007)."
+  ],
+  "orchestrator": {
+    "name": "Independent Audit Orchestrator (Ban Giám sát & Kiểm soát nội bộ)",
+    "model_tier": "Opus / Pro (Khác hãng với Worker)",
+    "ao_project_id": "nextai-orch-ban-giam-sat",
+    "paseo_workspace_path": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "BGS-AG-001",
+      "name": "Chief_Auditor_Orchestrator",
+      "role": "Trưởng Ban Giám Sát & Kiểm Soát Nội Bộ",
+      "team": "Kiểm toán Độc lập",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Điều hành kiểm toán định kỳ và đột xuất theo lệnh Chủ tịch; phát cảnh báo đỏ trực tiếp lên Web Portal."
+    },
+    {
+      "id": "BGS-AG-002",
+      "name": "Brand_And_AdPolicy_Inspector",
+      "role": "Thanh tra Rò rỉ Thương hiệu & Live AdMob Keys",
+      "team": "Kiểm soát Tuân thủ",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Quét toàn bộ mã nguồn/HTML chặn rò rỉ brand cũ và Live Key khi chưa có duyệt Escalation."
+    },
+    {
+      "id": "BGS-AG-003",
+      "name": "Anti_FakeReport_Watchdog",
+      "role": "Thanh tra Chống Báo cáo Ảo & Sức khỏe Công cụ",
+      "team": "Kiểm soát Quy trình",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Đối chiếu số liệu thực tế công cụ/KPI/ADB; đánh FAIL mọi báo cáo PASS giả tạo."
+    },
+    {
+      "id": "BGS-AG-004",
+      "name": "Financial_Control_Auditor",
+      "role": "Kiểm toán Đối soát Chi tiêu 4 Bước",
+      "team": "Kiểm soát Tài chính",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Kiểm tra phân quyền đề nghị–đối chiếu–duyệt–chi để tránh một phòng tự duyệt toàn chuỗi."
+    },
+    {
+      "id": "BGS-AG-005",
+      "name": "Error_Postmortem_Distiller",
+      "role": "Chuyên viên Chưng cất Lỗi Hệ thống",
+      "team": "Tri thức Rủi ro",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Ghi nhận nguyên nhân gốc & guardrail vào 02-CHUNG-CAT-LOI/ để phòng ngừa vĩnh viễn."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

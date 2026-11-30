@@ -1,0 +1,12 @@
+{
+  "department_id": "orch-tai-chinh",
+  "updated_at": "2026-11-30 11:17:31",
+  "deliverables": [
+    {
+      "id": "TCKT-DEL-01",
+      "name": "Báo cáo Kiểm soát Ngân sách & Dòng tiền Phòng Tài chính",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN/BAO-CAO/department_report.json",
+      "status": "LIVE"
+    }
+  ]
+}

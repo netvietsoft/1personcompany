@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NextAI Group — Web Portal Điều Hành Chủ Tịch</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-box">
+        <div class="brand-logo">N</div>
+        <div>
+          <div class="brand-name" id="brandName">NextAI</div>
+          <div class="brand-sub">1-Person Corp OS v5.0</div>
+        </div>
+      </div>
+
+      <div class="chairman-chip">
+        <span class="dot-live"></span>
+        <div>
+          <div class="chairman-label">CHỦ TỊCH TẬP ĐOÀN</div>
+          <div class="chairman-name" id="chairmanName">Tony Phạm</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-btn active" data-tab="executive">👑 Báo Cáo Chủ Tịch</button>
+        <button class="nav-btn" data-tab="departments">🏢 Phòng Ban &amp; Từng Agent</button>
+        <button class="nav-btn" data-tab="intervene">⚡ Can Thiệp Đa Kênh</button>
+        <button class="nav-btn" data-tab="handoffs">🔗 Liên Thông Liên Phòng</button>
+        <button class="nav-btn" data-tab="knowledge">🧠 Thông Tin Chung &amp; Chưng Cất</button>
+        <button class="nav-btn" data-tab="blueprint">🏭 Nhân Bản Công Ty Mẫu</button>
+      </nav>
+
+      <div class="sidebar-section-title">CÂY ORCHESTRATORS</div>
+      <div class="quick-dept-list" id="quickDeptList"></div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Báo Cáo Điều Hành Riêng Của Chủ Tịch</h1>
+          <div class="topbar-meta" id="topbarMeta">Đang đồng bộ dữ liệu thực tế toàn Tập đoàn...</div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary" id="btnSyncAll">⟳ Đồng bộ toàn Tập đoàn</button>
+          <button class="btn btn-primary" id="btnSyncWithMkt">▶ Chạy Chu trình + Đồng bộ</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- TAB 1: CHAIRMAN EXECUTIVE REPORT -->
+      <section id="tab-executive" class="tab-panel active">
+        <div class="kpi-grid" id="execKpiCards"></div>
+
+        <div class="grid-2">
+          <div class="card card-accent-red">
+            <div class="card-head">
+              <h2>🚨 Hàng Đợi Escalation Chờ Chủ Tịch Duyệt</h2>
+              <span class="pill pill-warn" id="pendingEscBadge">0 chờ duyệt</span>
+            </div>
+            <div id="escalationsContainer"></div>
+          </div>
+
+          <div class="card card-accent-amber">
+            <div class="card-head">
+              <h2>🛡️ Kiểm Toán Độc Lập — Ban Giám Sát &amp; Kiểm Soát Nội Bộ</h2>
+              <span class="pill" id="auditVerdictBadge">Đang kiểm tra</span>
+            </div>
+            <div id="auditContainer"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>📊 Tiến Độ KPI Tập Đoàn Phân Bổ Xuống Các Phòng</h2>
+          </div>
+          <div id="groupKpisContainer"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>🔌 Trạng Thái Thực Tế Kênh Can Thiệp &amp; Công Cụ (ERR-003)</h2>
+            </div>
+            <div id="toolsHealthContainer"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>📜 Nhật Ký Can Thiệp Gần Đây Của Chủ Tịch</h2>
+            </div>
+            <div id="recentInterventionsContainer"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: DEPARTMENTS & DRILL-DOWN TO EVERY AGENT -->
+      <section id="tab-departments" class="tab-panel">
+        <div class="dept-layout">
+          <div class="card dept-tree-card">
+            <h2>🏛️ Sơ Đồ Tập Đoàn (Bấm Để Xem Sâu)</h2>
+            <p class="muted">Từ Chủ tịch → Ban Giám sát / CEO → từng Phòng ban Orchestrator → từng AI Agent.</p>
+            <div id="orgTreeContainer"></div>
+          </div>
+
+          <div class="dept-detail-col" id="deptDetailContainer">
+            <div class="card"><p class="muted">Chọn một Phòng/Khối bên trái để xem chi tiết báo cáo phòng, KPI, tài nguyên và toàn bộ AI Agents.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: LIVE MULTI-CHANNEL INTERVENTION -->
+      <section id="tab-intervene" class="tab-panel">
+        <div class="grid-2">
+          <div class="card card-accent-blue">
+            <h2>⚡ Gửi Lệnh Can Thiệp Trực Tiếp Từ Chủ Tịch</h2>
+            <p class="muted">Áp dụng tức thời khi phòng ban hoặc bất kỳ AI Agent nào hoạt động sai, chậm KPI hoặc cần điều chỉnh tài nguyên — hỗ trợ Web Local, <code>ao</code>, <code>paseo</code> và Custom CLI.</p>
+            <form id="interveneForm" class="form-stack">
+              <label>
+                Phòng ban / Khối mục tiêu
+                <select id="ivDeptSelect" required></select>
+              </label>
+              <label>
+                AI Agent cụ thể (để trống = toàn bộ Orchestrator phòng)
+                <select id="ivAgentSelect">
+                  <option value="">— Toàn bộ Phòng ban / Orchestrator —</option>
+                </select>
+              </label>
+              <div class="form-row-2">
+                <label>
+                  Hành động can thiệp
+                  <select id="ivActionSelect">
+                    <option value="DIRECTIVE">Gửi Chỉ thị trực tiếp (CHAIRMAN_OVERRIDE)</option>
+                    <option value="RUN_DO_SMART_THINGS">Kích hoạt chạy chu trình phòng ngay</option>
+                    <option value="PAUSE">Tạm dừng khẩn cấp (PAUSE)</option>
+                    <option value="RESUME">Mở hoạt động lại (RESUME)</option>
+                    <option value="AUDIT_NOW">Lệnh Kiểm toán đột xuất (Ban Giám sát)</option>
+                    <option value="ALLOCATE_RESOURCE">Cấp bổ sung Tài nguyên cho phòng</option>
+                    <option value="ADJUST_KPI">Thêm / Điều chỉnh KPI phòng</option>
+                  </select>
+                </label>
+                <label>
+                  Kênh thực thi (Adapter)
+                  <select id="ivAdapterSelect">
+                    <option value="local">Web Portal Local Engine (Chạy ngay)</option>
+                    <option value="ao">Agent Orchestrator CLI (ao)</option>
+                    <option value="paseo">Paseo Remote Daemon (paseo)</option>
+                    <option value="custom_cli">Custom CLI / Webhook (Công cụ ngoài)</option>
+                  </select>
+                </label>
+              </div>
+              <div id="ivExtraKpiBox" class="form-row-3 hidden">
+                <label>Tên KPI mới <input id="ivKpiName" placeholder="VD: Doanh thu tháng" /></label>
+                <label>Mục tiêu <input id="ivKpiTarget" type="number" value="100" /></label>
+                <label>Đơn vị <input id="ivKpiUnit" value="%" /></label>
+              </div>
+              <label>
+                Nội dung chỉ thị / Lý do can thiệp
+                <textarea id="ivMessage" rows="4" required placeholder="VD: Dừng ngay chiến dịch quảng cáo nhóm A do vượt CPA, chuyển ngân sách sang nội dung 4 kênh..."></textarea>
+              </label>
+              <button type="submit" class="btn btn-primary">⚡ Thực Thi Lệnh Can Thiệp Ngay</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2>📡 Kết Quả Điều Phối &amp; Lệnh CLI Thực Tế</h2>
+            <div id="adapterCardsBox" class="mini-grid"></div>
+            <div id="dispatchOutputBox" class="terminal-box">
+              Chưa có lệnh nào được gửi trong phiên này. Chọn phòng ban và bấm Thực thi để xem kết quả &amp; lệnh ao / paseo tương ứng.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: INTER-DEPARTMENT CONTRACTS & HANDOFFS -->
+      <section id="tab-handoffs" class="tab-panel">
+        <div class="card">
+          <h2>🔗 Hợp Đồng Liên Phòng Ban — Bảo Đảm Liên Kết &amp; Không Dẫm Chân Nhau</h2>
+          <p class="muted" id="contractsPrinciple"></p>
+          <div id="contractsTableContainer"></div>
+        </div>
+        <div class="card">
+          <h2>📨 Phiếu Bàn Giao Thực Tế Đang Lưu Thông (`handoffs/*.json`)</h2>
+          <div id="handoffsListContainer"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CORPORATE SHARED KNOWLEDGE & DISTILLATION -->
+      <section id="tab-knowledge" class="tab-panel">
+        <div class="subtabs">
+          <button class="subtab-btn active" data-subtab="vision">🎯 Tầm Nhìn &amp; Sản Phẩm</button>
+          <button class="subtab-btn" data-subtab="errors">🧯 Kho Chưng Cất Lỗi (Cho Công Ty Tương Lai)</button>
+          <button class="subtab-btn" data-subtab="playbooks">📘 Kho Chưng Cất Quy Trình Chuẩn</button>
+        </div>
+
+        <div id="subtab-vision" class="subtab-panel active">
+          <div class="card">
+            <pre class="markdown-view" id="visionContent"></pre>
+          </div>
+        </div>
+
+        <div id="subtab-errors" class="subtab-panel">
+          <div class="grid-2">
+            <div class="card">
+              <h2>🧯 Danh Mục Lỗi Đã Chưng Cất</h2>
+              <div id="errorsListContainer"></div>
+            </div>
+            <div class="card card-accent-amber">
+              <h2>➕ Chưng Cất Thêm Lỗi Mới Vào Kho Tập Đoàn</h2>
+              <form id="addErrorForm" class="form-stack">
+                <label>Tên lỗi <input id="errTitle" required placeholder="VD: Lỗi mất đồng bộ API đối tác..." /></label>
+                <div class="form-row-2">
+                  <label>Phòng phát hiện <select id="errDept"></select></label>
+                  <label>Mức độ
+                    <select id="errSeverity">
+                      <option value="CRITICAL">CRITICAL</option>
+                      <option value="HIGH" selected>HIGH</option>
+                      <option value="MEDIUM">MEDIUM</option>
+                      <option value="LOW">LOW</option>
+                    </select>
+                  </label>
+                </div>
+                <label>Triệu chứng <textarea id="errSymptom" rows="2" required></textarea></label>
+                <label>Nguyên nhân gốc <textarea id="errRootCause" rows="2" required></textarea></label>
+                <label>Rào chắn bắt buộc (Guardrail cho công ty mới) <textarea id="errGuardrail" rows="2" required></textarea></label>
+                <button type="submit" class="btn btn-primary">Lưu Vào Kho Chưng Cất Lỗi</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div id="subtab-playbooks" class="subtab-panel">
+          <div class="grid-2">
+            <div class="card">
+              <h2>📘 Quy Trình Hiệu Quả Đã Đóng Gói Thành Mẫu</h2>
+              <div id="playbooksListContainer"></div>
+            </div>
+            <div class="card card-accent-green">
+              <h2>➕ Lưu Quy Trình Chuẩn Mới Để Nhân Bản</h2>
+              <form id="addPlaybookForm" class="form-stack">
+                <label>Tên quy trình chuẩn <input id="pbName" required placeholder="VD: Quy trình chốt hợp đồng AI Automation B2B trong 48h" /></label>
+                <div class="form-row-2">
+                  <label>Phòng sở hữu <select id="pbDept"></select></label>
+                  <label>Nhóm quy trình <input id="pbCategory" value="OPERATIONS" required /></label>
+                </div>
+                <label>Tóm tắt quy trình cốt lõi <textarea id="pbSummary" rows="3" required></textarea></label>
+                <label>Hiệu quả thực tế kỳ vọng <textarea id="pbImpact" rows="2" required></textarea></label>
+                <button type="submit" class="btn btn-primary">Lưu Vào Kho Quy Trình Mẫu</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: MULTI-COMPANY BLUEPRINT FACTORY -->
+      <section id="tab-blueprint" class="tab-panel">
+        <div class="grid-2">
+          <div class="card card-accent-purple">
+            <h2>🏭 Nhân Bản Công Ty Mẫu 1 Người (Từ Chuẩn NextAI)</h2>
+            <p class="muted">Khởi tạo nhanh công ty mới theo ngành nghề, tùy chỉnh danh sách Orchestrator phòng ban và kế thừa toàn bộ Lỗi + Quy trình đã chưng cất.</p>
+            <form id="blueprintForm" class="form-stack">
+              <div class="form-row-2">
+                <label>Tên công ty mới <input id="bpName" value="NextAI Studio 02" required /></label>
+                <label>Chủ tịch quản lý (1 người) <input id="bpChairman" value="Tony Phạm" required /></label>
+              </div>
+              <label>
+                Mẫu ngành nghề (Industry Preset)
+                <select id="bpPreset"></select>
+              </label>
+              <label>
+                Thư mục đích khi khởi tạo thật (để trống nếu chỉ xem trước)
+                <input id="bpOutputDir" placeholder="VD: F:\COMPANIES\NEXTAI_STUDIO_02" />
+              </label>
+              <div class="btn-row">
+                <button type="button" class="btn btn-secondary" id="btnPreviewBlueprint">👁️ Xem Trước Cấu Trúc</button>
+                <button type="submit" class="btn btn-primary">🚀 Khởi Tạo Thư Mục Công Ty Mới</button>
+              </div>
+            </form>
+          </div>
+          <div class="card">
+            <h2>📐 Bản Thiết Kế Công Ty Nhân Bản</h2>
+            <div id="blueprintResultBox" class="terminal-box">Bấm "Xem Trước Cấu Trúc" để xem chi tiết cấu hình nhân bản &amp; lệnh CLI.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD UNLIMITED AGENT -->
+  <div id="addAgentModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2>➕ Thêm AI Agent Mới (Không Giới Hạn Số Lượng)</h2>
+        <button class="btn-icon" id="closeAgentModal">✕</button>
+      </div>
+      <form id="addAgentForm" class="form-stack">
+        <input type="hidden" id="agDeptId" />
+        <label>Tên định danh Agent <input id="agName" required placeholder="VD: TikTok_Shop_Live_Conversion_Bot" /></label>
+        <label>Chức danh / Vai trò <input id="agRole" required placeholder="VD: Chuyên viên Tối ưu Chuyển đổi TikTok Shop" /></label>
+        <div class="form-row-2">
+          <label>Đội / Bộ phận con <input id="agTeam" value="Mở rộng chuyên sâu" /></label>
+          <label>Tầng Model (PB-005)
+            <select id="agModelTier">
+              <option value="Opus / Pro">Opus / Pro (Chỉ huy)</option>
+              <option value="Sonnet / Standard">Sonnet / Standard (Chuyên môn)</option>
+              <option value="Haiku / Flash" selected>Haiku / Flash (Thực thi nhanh/rẻ)</option>
+              <option value="Local GPU (0-Token)">Local GPU / Script (0-Token)</option>
+            </select>
+          </label>
+        </div>
+        <label>Nhiệm vụ cụ thể <textarea id="agTask" rows="3" required></textarea></label>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="cancelAgentModal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Thêm Agent Vào Phòng</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

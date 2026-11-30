@@ -1,0 +1,24 @@
+{
+  "department_id": "orch-ceo",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "CEO-KPI-01",
+      "name": "Tỷ lệ 6 Khối/Phòng hoàn thành đồng bộ báo cáo chuẩn đúng hạn",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "CEO-KPI-02",
+      "name": "Tỷ lệ phiếu bàn giao liên phòng (Handoff) xử lý đúng cam kết",
+      "target": 95,
+      "current": 85,
+      "unit": "%",
+      "status": "ON_TRACK"
+    }
+  ]
+}

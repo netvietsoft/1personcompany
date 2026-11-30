@@ -1,0 +1,36 @@
+HỆ THỐNG CONTENT AUTOMATION & MONETIZATION
+│
+├── 1. MẠNG LƯỚI KÊNH PHÂN PHỐI (Distribution Channels)
+│   ├── Kênh kéo Traffic (Social Media - Hàng ngàn Page/Kênh)
+│   │   ├── Facebook Pages (Reels, Video, Post)
+│   │   ├── YouTube Channels (Shorts, Long-form)
+│   │   ├── Threads
+│   │   └── X (Twitter)
+│   └── Điểm đến chuyển đổi (Owned Media)
+│       ├── Website (Tối ưu chuyển đổi, gắn Ads, thanh toán)
+│       └── Mobile App (Gắn AdMob, giữ chân người dùng)
+│
+├── 2. HỆ THỐNG XỬ LÝ TÀI NGUYÊN (Content Processing Pipeline)
+│   ├── Thu thập dữ liệu (Ingestion)
+│   │   └── Tự động tải video/nội dung từ nhiều nguồn
+│   └── Biên tập & Bản địa hóa bằng AI
+│       ├── Tự động tạo phụ đề đa ngữ (Việt, Anh, v.v.)
+│       ├── Xử lý AI (Lồng tiếng/Voice AI, re-cut, tóm tắt)
+│       └── Biến đổi nội dung để tránh trùng lặp bản quyền
+│
+├── 3. HỆ THỐNG QUẢN TRỊ & ĐĂNG TẢI (Distribution Engine)
+│   ├── Vận hành quy mô lớn (Scale Management)
+│   │   ├── Quản lý tài khoản (Multi-account, Proxy, Antidetect)
+│   │   └── Xử lý & lên lịch đẩy hàng ngàn kênh/page mỗi ngày
+│   └── Tối ưu điều hướng (Traffic Routing)
+│       ├── Tự động đăng tải theo lịch tối ưu từng nền tảng
+│       └── Tự động đính kèm CTA & Link trỏ về Web/App hoặc Affiliate
+│
+└── 4. CƠ CHẾ DÒNG TIỀN (Monetization Models)
+    ├── Doanh thu Quảng cáo (Ad Revenue)
+    │   ├── Google AdSense (Lưu lượng truy cập trên Website)
+    │   └── Google AdMob (Lượt hiển thị & tương tác trong App)
+    ├── Tiếp thị liên kết (Affiliate Marketing)
+    │   └── Rải link tiếp thị liên kết theo ngữ cảnh nội dung
+    └── Doanh thu trực tiếp (Direct Payment)
+        └── Cổng thanh toán trên Web/App (bán sản phẩm/dịch vụ/subscription)

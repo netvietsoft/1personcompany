@@ -1,0 +1,24 @@
+{
+  "audited_at": "2026-11-30 11:22:44",
+  "auditor_orchestrator": "orch-ban-giam-sat",
+  "reports_directly_to": "Chủ tịch Tony Phạm",
+  "overall_verdict": "WATCH_STANDBY",
+  "checks_passed": [
+    "PASS: Ban Giám sát chạy kiểm toán độc lập toàn tập đoàn và báo cáo thẳng Chủ tịch (tuân thủ ERR-007).",
+    "PASS: Quét 9 Orchestrator phòng ban — phát hiện 0 rò rỉ Live AdMob Key và 0 script hardcode đường dẫn cũ.",
+    "PASS: Toàn bộ báo cáo sức khỏe công cụ đo thực tế tại thời điểm chạy (tuân thủ ERR-003)."
+  ],
+  "findings": [
+    {
+      "audit_id": "AUD-TOOL-REAL_DEVICE_ADB_SAMSUNG_",
+      "severity": "LOW",
+      "department": "orch-san-pham-cong-nghe",
+      "title": "Công cụ ở trạng thái STANDBY_WAIT_WIFI_PAIR: Real Device ADB (SAMSUNG A50 - 192.168.1.2:35977)",
+      "details": [
+        "Chờ bật Wireless Debugging trên Samsung A50 (Mã ghép: 741742, Port: 28721)"
+      ],
+      "recommended_action": "Ghi nhận trung thực theo ERR-003 (không báo pass ảo); kiểm tra lại khi chạy tác vụ liên quan."
+    }
+  ],
+  "findings_count": 1
+}

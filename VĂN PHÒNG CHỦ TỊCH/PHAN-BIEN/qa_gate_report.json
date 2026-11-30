@@ -1,0 +1,12 @@
+{
+  "department_id": "orch-vp-chu-tich",
+  "timestamp": "2026-11-30 11:17:31",
+  "status": "READY",
+  "checks": [
+    {
+      "check": "Department Standard 8-Folder & Manifest Compliance",
+      "result": "PASS",
+      "detail": "Đã chuẩn hóa đầy đủ 8 ngăn vận hành & 4 AI Agents."
+    }
+  ]
+}

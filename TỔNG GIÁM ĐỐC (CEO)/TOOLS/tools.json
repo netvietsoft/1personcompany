@@ -1,0 +1,20 @@
+{
+  "department_id": "orch-ceo",
+  "updated_at": "2026-11-30 11:17:31",
+  "tools": [
+    {
+      "name": "Inter-Department Contract Registry",
+      "path": "00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/INTER_DEPARTMENT_CONTRACTS.json",
+      "type": "GOVERNANCE"
+    },
+    {
+      "name": "Corporate Master KPI Ledger",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+      "type": "KPI"
+    }
+  ],
+  "skills": [
+    "cross-department-orchestration",
+    "kpi-allocation"
+  ]
+}

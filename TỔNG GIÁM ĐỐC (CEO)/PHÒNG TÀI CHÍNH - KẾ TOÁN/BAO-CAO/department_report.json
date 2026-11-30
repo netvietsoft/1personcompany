@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-30 11:22:44",
+  "department_id": "orch-tai-chinh",
+  "department_code": "TCKT",
+  "department_name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
+  "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN",
+  "parent_id": "orch-ceo",
+  "tier": "DEPARTMENT",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "orchestrator": {
+    "name": "CFO Finance Orchestrator (Phòng Tài chính - Kế toán)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-tai-chinh",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "status": "ACTIVE",
+  "health": "HEALTHY",
+  "agent_policy": "UNLIMITED",
+  "agents_summary": {
+    "total": 4,
+    "active": 4,
+    "paused": 0
+  },
+  "kpi_summary": {
+    "avg_progress_pct": 96.0,
+    "on_track": 3,
+    "at_risk": 0,
+    "off_track": 0,
+    "total": 3
+  },
+  "resources_count": 3,
+  "tools_count": 4,
+  "deliverables_count": 1,
+  "open_directives_count": 0,
+  "open_reworks_count": 0,
+  "incoming_handoffs_count": 0,
+  "outgoing_handoffs_count": 0,
+  "qa_status": "READY",
+  "highlights": "Lập ngân sách toàn Tập đoàn, theo dõi dòng tiền & chi phí AI/Ads/Server, đối soát 3 nguồn thu (AdSense/AdMob, Affiliate, Direct Payment) và thực thi phân quyền chi 4 bước."
+}

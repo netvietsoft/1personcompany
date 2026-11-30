@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0.0",
+  "period": "Q4-2026",
+  "owner": "Chủ tịch Tony Phạm — Tập đoàn NextAI",
+  "corporate_kpis": [
+    {
+      "id": "GKPI-01",
+      "name": "Tỷ lệ Tự chủ Vận hành Tập đoàn (1 Chủ tịch ≤ 15 phút/ngày)",
+      "target": 95,
+      "current": 86,
+      "unit": "%",
+      "owner_department": "orch-vp-chu-tich",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "GKPI-02",
+      "name": "Số Phòng/Khối chạy chuẩn Đa-Orchestrator đồng bộ không giẫm chân nhau",
+      "target": 9,
+      "current": 9,
+      "unit": "Orchestrators",
+      "owner_department": "orch-ceo",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "GKPI-03",
+      "name": "Tỷ lệ Tuân thủ An toàn Brand NextAI & AdMob Test Keys (Zero-Leak)",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "owner_department": "orch-ban-giam-sat",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "GKPI-04",
+      "name": "Gói Nội dung Đa kênh (FB Reels / YT Shorts / Threads / X) sẵn sàng mỗi tuần",
+      "target": 28,
+      "current": 12,
+      "unit": "gói/tuần",
+      "owner_department": "orch-marketing",
+      "status": "AT_RISK"
+    },
+    {
+      "id": "GKPI-05",
+      "name": "Sản phẩm Owned Media (App Kotlin / Backend TS / Web Game Portal) đạt chuẩn bàn giao",
+      "target": 3,
+      "current": 1,
+      "unit": "sản phẩm",
+      "owner_department": "orch-san-pham-cong-nghe",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "GKPI-06",
+      "name": "Độ sẵn sàng Nhân bản Công ty Mẫu 1 Người (Lỗi & Quy trình đã chưng cất)",
+      "target": 100,
+      "current": 90,
+      "unit": "%",
+      "owner_department": "orch-dau-tu-du-an",
+      "status": "ON_TRACK"
+    }
+  ]
+}

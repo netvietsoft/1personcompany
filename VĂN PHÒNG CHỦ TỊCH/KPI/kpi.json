@@ -1,0 +1,32 @@
+{
+  "department_id": "orch-vp-chu-tich",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "VPCT-KPI-01",
+      "name": "Thời gian Chủ tịch xử lý điều hành mỗi ngày (mục tiêu ≤15 phút, quy đổi % đạt chuẩn)",
+      "target": 100,
+      "current": 90,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "VPCT-KPI-02",
+      "name": "Tỷ lệ Chỉ thị Chủ tịch được phản hồi & đóng gói đúng SLA",
+      "target": 100,
+      "current": 95,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "VPCT-KPI-03",
+      "name": "Số lượng Lỗi & Quy trình được chưng cất chuẩn hóa tái sử dụng",
+      "target": 15,
+      "current": 14,
+      "unit": "mục",
+      "status": "ON_TRACK"
+    }
+  ]
+}

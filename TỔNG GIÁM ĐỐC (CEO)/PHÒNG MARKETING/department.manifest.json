@@ -1,0 +1,334 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-marketing",
+  "code": "MKT",
+  "name": "PHÒNG MARKETING",
+  "parent_id": "orch-ceo",
+  "tier": "DEPARTMENT",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Vận hành hệ sinh thái Content Automation 0-token, ma trận phân phối 4 kênh MXH (FB Reels, YT Shorts, Threads, X), Performance Ads, SEO/ASO, KOL/KOC & Affiliate để kéo Traffic & Lead về hệ sinh thái NextAI.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/"
+  ],
+  "forbidden": [
+    "Không tự sửa mã nguồn sản phẩm/Backend của Khối SP&CN; không tự bật Live Ads Key hay ký hợp đồng B2B thay Phòng Kinh doanh."
+  ],
+  "orchestrator": {
+    "name": "CMO Marketing Orchestrator (Phòng Marketing — Hệ 34+ AI Agents)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-marketing",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "MKT-AG-001",
+      "name": "CMO_Simon_Orchestrator",
+      "role": "Orchestrator Phòng Marketing (CMO AI)",
+      "team": "Ban Chỉ Huy Marketing",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Điều phối toàn bộ chiến dịch truyền thông, Content Factory, phân bổ việc cho các cụm Agent và báo cáo CEO/Chủ tịch."
+    },
+    {
+      "id": "MKT-AG-002",
+      "name": "Toby_Marketing_QA_Watchdog",
+      "role": "Kiểm soát chất lượng & Công cụ nội bộ Marketing",
+      "team": "Ban Chỉ Huy Marketing",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Giám sát sức khỏe FFmpeg, yt-dlp, Whisper CUDA và độ sạch của gói bài đăng 4 kênh trước khi xuất kho."
+    },
+    {
+      "id": "MKT-AG-003",
+      "name": "Monica_Content_Factory_Lead",
+      "role": "Trưởng nhóm Sản xuất & Bản địa hóa Video",
+      "team": "Content Factory",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền."
+    },
+    {
+      "id": "MKT-AG-004",
+      "name": "MultiSource_Video_Ingestor",
+      "role": "Chuyên viên Thu thập Video đa nguồn",
+      "team": "Content Factory",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors."
+    },
+    {
+      "id": "MKT-AG-005",
+      "name": "Whisper_MultiLang_Subtitler",
+      "role": "Kỹ thuật viên Phụ đề Whisper CUDA",
+      "team": "Content Factory",
+      "model_tier": "Local GPU (0-Token)",
+      "status": "ACTIVE",
+      "task": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh."
+    },
+    {
+      "id": "MKT-AG-006",
+      "name": "Voice_AI_Dubbing_Generator",
+      "role": "Chuyên viên Lồng tiếng Voice AI",
+      "team": "Content Factory",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề."
+    },
+    {
+      "id": "MKT-AG-007",
+      "name": "AntiCopyright_FFmpeg_Transformer",
+      "role": "Chuyên viên Biến đổi FFmpeg Chống trùng lặp",
+      "team": "Content Factory",
+      "model_tier": "Local CPU/GPU (0-Token)",
+      "status": "ACTIVE",
+      "task": "Zoom/crop, cân màu EQ, tốc độ 1.02x, xóa metadata (-map_metadata -1) tạo chữ ký file mới."
+    },
+    {
+      "id": "MKT-AG-008",
+      "name": "Viral_Hook_And_Thumbnail_Bot",
+      "role": "Chuyên viên Hook 3 giây & Thiết kế Thumbnail",
+      "team": "Content Factory",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao."
+    },
+    {
+      "id": "MKT-AG-009",
+      "name": "Joey_Distribution_Lead",
+      "role": "Trưởng nhóm Ma trận 4 Kênh & Traffic Routing",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Điều phối lịch đăng hàng loạt trên FB Reels, YT Shorts, Threads và X kéo Traffic về NextAI."
+    },
+    {
+      "id": "MKT-AG-010",
+      "name": "Facebook_Reels_Page_Matrix_Bot",
+      "role": "Vận hành Ma trận Facebook Pages & Reels",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA."
+    },
+    {
+      "id": "MKT-AG-011",
+      "name": "YouTube_Shorts_And_Long_Bot",
+      "role": "Vận hành Dàn kênh YouTube Shorts/Long",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube."
+    },
+    {
+      "id": "MKT-AG-012",
+      "name": "Threads_And_X_Viral_Writer",
+      "role": "Biên tập chuỗi bài Threads & X",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận."
+    },
+    {
+      "id": "MKT-AG-013",
+      "name": "MultiAccount_Proxy_Antidetect_Guard",
+      "role": "Kiểm soát An toàn Tài khoản, Proxy & Antidetect",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt."
+    },
+    {
+      "id": "MKT-AG-014",
+      "name": "Smart_CTA_Traffic_Router",
+      "role": "Tối ưu Đường dẫn CTA & UTM Tracking",
+      "team": "Phân Phối Đa Kênh",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Gắn UTM chuẩn để đo hiệu quả chuyển đổi về Web Portal, App và Affiliate."
+    },
+    {
+      "id": "MKT-AG-015",
+      "name": "Ross_Growth_Acquisition_Lead",
+      "role": "Trưởng nhóm Quảng cáo Hiệu suất & Tăng trưởng",
+      "team": "Performance & ASO",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Tối ưu hóa chi phí thu hút người dùng (CAC/CPI) trên Meta, Google, TikTok Ads."
+    },
+    {
+      "id": "MKT-AG-016",
+      "name": "Meta_Ads_Campaign_Optimizer",
+      "role": "Chuyên viên Quảng cáo Meta Ads",
+      "team": "Performance & ASO",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Theo dõi ROAS/CTR, phát hiện quảng cáo kém hiệu quả để đề xuất tắt/nhân nhóm."
+    },
+    {
+      "id": "MKT-AG-017",
+      "name": "Google_Search_UAC_Specialist",
+      "role": "Chuyên viên Google Ads & App Campaigns",
+      "team": "Performance & ASO",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI."
+    },
+    {
+      "id": "MKT-AG-018",
+      "name": "SEO_Web_Content_Architect",
+      "role": "Chuyên viên SEO Website & Blog",
+      "team": "Performance & ASO",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution."
+    },
+    {
+      "id": "MKT-AG-019",
+      "name": "ASO_PlayStore_Optimizer",
+      "role": "Chuyên viên ASO Cửa hàng Ứng dụng",
+      "team": "Performance & ASO",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI."
+    },
+    {
+      "id": "MKT-AG-020",
+      "name": "Landing_Page_CRO_Tester",
+      "role": "Chuyên viên Tối ưu Tỷ lệ Chuyển đổi (CRO)",
+      "team": "Performance & ASO",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead."
+    },
+    {
+      "id": "MKT-AG-021",
+      "name": "Rachel_Creative_Studio_Lead",
+      "role": "Trưởng nhóm Sáng tạo & Nhận diện Thương hiệu",
+      "team": "Creative Studio",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Bảo đảm 100% hình ảnh, video, thông điệp nhất quán theo chuẩn thương hiệu NextAI."
+    },
+    {
+      "id": "MKT-AG-022",
+      "name": "Graphic_Banner_Designer_Bot",
+      "role": "Nhân viên Thiết kế Đồ họa & Banner",
+      "team": "Creative Studio",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch."
+    },
+    {
+      "id": "MKT-AG-023",
+      "name": "Shortform_Scriptwriter_Bot",
+      "role": "Biên kịch Video ngắn & Hook Viral",
+      "team": "Creative Studio",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Viết kịch bản 30–60 giây tối ưu giữ chân 3 giây đầu cho từng ngách nội dung."
+    },
+    {
+      "id": "MKT-AG-024",
+      "name": "Brand_Voice_Copy_Polisher",
+      "role": "Biên tập viên Giọng điệu Thương hiệu",
+      "team": "Creative Studio",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI."
+    },
+    {
+      "id": "MKT-AG-025",
+      "name": "Competitor_Ads_Spy_Analyst",
+      "role": "Chuyên viên Phân tích Quảng cáo Đối thủ",
+      "team": "Creative Studio",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường."
+    },
+    {
+      "id": "MKT-AG-026",
+      "name": "Chandler_Affiliate_KOL_Lead",
+      "role": "Trưởng nhóm KOL/KOC & Affiliate Marketing",
+      "team": "Affiliate & Cộng Đồng",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết."
+    },
+    {
+      "id": "MKT-AG-027",
+      "name": "Contextual_Affiliate_Matcher",
+      "role": "Chuyên viên Ghép Link Affiliate theo Ngữ cảnh",
+      "team": "Affiliate & Cộng Đồng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video."
+    },
+    {
+      "id": "MKT-AG-028",
+      "name": "KOL_KOC_Outreach_Coordinator",
+      "role": "Chuyên viên Kết nối KOL/KOC",
+      "team": "Affiliate & Cộng Đồng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Lập danh sách KOC tiềm năng, soạn đề nghị hợp tác và theo dõi KPI bài đăng."
+    },
+    {
+      "id": "MKT-AG-029",
+      "name": "Community_Seeding_Moderator",
+      "role": "Chuyên viên Seeding & Nuôi dưỡng Cộng đồng",
+      "team": "Affiliate & Cộng Đồng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem."
+    },
+    {
+      "id": "MKT-AG-030",
+      "name": "Lead_Qualification_Handoff_Bot",
+      "role": "Chuyên viên Bàn giao Lead cho Phòng Kinh doanh",
+      "team": "Affiliate & Cộng Đồng",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Lọc khách hàng tiềm năng B2B/B2C và phát phiếu Handoff CT-02 sang Phòng Kinh doanh."
+    },
+    {
+      "id": "MKT-AG-031",
+      "name": "Phoebe_Growth_Experiments_Lead",
+      "role": "Trưởng nhóm Thử nghiệm Tăng trưởng & Mở rộng Quốc tế",
+      "team": "Analytics & Global Growth",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao."
+    },
+    {
+      "id": "MKT-AG-032",
+      "name": "Global_High_RPM_Localization_Bot",
+      "role": "Chuyên viên Nhân bản Đa ngôn ngữ (EN/JP/ES/DE)",
+      "team": "Analytics & Global Growth",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần."
+    },
+    {
+      "id": "MKT-AG-033",
+      "name": "Funnel_Attribution_Analyst",
+      "role": "Chuyên viên Đo lường Phễu & Báo cáo KPI",
+      "team": "Analytics & Global Growth",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing."
+    },
+    {
+      "id": "MKT-AG-034",
+      "name": "Marketing_Knowledge_Distiller",
+      "role": "Chuyên viên Chưng cất Kịch bản Thắng & Lỗi Marketing",
+      "team": "Analytics & Global Growth",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

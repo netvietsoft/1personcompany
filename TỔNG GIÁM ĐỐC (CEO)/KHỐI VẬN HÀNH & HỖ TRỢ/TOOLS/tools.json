@@ -1,0 +1,21 @@
+{
+  "department_id": "orch-van-hanh-ho-tro",
+  "updated_at": "2026-11-30 11:17:31",
+  "tools": [
+    {
+      "name": "Corporate Proven Playbooks Repository",
+      "path": "00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH/playbooks_registry.json",
+      "type": "SOP"
+    },
+    {
+      "name": "Org Structure & HR Reference",
+      "path": "So_do_to_chuc_va_nhan_su_NextAI.txt",
+      "type": "HR_POLICY"
+    }
+  ],
+  "skills": [
+    "sop-standardization",
+    "legal-ip-check",
+    "hr-agent-onboarding"
+  ]
+}

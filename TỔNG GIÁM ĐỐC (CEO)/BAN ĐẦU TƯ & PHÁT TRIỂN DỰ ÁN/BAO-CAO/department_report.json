@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-30 11:22:44",
+  "department_id": "orch-dau-tu-du-an",
+  "department_code": "DTDA",
+  "department_name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+  "path": "TỔNG GIÁM ĐỐC (CEO)/BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+  "parent_id": "orch-ceo",
+  "tier": "STRATEGIC_BOARD",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "orchestrator": {
+    "name": "Ventures & 10x Blueprint Orchestrator (Ban Đầu tư & Phát triển dự án)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-dau-tu-du-an",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "status": "ACTIVE",
+  "health": "ACTIVE_WITH_ACTIONS",
+  "agent_policy": "UNLIMITED",
+  "agents_summary": {
+    "total": 3,
+    "active": 3,
+    "paused": 0
+  },
+  "kpi_summary": {
+    "avg_progress_pct": 75.0,
+    "on_track": 1,
+    "at_risk": 1,
+    "off_track": 0,
+    "total": 2
+  },
+  "resources_count": 2,
+  "tools_count": 4,
+  "deliverables_count": 1,
+  "open_directives_count": 0,
+  "open_reworks_count": 0,
+  "incoming_handoffs_count": 0,
+  "outgoing_handoffs_count": 0,
+  "qa_status": "READY",
+  "highlights": "Thẩm định cơ hội kinh doanh mới, thiết kế sáng kiến đột phá 10x (Phoebe Chief Dreaming Officer) và vận hành Nhà máy Nhân bản Công ty Mẫu 1 Người (company_blueprint_generator.py) cho các công ty con/khách hàng tương lai."
+}

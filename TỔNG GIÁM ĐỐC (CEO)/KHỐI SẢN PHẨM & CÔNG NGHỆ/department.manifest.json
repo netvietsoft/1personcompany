@@ -1,0 +1,136 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-san-pham-cong-nghe",
+  "code": "SPCN",
+  "name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+  "parent_id": "orch-ceo",
+  "tier": "DIVISION",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Sở hữu toàn bộ vòng đời Sản phẩm, R&D, Phần mềm & AI Nội bộ: thực thi Task.txt (App/Game Kotlin Jetpack Compose, làm sạch 100% brand sang NextAI, Backend TS/Node cổng động 1025..10000, Web Game HTML5 Portal, test thật Samsung A50) và xây công cụ tự động hóa dùng chung cho Tập đoàn.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/KHỐI SẢN PHẨM & CÔNG NGHỆ/"
+  ],
+  "forbidden": [
+    "Không tự ý chuyển AdMob/AdSense Test Keys sang Live Keys khi chưa có Escalation duyệt của Chủ tịch; không tự đăng chiến dịch Marketing."
+  ],
+  "orchestrator": {
+    "name": "CTO Product & Tech Orchestrator (Khối Sản phẩm & Công nghệ)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-san-pham-cong-nghe",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI SẢN PHẨM & CÔNG NGHỆ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "SPCN-AG-001",
+      "name": "CTO_Tech_Orchestrator",
+      "role": "Giám đốc Công nghệ AI (CTO Orchestrator)",
+      "team": "Ban Lãnh Đạo CTO",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Quản trị kiến trúc kỹ thuật, tuân thủ Development_Workspace_Standard_V2.1 và bàn giao sản phẩm qua CT-01."
+    },
+    {
+      "id": "SPCN-AG-002",
+      "name": "Product_Owner_RD_Lead",
+      "role": "Trưởng phòng Sản phẩm & R&D",
+      "team": "01-Sản phẩm & R&D",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Nghiên cứu thị trường, lập lộ trình tính năng App/Game/Web Tool NextAI và ưu tiên backlog."
+    },
+    {
+      "id": "SPCN-AG-003",
+      "name": "UI_UX_Experience_Designer",
+      "role": "Chuyên viên Thiết kế Trải nghiệm UI/UX",
+      "team": "01-Sản phẩm & R&D",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Thiết kế giao diện Web Portal, App Mobile & bảo đảm Design Gate trước khi lập trình."
+    },
+    {
+      "id": "SPCN-AG-004",
+      "name": "Brand_Sanitizer_NextAI_Engineer",
+      "role": "Kỹ sư Làm sạch Thương hiệu & AdMob Test Keys",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Làm sạch 100% brand gốc sang com.nextai.solution.<slug> và khóa cứng Google Test Ad Unit IDs."
+    },
+    {
+      "id": "SPCN-AG-005",
+      "name": "Kotlin_JetpackCompose_Builder",
+      "role": "Lập trình viên Android Kotlin + Jetpack Compose",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Sonnet / Codex",
+      "status": "ACTIVE",
+      "task": "Tái dựng và phát triển App/Game Android theo chuẩn Clean Architecture / MVVM."
+    },
+    {
+      "id": "SPCN-AG-006",
+      "name": "NodeTS_Backend_OLAP_Engineer",
+      "role": "Lập trình viên Backend TypeScript + Node.js & OLAP",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Sonnet / Codex",
+      "status": "ACTIVE",
+      "task": "Dựng Backend API, CMS, Relational & OLAP Schema chạy trên cổng động bind() 1025..10000."
+    },
+    {
+      "id": "SPCN-AG-007",
+      "name": "HTML5_WebGame_Portal_Builder",
+      "role": "Lập trình viên Cổng Web Game HTML5 NextAI",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Phát triển kho Web Game HTML5 tích hợp AdSense Test, Affiliate và gói VIP."
+    },
+    {
+      "id": "SPCN-AG-008",
+      "name": "Cloud_Asset_R2_S3_CDN_Fetcher",
+      "role": "Kỹ sư Tài nguyên Asset & CDN/R2/S3",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Quét và đồng bộ đủ 100% ảnh, âm thanh, icon, hiệu ứng cho mọi dự án App/Game."
+    },
+    {
+      "id": "SPCN-AG-009",
+      "name": "QA_RealDevice_ADB_Tester",
+      "role": "Kỹ sư QA & Kiểm thử Thiết bị thật Samsung A50",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Chạy test tự động và cài APK lên Samsung A50 (192.168.1.2:35977); trung thực trạng thái thiết bị (ERR-003)."
+    },
+    {
+      "id": "SPCN-AG-010",
+      "name": "DevOps_Security_Infra_Engineer",
+      "role": "Kỹ sư Hạ tầng, Git Worktree & Bảo mật",
+      "team": "02-Phát triển phần mềm",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Quản lý Git, CI/CD, bảo mật bí mật/keystore và tự động kiểm tra cổng dịch vụ."
+    },
+    {
+      "id": "SPCN-AG-011",
+      "name": "AI_Automation_Platform_Lead",
+      "role": "Trưởng bộ phận AI & Tự động hóa Tập đoàn",
+      "team": "03-AI & Tự động hóa",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Xây dựng các công cụ AI, MCP adapters, Web Portal Chủ tịch và Blueprint nhân bản công ty dùng chung."
+    },
+    {
+      "id": "SPCN-AG-012",
+      "name": "Workflow_RPA_Integrator",
+      "role": "Kỹ sư Tích hợp Đa kênh (ao / paseo / CLI / Webhook)",
+      "team": "03-AI & Tự động hóa",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Bảo đảm các phòng ban kết nối thông suốt với Agent Orchestrator, Paseo và công cụ ngoài."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

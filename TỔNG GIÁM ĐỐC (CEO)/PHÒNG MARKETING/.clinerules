@@ -1,0 +1,5 @@
+# .clinerules — Phòng Marketing Orchestrator (orch-marketing)
+1. Read `../../AGENTS.md`, `AGENTS.md`, `department.manifest.json`, `KPI/kpi.json`, and `../../00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
+2. Never overwrite `YEU-CAU/inbox_links.txt` or `YEU-CAU/directives.json`.
+3. Never hardcode local drive paths; always resolve dynamically.
+4. Keep scope strictly within `PHÒNG MARKETING/` and communicate with other departments via `../../00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.

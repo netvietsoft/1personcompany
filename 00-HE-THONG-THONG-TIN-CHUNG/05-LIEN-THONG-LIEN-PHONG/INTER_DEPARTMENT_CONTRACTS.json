@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "principle": "Mỗi phòng/khối chỉ được phép ghi/sửa trong phạm vi thư mục thuộc sở hữu (owns). Mọi phối hợp liên phòng đều đi qua Hợp đồng & Phiếu bàn giao tại 05-LIEN-THONG-LIEN-PHONG/handoffs/ để đảm bảo liên kết mượt mà và KHÔNG DẪM CHÂN NHAU.",
+  "contracts": [
+    {
+      "contract_id": "CT-01",
+      "from_department": "orch-san-pham-cong-nghe",
+      "to_department": "orch-marketing",
+      "artifact_type": "OWNED_MEDIA_RELEASE",
+      "description": "Khối SP&CN bàn giao link Web Game Portal, APK/App Store listing, Landing Page sạch brand NextAI & tài liệu tính năng cho Phòng Marketing chạy truyền thông 4 kênh.",
+      "no_overlap_rule": "Marketing KHÔNG sửa mã nguồn App/Backend; SP&CN KHÔNG tự đăng chiến dịch quảng cáo hay sửa lịch bài đăng 4 kênh."
+    },
+    {
+      "contract_id": "CT-02",
+      "from_department": "orch-marketing",
+      "to_department": "orch-kinh-doanh",
+      "artifact_type": "QUALIFIED_LEADS_AND_PARTNERS",
+      "description": "Phòng Marketing bàn giao khách hàng tiềm năng (B2B/B2C Leads), yêu cầu hợp tác đối tác và dữ liệu chuyển đổi sang Phòng Kinh doanh để tư vấn & chốt hợp đồng.",
+      "no_overlap_rule": "Marketing dừng ở tạo nhu cầu & thu lead; Kinh doanh chịu trách nhiệm báo giá, đàm phán và chốt đơn."
+    },
+    {
+      "contract_id": "CT-03",
+      "from_department": "orch-kinh-doanh",
+      "to_department": "orch-van-hanh-ho-tro",
+      "artifact_type": "SIGNED_ORDER_FOR_DELIVERY",
+      "description": "Phòng Kinh doanh bàn giao đơn hàng/hợp đồng đã chốt sang Khối Vận hành & Hỗ trợ để triển khai dịch vụ, kiểm tra pháp lý hợp đồng và chăm sóc khách hàng.",
+      "no_overlap_rule": "Kinh doanh KHÔNG tự sửa điều khoản pháp chế chuẩn; Vận hành chịu trách nhiệm triển khai sau bán và CSKH."
+    },
+    {
+      "contract_id": "CT-04",
+      "from_department": "orch-marketing",
+      "to_department": "orch-tai-chinh",
+      "artifact_type": "AD_SPEND_AND_MONETIZATION_LEDGER",
+      "description": "Phòng Marketing và Khối SP&CN gửi báo cáo doanh thu AdSense/AdMob/Affiliate/Direct Payment và đề nghị ngân sách Ads/Proxy/Server sang Phòng Tài chính - Kế toán đối soát.",
+      "no_overlap_rule": "Phòng chức năng chỉ đề nghị ngân sách; Tài chính đối chiếu dòng tiền và trình Chủ tịch phê duyệt chi."
+    },
+    {
+      "contract_id": "CT-05",
+      "from_department": "orch-dau-tu-du-an",
+      "to_department": "orch-ceo",
+      "artifact_type": "NEW_VENTURE_OR_10X_PROPOSAL",
+      "description": "Ban Đầu tư & Phát triển dự án trình hồ sơ thẩm định ROI dự án mới / sáng kiến 10x / kế hoạch nhân bản công ty con lên CEO và Chủ tịch phê duyệt trước khi giao xuống SP&CN và Marketing.",
+      "no_overlap_rule": "Ban Đầu tư chỉ thẩm định cơ hội & mô hình vốn; không tự ý chen vào backlog sprint hàng ngày của SP&CN."
+    },
+    {
+      "contract_id": "CT-06",
+      "from_department": "ALL_DEPARTMENTS",
+      "to_department": "orch-ban-giam-sat",
+      "artifact_type": "INDEPENDENT_AUDIT_SUBMISSION",
+      "description": "Mọi sản phẩm trọng yếu, thay đổi Live Ads Keys, chi tiêu vượt ngưỡng và báo cáo phòng ban đều mở quyền đọc kiểm toán cho Ban Giám sát & Kiểm soát nội bộ.",
+      "no_overlap_rule": "Ban Giám sát có quyền ĐỌC toàn tập đoàn, quyền gắn cờ FAIL / PAUSE đề xuất lên Chủ tịch, nhưng KHÔNG trực tiếp làm thay nghiệp vụ sản xuất của phòng."
+    },
+    {
+      "contract_id": "CT-07",
+      "from_department": "orch-van-hanh-ho-tro",
+      "to_department": "ALL_DEPARTMENTS",
+      "artifact_type": "HR_LEGAL_AND_SOP_ENABLEMENT",
+      "description": "Khối Vận hành & Hỗ trợ (Nhân sự-Hành chính, Pháp chế, Quy trình) cung cấp quy chuẩn hợp đồng, chính sách bản quyền, onboarding AI Agent/nhân sự và cập nhật kho SOP chuẩn.",
+      "no_overlap_rule": "Khối Vận hành chuẩn hóa biểu mẫu & tuân thủ; từng phòng chịu trách nhiệm thực thi đúng KPI chuyên môn."
+    }
+  ]
+}

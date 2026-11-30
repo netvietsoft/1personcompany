@@ -1,0 +1,24 @@
+{
+  "department_id": "orch-dau-tu-du-an",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "DTDA-KPI-01",
+      "name": "Số mẫu ngành nghề sẵn sàng nhân bản 1-click trong Blueprint Factory",
+      "target": 4,
+      "current": 4,
+      "unit": "mẫu ngành",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "DTDA-KPI-02",
+      "name": "Số hồ sơ đề xuất tăng trưởng 10x được thẩm định ROI đầy đủ/quý",
+      "target": 6,
+      "current": 3,
+      "unit": "đề xuất",
+      "status": "AT_RISK"
+    }
+  ]
+}

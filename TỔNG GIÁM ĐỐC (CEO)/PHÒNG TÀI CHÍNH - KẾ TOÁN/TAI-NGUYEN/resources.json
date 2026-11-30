@@ -1,0 +1,39 @@
+{
+  "department_id": "orch-tai-chinh",
+  "allocated_from_group": true,
+  "updated_at": "2026-11-30 11:17:31",
+  "allocated_resources": [
+    {
+      "id": "RES-AI-MODELS",
+      "name": "Quỹ Token & AI Coding CLI (Claude Code / Codex / Gemini / Qwen / DeepSeek)",
+      "type": "AI_COMPUTE_BUDGET",
+      "status": "ACTIVE",
+      "notes": "Áp dụng PB-005: Chỉ Orchestrator dùng model cao cấp, Worker dùng model trung/nhẹ, Media dùng script 0-token.",
+      "allocated_to": [
+        "ALL_ORCHESTRATORS"
+      ]
+    },
+    {
+      "id": "RES-ADS-TEST",
+      "name": "Bộ mã Quảng cáo Google AdMob/AdSense Test Keys (Safe Mode)",
+      "type": "MONETIZATION_CREDENTIAL",
+      "status": "LOCKED_SAFE_TEST",
+      "notes": "Chuyển sang Live Keys bắt buộc qua Escalation Chủ tịch duyệt.",
+      "allocated_to": [
+        "orch-san-pham-cong-nghe",
+        "orch-tai-chinh",
+        "orch-ban-giam-sat"
+      ]
+    },
+    {
+      "id": "RES-ORCH-TOOLS",
+      "name": "Hạ tầng Điều phối Đa Kênh (Web Portal + Agent Orchestrator ao + Paseo CLI)",
+      "type": "PLATFORM",
+      "status": "ACTIVE",
+      "notes": "Cho phép Chủ tịch giám sát & can thiệp tức thời tới mọi phòng ban và từng AI Agent.",
+      "allocated_to": [
+        "ALL_ORCHESTRATORS"
+      ]
+    }
+  ]
+}

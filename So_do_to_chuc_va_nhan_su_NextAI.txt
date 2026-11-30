@@ -1,0 +1,92 @@
+NEXTAI
+SƠ ĐỒ TỔ CHỨC, NHÂN SỰ VÀ KIẾN TRÚC TẬP ĐOÀN ĐA-ORCHESTRATOR (CÔNG TY MẪU 1 NGƯỜI)
+Ngày cập nhật: 30/11/2026
+
+A. CÁCH ĐỌC & NGUYÊN TẮC TẬP ĐOÀN MẪU (REFERENCE CORPORATION TEMPLATE)
+
+- Đây là mô hình Công ty Mẫu của Tập đoàn công nghệ, truyền thông và AI: NEXTAI.
+- Kiến trúc này được thiết kế để nhân bản (clone & customize) cho nhiều công ty con
+  hoặc công ty khách hàng khác nhau theo từng ngành nghề.
+- Nguyên tắc quản trị cốt lõi: CHỈ 01 NGƯỜI LÀ CHỦ TỊCH (TONY PHẠM) quản lý toàn Tập đoàn
+  thông qua Web Portal Điều Hành Chủ Tịch + cơ chế Escalation & Can thiệp tức thời
+  (Web / Agent Orchestrator `ao` / `paseo` / CLI).
+- Hai lớp vận hành tách bạch (không cộng lẫn nhau):
+  1. LỚP CON NGƯỜI (Human Governance — tham chiếu 50 người đầy đủ / 16 người tinh gọn /
+     hoặc 01 Chủ tịch vận hành toàn phần bằng AI).
+  2. LỚP AI ORCHESTRATOR & AI AGENTS (Autonomous Execution):
+     - MỖI PHÒNG / KHỐI là MỘT ORCHESTRATOR ĐỘC LẬP (`department.manifest.json`).
+     - KHÔNG GIỚI HẠN SỐ LƯỢNG AI AGENTS trong mỗi phòng (5, 10, 34 hay 100+ agents),
+       miễn tuân thủ Hiến pháp, ranh giới sở hữu và hợp đồng liên phòng.
+     - Mọi phòng đều đồng bộ 4 trụ cột được phân phát từ Tập đoàn:
+       TÀI NGUYÊN (`TAI-NGUYEN/`) · CÔNG CỤ (`TOOLS/`) · YÊU CẦU (`YEU-CAU/`) · KPI (`KPI/`)
+       và xuất 2 nhóm kết quả chuẩn: SẢN PHẨM (`SAN-PHAM/`) · BÁO CÁO (`BAO-CAO/`).
+- Ban Giám sát & Kiểm soát nội bộ báo cáo TRỰC TIẾP Chủ tịch, tuyệt đối độc lập khỏi
+  các phòng thực thi (không ai tự kiểm duyệt sản phẩm do chính mình làm ra).
+
+B. CƠ CẤU TẬP ĐOÀN ĐẦY ĐỦ — 9 ORCHESTRATOR (THAM CHIẾU 50 NHÂN SỰ + AI AGENTS KHÔNG GIỚI HẠN)
+
+CHỦ TỊCH TẬP ĐOÀN: TONY PHẠM [01 người — Chủ sở hữu tối cao]
+├── [ORCH-01] VĂN PHÒNG CHỦ TỊCH (orch-vp-chu-tich) [Tham chiếu: 01 người | AI Agents: Không giới hạn]
+│   └── Trợ lý Chủ tịch / Chief of Staff / Thư ký điều hành
+├── [ORCH-02] BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ (orch-ban-giam-sat) [Tham chiếu: 02 người | AI Agents: Không giới hạn]
+│   ├── Trưởng ban Giám sát (Kiểm toán độc lập toàn tập đoàn)
+│   └── Chuyên viên kiểm soát nội bộ / QA Gate & Watchdog
+└── [ORCH-03] TỔNG GIÁM ĐỐC (CEO) (orch-ceo) [Tham chiếu: 01 người | AI Agents: Không giới hạn]
+    ├── [ORCH-04] PHÒNG MARKETING (orch-marketing) [Tham chiếu: 08 người | AI Agents: 34+ Agents mẫu & mở rộng]
+    │   ├── Giám đốc Marketing (CMO)
+    │   ├── Chuyên viên quảng cáo hiệu suất
+    │   ├── Chuyên viên nội dung & truyền thông (Content Factory & 4 kênh MXH)
+    │   ├── Nhân viên thiết kế đồ họa
+    │   ├── Nhân viên quay dựng video (FFmpeg / Whisper CUDA / Anti-Copyright)
+    │   ├── Chuyên viên SEO / ASO
+    │   └── Chuyên viên KOL/KOC & tiếp thị liên kết (Affiliate)
+    ├── [ORCH-05] PHÒNG KINH DOANH (orch-kinh-doanh) [Tham chiếu: 05 người | AI Agents: Không giới hạn]
+    │   ├── Giám đốc Kinh doanh
+    │   ├── Nhân viên kinh doanh (B2B / B2C / Gói giải pháp)
+    │   ├── Chuyên viên phát triển đối tác bán hàng
+    │   └── Nhân viên hỗ trợ bán hàng / Sales Admin
+    ├── [ORCH-06] PHÒNG TÀI CHÍNH - KẾ TOÁN (orch-tai-chinh) [Tham chiếu: 04 người | AI Agents: Không giới hạn]
+    │   ├── Giám đốc Tài chính (CFO)
+    │   ├── Kế toán trưởng kiêm kế toán tổng hợp
+    │   ├── Kế toán thanh toán & công nợ (Đối soát AdSense/AdMob/Affiliate/Direct Payment)
+    │   └── Chuyên viên kế hoạch tài chính & ngân sách
+    ├── [ORCH-07] KHỐI SẢN PHẨM & CÔNG NGHỆ (orch-san-pham-cong-nghe) [Tham chiếu: 15 người | AI Agents: Không giới hạn]
+    │   └── Giám đốc Công nghệ (CTO)
+    │       ├── 01. Phòng Sản phẩm & Nghiên cứu phát triển (R&D) [Product Owner, Research, UI-UX]
+    │       ├── 02. Phòng Phát triển phần mềm [Kotlin Compose, Backend Node/TS, Web Game HTML5, QA, DevOps, ADB]
+    │       └── 03. Bộ phận AI & Tự động hóa [Kỹ sư tích hợp AI, Tự động hóa quy trình dùng chung]
+    ├── [ORCH-08] KHỐI VẬN HÀNH & HỖ TRỢ (orch-van-hanh-ho-tro) [Tham chiếu: 11 người | AI Agents: Không giới hạn]
+    │   └── Giám đốc Vận hành (COO)
+    │       ├── 01. Bộ phận Triển khai & Quy trình (SOP, Delivery, Báo cáo vận hành)
+    │       ├── 02. Phòng Nhân sự - Hành chính (Tuyển dụng, Đào tạo, Hồ sơ & Phân quyền Agent/Nhân sự)
+    │       ├── 03. Phòng Chăm sóc khách hàng (CSKH, Hỗ trợ, Giữ chân người dùng)
+    │       └── 04. Bộ phận Pháp chế & Sở hữu trí tuệ (Hợp đồng, Bản quyền, Chính sách AdMob/Store)
+    └── [ORCH-09] BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN (orch-dau-tu-du-an) [Tham chiếu: 02 người | AI Agents: Không giới hạn]
+        ├── Trưởng ban Đầu tư & Phát triển dự án (Chiến lược 10x / Dự án mới / Nhân bản công ty con)
+        └── Chuyên viên phân tích & thẩm định dự án (ROI, Unit Economics, Mở rộng thị trường)
+
+C. TỔNG HỢP LỚP CON NGƯỜI (THAM CHIẾU) VS LỚP AI AGENT
+- Mô hình 1 Người (Active hiện tại): 01 Chủ tịch (Tony Phạm) điều hành toàn bộ 9 Orchestrators.
+- Mô hình Tinh gọn (khi mở rộng con người): 16 người (đã gồm Chủ tịch kiêm CEO).
+- Mô hình Đầy đủ (khi tập đoàn lớn): 50 người (đã gồm Chủ tịch).
+- Lớp AI Agent: Đăng ký động tại `department.manifest.json` của từng phòng, không giới hạn số lượng,
+  không cộng gộp vào biên chế con người.
+
+D. HỆ THỐNG THÔNG TIN CHUNG & QUẢN TRỊ TẬP ĐOÀN
+1. `00-HE-THONG-THONG-TIN-CHUNG/`:
+   - `01-DINH-HUONG-TAM-NHIN/`: Tầm nhìn, định hướng, danh mục sản phẩm & `company.config.json`.
+   - `02-CHUNG-CAT-LOI/`: Kho chưng cất lỗi toàn tập đoàn làm tài sản tri thức cho công ty tương lai.
+   - `03-CHUNG-CAT-QUY-TRINH/`: Kho chưng cất quy trình hoạt động hiệu quả làm mẫu nhân bản.
+   - `04-MAU-NHAN-BAN-CONG-TY/`: Bộ công cụ nhân bản tạo công ty 1 người mới theo ngành nghề.
+   - `05-LIEN-THONG-LIEN-PHONG/`: Hợp đồng liên phòng & phiếu bàn giao (không giẫm chân nhau).
+2. `00-TAI-NGUYEN-TAP-DOAN/`: Tài nguyên, Công cụ, Yêu cầu và KPI gốc cấp Tập đoàn phân phát xuống các phòng.
+3. `00-BAO-CAO-CHU-TICH/`: Báo cáo tổng hợp riêng của Chủ tịch + Web Portal Điều Hành & Can Thiệp Tức Thời.
+
+E. QUY TẮC PHỐI HỢP KHÔNG DẪM CHÂN NHAU
+1. Mỗi phòng chỉ được ghi/sửa trong phạm vi thư mục được cấp quyền sở hữu (`owns`).
+2. Muốn giao việc hoặc bàn giao sản phẩm cho phòng khác, bắt buộc đi qua phiếu bàn giao trong
+   `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/` và hợp đồng chuẩn.
+3. Mọi quyết định trọng yếu (bật Live Ads Key, chi ngân sách vượt hạn mức, phát hành Store,
+   đăng hàng loạt cụm kênh mới, thành lập công ty con) phải trình `ESCALATIONS_CHU_TICH.json`.
+4. Chủ tịch có toàn quyền can thiệp trực tiếp tới bất kỳ phòng ban hoặc AI Agent nào ngay trên
+   Web Portal, `ao`, `paseo` hoặc CLI; mọi lệnh can thiệp đều được lưu vết kiểm toán đầy đủ.

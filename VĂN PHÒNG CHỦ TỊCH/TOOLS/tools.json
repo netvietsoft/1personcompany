@@ -1,0 +1,25 @@
+{
+  "department_id": "orch-vp-chu-tich",
+  "updated_at": "2026-11-30 11:17:31",
+  "tools": [
+    {
+      "name": "Web Portal Điều hành Chủ tịch",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/web_portal_server.py",
+      "type": "WEB_PORTAL"
+    },
+    {
+      "name": "Multi-Channel Dispatch Adapter (Web/ao/paseo/CLI)",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/dispatch_adapters.py",
+      "type": "DISPATCH"
+    },
+    {
+      "name": "Corporate Engine Aggregator",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/corporate_engine.py",
+      "type": "ENGINE"
+    }
+  ],
+  "skills": [
+    "executive-briefing",
+    "escalation-triage"
+  ]
+}

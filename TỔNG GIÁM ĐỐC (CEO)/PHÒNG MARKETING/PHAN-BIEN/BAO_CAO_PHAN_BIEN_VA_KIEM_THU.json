@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-11-19 06:48:15",
+  "auditors": [
+    "Chandler (Director of QA & Critic)",
+    "Toby (Bottleneck & MCP Watchdog)"
+  ],
+  "checks_passed": [
+    "PASS: Đã nạp goals.md,PROJECT_ERROR.md và ACQUIREMENTS.md trước khi chạy.",
+    "PASS: Video đầu vào đã có kịch bản biến đổi FFmpeg (zoom 103%, chỉnh màu EQ, tốc độ 1.02x, xóa metadata) chống trùng bản quyền.",
+    "PASS: Đã tạo đủ bộ bài đăng cho 4 kênh (Facebook Reels, YouTube Shorts, Threads, X) kèm CTA điều hướng về Web/App NextAI & Affiliate.",
+    "PASS: Đã quét cổng mạng và cấp phát Port trống :1000 (trong dải 1000->10000) cho Backend Node.js/TypeScript.",
+    "PASS: Toàn bộ mã quảng cáo trong bản build thử nghiệm đã được khóa cứng về Google AdMob Test Keys an toàn."
+  ],
+  "items_sent_to_rework_folder": [
+    {
+      "rework_id": "REWORK_WAIT_01",
+      "target": "Test tự động trên thiết bị thật SAMSUNG A50 (192.168.1.2:35977)",
+      "reason": "Toby phát hiện thiết bị Samsung A50 hiện đang ở trạng thái STANDBY (chưa mở màn hình bật Wireless Debugging). Đã tạo sẵn script kết nối tự động trong NHIEM-VU-LAM-LAI để tự chạy ngay khi Sếp bật Wi-Fi Debugging trên điện thoại."
+    }
+  ]
+}

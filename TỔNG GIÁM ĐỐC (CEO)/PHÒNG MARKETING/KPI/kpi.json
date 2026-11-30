@@ -1,0 +1,40 @@
+{
+  "department_id": "orch-marketing",
+  "period": "Q4-2026",
+  "distributed_from": "00-TAI-NGUYEN-TAP-DOAN/KPI/group_kpi_master.json",
+  "updated_at": "2026-11-30 11:17:31",
+  "kpis": [
+    {
+      "id": "MKT-KPI-01",
+      "name": "Số gói nội dung đa kênh (FB Reels / YT Shorts / Threads / X) xuất xưởng/tuần",
+      "target": 28,
+      "current": 12,
+      "unit": "gói/tuần",
+      "status": "AT_RISK"
+    },
+    {
+      "id": "MKT-KPI-02",
+      "name": "Tỷ lệ video xử lý qua FFmpeg Anti-Copyright & Whisper CUDA (fp16=False)",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    },
+    {
+      "id": "MKT-KPI-03",
+      "name": "Số lượng Qualified Leads bàn giao cho Phòng Kinh doanh (Handoff CT-02)",
+      "target": 40,
+      "current": 24,
+      "unit": "leads/tháng",
+      "status": "AT_RISK"
+    },
+    {
+      "id": "MKT-KPI-04",
+      "name": "Tỷ lệ CTA điều hướng đúng chuẩn domain NextAI & UTM tracking",
+      "target": 100,
+      "current": 100,
+      "unit": "%",
+      "status": "ON_TRACK"
+    }
+  ]
+}

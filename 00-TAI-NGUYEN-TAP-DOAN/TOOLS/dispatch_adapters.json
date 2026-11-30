@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0.0",
+  "default_adapter": "local",
+  "adapters": {
+    "local": {
+      "label": "Web Portal Local Engine (Chạy trực tiếp)",
+      "enabled": true,
+      "description": "Ghi chỉ thị thẳng vào phòng ban, cập nhật trạng thái/KPI/Tài nguyên và kích hoạt bộ máy cục bộ ngay lập tức."
+    },
+    "ao": {
+      "label": "Agent Orchestrator CLI (ao)",
+      "enabled": true,
+      "project_id": "nextai-group-corp",
+      "description": "Gửi lệnh qua ao spawn / ao send tới Orchestrator của phòng nếu AO daemon đang bật."
+    },
+    "paseo": {
+      "label": "Paseo Remote Daemon (paseo)",
+      "enabled": true,
+      "default_provider": "",
+      "description": "Gửi lệnh trực tiếp qua paseo run / paseo send tới workspace của phòng ban."
+    },
+    "custom_cli": {
+      "label": "Custom CLI / Webhook Adapter (Tùy biến)",
+      "enabled": true,
+      "command_template": "",
+      "webhook_url": "",
+      "description": "Kênh mở để nối Telegram Bot, Slack, Claude Code, Codex, Gemini CLI hoặc bất kỳ công cụ nào khác."
+    }
+  }
+}

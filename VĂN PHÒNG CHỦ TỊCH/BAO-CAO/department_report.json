@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-30 11:22:44",
+  "department_id": "orch-vp-chu-tich",
+  "department_code": "VPCT",
+  "department_name": "VĂN PHÒNG CHỦ TỊCH",
+  "path": "VĂN PHÒNG CHỦ TỊCH",
+  "parent_id": "CHAIRMAN",
+  "tier": "EXECUTIVE_OFFICE",
+  "reports_to": "Chủ tịch Tony Phạm",
+  "orchestrator": {
+    "name": "Chief of Staff Orchestrator (Văn phòng Chủ tịch)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-vp-chu-tich",
+    "paseo_workspace_path": "VĂN PHÒNG CHỦ TỊCH",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "status": "ACTIVE",
+  "health": "HEALTHY",
+  "agent_policy": "UNLIMITED",
+  "agents_summary": {
+    "total": 4,
+    "active": 4,
+    "paused": 0
+  },
+  "kpi_summary": {
+    "avg_progress_pct": 92.8,
+    "on_track": 3,
+    "at_risk": 0,
+    "off_track": 0,
+    "total": 3
+  },
+  "resources_count": 2,
+  "tools_count": 5,
+  "deliverables_count": 2,
+  "open_directives_count": 0,
+  "open_reworks_count": 0,
+  "incoming_handoffs_count": 0,
+  "outgoing_handoffs_count": 0,
+  "qa_status": "READY",
+  "highlights": "Hỗ trợ Chủ tịch Tony Phạm tổng hợp Báo cáo riêng của Chủ tịch, lọc hàng đợi Escalation, theo dõi chỉ thị can thiệp toàn Tập đoàn và vận hành Hệ thống Thông tin Chung."
+}

@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Bộ mẫu cấu hình theo ngành nghề để nhân bản Công ty Mẫu 1 Người NextAI sang các công ty mới trong tương lai.",
+  "presets": {
+    "tech_media_ai": {
+      "label": "Công nghệ, AI & Truyền thông Đa kênh (Chuẩn Tập đoàn NextAI)",
+      "description": "Đầy đủ 9 Orchestrator: Văn phòng Chủ tịch, Ban Giám sát, CEO, Marketing (34+ Agents), Kinh doanh, Tài chính, SP&CN, Vận hành, Đầu tư.",
+      "departments": [
+        "orch-vp-chu-tich",
+        "orch-ban-giam-sat",
+        "orch-ceo",
+        "orch-marketing",
+        "orch-kinh-doanh",
+        "orch-tai-chinh",
+        "orch-san-pham-cong-nghe",
+        "orch-van-hanh-ho-tro",
+        "orch-dau-tu-du-an"
+      ]
+    },
+    "game_app_studio": {
+      "label": "Studio App & Game Mobile/Web (Tinh gọn 6 Orchestrator)",
+      "description": "Tập trung tối đa vào sản xuất Game/App, ASO/Content Marketing, Monetization AdMob/AdSense và Kiểm soát chất lượng.",
+      "departments": [
+        "orch-vp-chu-tich",
+        "orch-ban-giam-sat",
+        "orch-ceo",
+        "orch-san-pham-cong-nghe",
+        "orch-marketing",
+        "orch-tai-chinh"
+      ]
+    },
+    "ecommerce_dtc": {
+      "label": "Thương mại điện tử & Bán lẻ Trực tiếp (DTC / Affiliate)",
+      "description": "Tập trung vào Marketing kéo traffic 4 kênh, Kinh doanh & Đối tác, Vận hành đơn hàng/CSKH, Tài chính dòng tiền và Giám sát.",
+      "departments": [
+        "orch-vp-chu-tich",
+        "orch-ban-giam-sat",
+        "orch-ceo",
+        "orch-marketing",
+        "orch-kinh-doanh",
+        "orch-van-hanh-ho-tro",
+        "orch-tai-chinh"
+      ]
+    },
+    "b2b_ai_agency": {
+      "label": "AI Agency / Triển khai Tự động hóa B2B",
+      "description": "Mô hình tư vấn & cài đặt hệ thống AI cho khách hàng doanh nghiệp.",
+      "departments": [
+        "orch-vp-chu-tich",
+        "orch-ban-giam-sat",
+        "orch-ceo",
+        "orch-kinh-doanh",
+        "orch-san-pham-cong-nghe",
+        "orch-van-hanh-ho-tro",
+        "orch-tai-chinh",
+        "orch-dau-tu-du-an"
+      ]
+    }
+  }
+}

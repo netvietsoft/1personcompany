@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-30 11:10:00",
+  "purpose": "Kho chưng cất quy trình hoạt động hiệu quả làm mẫu nhân bản cho các công ty 1-Person Company tương lai.",
+  "playbooks": [
+    {
+      "id": "PB-001",
+      "name": "Kiến trúc Tập đoàn Đa-Orchestrator (1 Chủ tịch — Không giới hạn Agents)",
+      "owner_department": "orch-vp-chu-tich",
+      "category": "GOVERNANCE",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "Chuẩn hóa mỗi phòng thành 1 Orchestrator có đủ TAI-NGUYEN/TOOLS/YEU-CAU/KPI/SAN-PHAM/BAO-CAO/PHAN-BIEN/LAM-LAI và tách Ban Giám sát độc lập.",
+      "expected_impact": "1 Chủ tịch điều hành đồng bộ toàn tập đoàn mà không nghẽn cổ chai."
+    },
+    {
+      "id": "PB-002",
+      "name": "Dây chuyền 1 Video Gốc -> 4 Kênh MXH Thu Tiền (0-Token Media)",
+      "owner_department": "orch-marketing",
+      "category": "MARKETING_CONTENT",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "yt-dlp --ignore-errors + Whisper CUDA (fp16=False) + FFmpeg Anti-Copyright + đóng gói FB Reels/YT Shorts/Threads/X kèm CTA AdSense/AdMob/Affiliate.",
+      "expected_impact": "Nhân 4 kênh phân phối từ 1 nguồn video với chi phí token gần bằng 0."
+    },
+    {
+      "id": "PB-003",
+      "name": "Tái dựng App/Game Kotlin Compose + Backend TS/Node + Web Portal",
+      "owner_department": "orch-san-pham-cong-nghe",
+      "category": "PRODUCT_ENGINEERING",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "Làm sạch 100% brand nguồn sang namespace mục tiêu, khóa AdMob Test Keys, dựng Backend port động bind() 1025..10000, kiểm thử trung thực trên thiết bị thật.",
+      "expected_impact": "Rút ngắn chu kỳ đóng gói sản phẩm sở hữu (Owned Media) xuống nhiều lần và an toàn tài khoản quảng cáo."
+    },
+    {
+      "id": "PB-004",
+      "name": "Hợp đồng Bàn Giao Liên Phòng Không Giẫm Chân Nhau (Handoff Bus)",
+      "owner_department": "orch-ceo",
+      "category": "INTER_DEPARTMENT_SYNC",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "Mỗi phòng chỉ ghi trong vùng sở hữu; bàn giao sản phẩm qua phiếu JSON chuẩn tại 05-LIEN-THONG-LIEN-PHONG/handoffs/.",
+      "expected_impact": "Xóa bỏ xung đột ghi đè file và đùn đẩy trách nhiệm giữa các khối/phòng."
+    },
+    {
+      "id": "PB-005",
+      "name": "Phân tầng Model Tiết Kiệm Chi Phí (Not Everything Needs Opus)",
+      "owner_department": "orch-tai-chinh",
+      "category": "AI_COST_OPTIMIZATION",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "Orchestrator dùng model mạnh, Coding/QA dùng model trung khác hãng, tác vụ lặp dùng model nhẹ, xử lý Media dùng script cục bộ.",
+      "expected_impact": "Giảm 60–80% chi phí token API hàng tháng trong khi giữ nguyên chất lượng kiểm duyệt."
+    },
+    {
+      "id": "PB-006",
+      "name": "Kiểm soát Chi tiêu 4 Bước & Vòng Chưng Cất Tri Thức",
+      "owner_department": "orch-ban-giam-sat",
+      "category": "RISK_AND_FINANCE",
+      "status": "PROVEN_BLUEPRINT",
+      "reusable_for_future_companies": true,
+      "summary": "Tách bạch đề nghị – đối chiếu – phê duyệt (Chủ tịch) – chi trả; tự động chưng cất lỗi & SOP sau mỗi sự cố.",
+      "expected_impact": "Ngăn rủi ro rò rỉ tài chính/tài khoản và tích lũy tài sản tri thức dùng lại cho công ty mới."
+    }
+  ]
+}

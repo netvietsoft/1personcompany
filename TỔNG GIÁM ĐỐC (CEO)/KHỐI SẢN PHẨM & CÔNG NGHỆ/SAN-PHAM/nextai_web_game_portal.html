@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>NextAI Global Game & Tool Hub — Cổng Web Game HTML5 & AI Automation</title>
+<style>
+    body { font-family: 'Segoe UI', Roboto, sans-serif; background: #090d16; color: #f1f5f9; margin: 0; padding: 0; }
+    header { background: linear-gradient(90deg, #0f172a, #1e1b4b); padding: 18px 32px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
+    .brand { font-size: 1.5rem; font-weight: 800; color: #38bdf8; letter-spacing: 0.5px; }
+    .container { max-width: 1200px; margin: 24px auto; padding: 0 20px; }
+    .adsense-slot { background: #1e293b; border: 1px dashed #64748b; border-radius: 10px; padding: 14px; text-align: center; color: #94a3b8; margin-bottom: 24px; }
+    .grid-games { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 28px; }
+    .game-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; }
+    .btn { background: #0284c7; color: white; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; text-align: center; text-decoration: none; display: inline-block; margin-top: 10px; }
+    .btn-vip { background: #f59e0b; color: #0f172a; }
+    canvas { background: #0f172a; border: 2px solid #38bdf8; border-radius: 10px; display: block; margin: 12px auto; }
+</style>
+</head>
+<body>
+<header>
+    <div class="brand">⚡ NextAI.Global — Web Game & AI Hub</div>
+    <div>Namespace chuẩn: <code>com.nextai.solution</code> | Backend API Port: <code>:1000</code></div>
+</header>
+<div class="container">
+    <!-- SLOT 1: GOOGLE ADSENSE LEADERBOARD (Mục 4.1 yeu cau.txt) -->
+    <div class="adsense-slot">
+        [GOOGLE ADSENSE TEST SLOT — 728x90 Leaderboard] | Trạng thái: <b>SAFE TEST MODE</b> (Chờ Sếp duyệt Escalation mới bật Live Key)
+    </div>
+
+    <h2>🎮 KHO WEB GAME HTML5 TỔNG HỢP (Yêu cầu 9 & 10 - Task.txt)</h2>
+    <div class="grid-games">
+        <div class="game-card">
+            <div>
+                <h3>1. NextAI Drone Cargo Drop (Chơi trực tiếp bên dưới)</h3>
+                <p style="color:#cbd5e1; font-size:0.9rem;">Điều khiển BigDrone NextAI thả kiện hàng trúng tâm bãi đáp trong gió lớn.</p>
+            </div>
+            <button class="btn" onclick="resetDroneGame()">Chơi Ngay Trên Web</button>
+        </div>
+        <div class="game-card">
+            <div>
+                <h3>2. NextAI Puzzle 2048 Turbo</h3>
+                <p style="color:#cbd5e1; font-size:0.9rem;">Đã làm sạch 100% brand gốc -> Đổi sang <code>com.nextai.solution.puzzle</code> (Kotlin Compose + HTML5).</p>
+            </div>
+            <a class="btn" href="#play">Mở Bản Web / APK Test</a>
+        </div>
+        <div class="game-card">
+            <div>
+                <h3>3. Gói VIP Không Quảng Cáo & Công Cụ AI (Direct Payment)</h3>
+                <p style="color:#cbd5e1; font-size:0.9rem;">Mở khóa toàn bộ màn chơi & tải bộ công cụ tự động hóa NextAI.</p>
+            </div>
+            <a class="btn btn-vip" href="#vip">Thanh Toán Trực Tiếp (99.000đ/tháng)</a>
+        </div>
+    </div>
+
+    <!-- MINI-GAME HTML5 CHƠI TRỰC TIẾP ĐỂ GIỮ CHÂN USER TĂNG DOANH THU ADSENSE -->
+    <div class="game-card" style="text-align:center;">
+        <h3>🚁 Mini-Game HTML5 Tích Hợp: NextAI BigDrone Precision Drop (Bấm Phím Mũi Tên Trái/Phải hoặc Click để thả hàng)</h3>
+        <canvas id="droneCanvas" width="760" height="280"></canvas>
+        <p id="scoreText" style="color:#38bdf8; font-weight:bold;">Điểm số: 0 | Kiện hàng đã giao: 0</p>
+    </div>
+
+    <!-- SLOT 2: AFFILIATE CONTEXTUAL BANNER (Mục 4.2 yeu cau.txt) -->
+    <div class="adsense-slot" style="margin-top:24px; border-color:#10b981; color:#a7f3d0;">
+        🔗 <b>[AFFILIATE MARKETING AUTO-SLOT]</b> Đề xuất thiết bị làm AI & Drone chính hãng giá gốc — Tự động khớp theo ngữ cảnh bài viết!
+    </div>
+</div>
+<script>
+const canvas = document.getElementById('droneCanvas');
+const ctx = canvas.getContext('2d');
+let droneX = 380, targetX = 220, pkgY = -1, pkgX = 380, score = 0, delivered = 0, dir = 2.5;
+function resetDroneGame() { score = 0; delivered = 0; pkgY = -1; }
+window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') droneX = Math.max(40, droneX - 25);
+    if (e.key === 'ArrowRight') droneX = Math.min(720, droneX + 25);
+    if (e.key === ' ' && pkgY < 0) { pkgX = droneX; pkgY = 55; }
+});
+canvas.addEventListener('click', () => { if (pkgY < 0) { pkgX = droneX; pkgY = 55; } });
+function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    droneX += dir;
+    if (droneX > 700 || droneX < 60) dir = -dir;
+    // Draw Landing Pad
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(targetX - 45, 250, 90, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('BÃI ĐÁP NEXTAI', targetX - 38, 244);
+    // Draw Drone
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(droneX - 35, 30, 70, 14);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(droneX - 10, 44, 20, 12);
+    // Draw Package
+    if (pkgY >= 0) {
+        pkgY += 4.5;
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(pkgX - 12, pkgY, 24, 24);
+        if (pkgY >= 230) {
+            if (Math.abs(pkgX - targetX) <= 50) {
+                score += 100; delivered += 1;
+                targetX = 100 + Math.random() * 560;
+            }
+            pkgY = -1;
+            document.getElementById('scoreText').innerText = `Điểm số: ${score} | Kiện hàng đã giao: ${delivered} (Click chuột vào khung game để thả hàng!)`;
+        }
+    }
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

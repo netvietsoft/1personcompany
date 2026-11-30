@@ -1,0 +1,96 @@
+{
+  "executed_at": "2026-11-30 11:22:12",
+  "department_id": "orch-marketing",
+  "department_name": "PHÒNG MARKETING",
+  "command": "do smart things",
+  "workspace_dir": "F:\\1\\1COMPANY\\TỔNG GIÁM ĐỐC (CEO)\\PHÒNG MARKETING",
+  "total_agents_configured": 34,
+  "agent_policy": "UNLIMITED",
+  "inbox_links_processed": 1,
+  "recommended_port": 3000,
+  "system_tool_health": [
+    {
+      "tool": "FFmpeg Video Engine",
+      "binary": "C:\\Users\\PC.DESKTOP-81LIH38\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0-full_build\\bin\\ffmpeg.exe",
+      "status": "HEALTHY",
+      "detail": "ffmpeg version 9.0-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    {
+      "tool": "yt-dlp Ingestion Engine",
+      "binary": "C:\\Users\\PC.DESKTOP-81LIH38\\AppData\\Roaming\\Python\\Python314\\Scripts\\yt-dlp.exe",
+      "status": "HEALTHY",
+      "detail": "2026.10.26"
+    },
+    {
+      "tool": "Node.js Backend Runtime",
+      "binary": "E:\\Programming\\node.exe",
+      "status": "HEALTHY",
+      "detail": "v24.12.0"
+    },
+    {
+      "tool": "Python AI Runtime",
+      "binary": "C:\\Python314\\python.exe",
+      "status": "HEALTHY",
+      "detail": "Python 3.14.0"
+    },
+    {
+      "tool": "Git Version Control",
+      "binary": "D:\\SetupC\\Git\\cmd\\git.exe",
+      "status": "HEALTHY",
+      "detail": "git version 2.54.0.windows.1"
+    },
+    {
+      "tool": "Agent Orchestrator CLI (ao)",
+      "binary": "C:\\Users\\PC.DESKTOP-81LIH38\\AppData\\Local\\Programs\\agent-orchestrator\\resources\\daemon\\ao.exe",
+      "status": "HEALTHY",
+      "detail": "ao version 0.15.3 commit dec37bc9941e built 2026-11-16T15:58:24Z"
+    },
+    {
+      "tool": "Paseo Remote Agent CLI (paseo)",
+      "binary": "C:\\Users\\PC.DESKTOP-81LIH38\\AppData\\Roaming\\npm\\paseo.cmd",
+      "status": "HEALTHY",
+      "detail": "0.11.0-beta.5"
+    },
+    {
+      "tool": "Backend Dynamic Port Scanner (1025-10000)",
+      "binary": "socket.bind",
+      "status": "HEALTHY",
+      "detail": "Port trống bind() thành công: :3000"
+    },
+    {
+      "tool": "Real Device ADB (SAMSUNG A50 - 192.168.1.2:35977)",
+      "binary": "adb",
+      "status": "STANDBY_WAIT_WIFI_PAIR",
+      "detail": "Chờ bật Wireless Debugging trên Samsung A50 (Mã ghép: 741742, Port: 28721)"
+    }
+  ],
+  "qa_gate": {
+    "timestamp": "2026-11-30 11:22:12",
+    "department_id": "orch-marketing",
+    "status": "PASS",
+    "checks": [
+      {
+        "check": "FFmpeg Anti-Copyright Engine",
+        "result": "PASS",
+        "detail": "ffmpeg version 9.0-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+      },
+      {
+        "check": "yt-dlp Multi-Source Ingestor",
+        "result": "PASS",
+        "detail": "2026.10.26"
+      },
+      {
+        "check": "Inbox Links Real Read (ERR-005 Safe)",
+        "result": "PASS",
+        "detail": "Đã đọc 1 link thực tế từ YEU-CAU/inbox_links.txt (không ghi đè)."
+      },
+      {
+        "check": "4-Channel Pack Completeness (FB/YT/Threads/X)",
+        "result": "PASS",
+        "detail": "Đã sinh 1 gói đăng 4 kênh kèm CTA NextAI."
+      }
+    ],
+    "rework_items_count": 0,
+    "independent_audit_note": "Kiểm toán độc lập cấp Tập đoàn do BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ thực hiện."
+  }
+}

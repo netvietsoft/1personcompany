@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-30 11:22:44",
+  "department_id": "orch-san-pham-cong-nghe",
+  "department_code": "SPCN",
+  "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+  "path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI SẢN PHẨM & CÔNG NGHỆ",
+  "parent_id": "orch-ceo",
+  "tier": "DIVISION",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "orchestrator": {
+    "name": "CTO Product & Tech Orchestrator (Khối Sản phẩm & Công nghệ)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-san-pham-cong-nghe",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/KHỐI SẢN PHẨM & CÔNG NGHỆ",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "status": "ACTIVE",
+  "health": "ACTIVE_WITH_ACTIONS",
+  "agent_policy": "UNLIMITED",
+  "agents_summary": {
+    "total": 12,
+    "active": 12,
+    "paused": 0
+  },
+  "kpi_summary": {
+    "avg_progress_pct": 77.8,
+    "on_track": 2,
+    "at_risk": 1,
+    "off_track": 0,
+    "total": 3
+  },
+  "resources_count": 6,
+  "tools_count": 7,
+  "deliverables_count": 2,
+  "open_directives_count": 0,
+  "open_reworks_count": 0,
+  "incoming_handoffs_count": 0,
+  "outgoing_handoffs_count": 1,
+  "qa_status": "READY",
+  "highlights": "Sở hữu toàn bộ vòng đời Sản phẩm, R&D, Phần mềm & AI Nội bộ: thực thi Task.txt (App/Game Kotlin Jetpack Compose, làm sạch 100% brand sang NextAI, Backend TS/Node cổng động 1025..10000, Web Game HTML5 Portal, test thật Samsung A50) và xây công cụ tự động hóa dùng chung cho Tập đoàn."
+}

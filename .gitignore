@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Node.js / Frontend / Backend
+node_modules/
+dist/
+build/
+.next/
+coverage/
+
+# Secrets & Keystores
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pem
+*service-account*.json
+
+# Media & Large Binaries
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.mp3
+*.wav
+*.m4a
+*.apk
+*.aab
+*.ipa
+*.zip
+*.7z
+
+# Installers & temporary downloads
+**/SOURCE/installer/*.exe
+**/SOURCE/installer/*.dmg
+**/SOURCE/installer/*.AppImage
+**/SOURCE/downloads/
+**/NHIEM-VU/downloads/
+frames/

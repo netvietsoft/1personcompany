@@ -1,0 +1,12 @@
+{
+  "department_id": "orch-ban-giam-sat",
+  "updated_at": "2026-11-30 11:17:31",
+  "deliverables": [
+    {
+      "id": "BGS-DEL-01",
+      "name": "Báo cáo Kiểm toán Độc lập gửi Chủ tịch",
+      "path": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ/BAO-CAO/INDEPENDENT_AUDIT_REPORT.json",
+      "status": "LIVE"
+    }
+  ]
+}

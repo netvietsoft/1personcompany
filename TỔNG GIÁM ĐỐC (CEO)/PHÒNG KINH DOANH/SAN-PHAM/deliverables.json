@@ -1,0 +1,12 @@
+{
+  "department_id": "orch-kinh-doanh",
+  "updated_at": "2026-11-30 11:17:31",
+  "deliverables": [
+    {
+      "id": "KD-DEL-01",
+      "name": "Khung Gói Chào bán Công ty 1 Người Mẫu NextAI",
+      "path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG KINH DOANH/SAN-PHAM/deliverables.json",
+      "status": "READY"
+    }
+  ]
+}

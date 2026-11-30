@@ -1,0 +1,53 @@
+# KHO CHƯNG CẤT LỖI TOÀN TẬP ĐOÀN (`CORPORATE_ERRORS.md`)
+
+> **Mục đích chiến lược:** Mọi lỗi phát sinh trong quá trình vận hành bất kỳ phòng ban hay AI Agent nào của **NextAI** đều phải được chưng cất vào đây và vào `errors_registry.json`. Khi nhân bản sang các mô hình **1-Person Company** trong tương lai, bộ tri thức này được đóng gói kèm ngay từ ngày đầu để công ty mới **không bao giờ vấp lại lỗi cũ**.
+
+---
+
+## ERR-001: Lỗi Whisper CUDA `fp16=True` trên GPU GTX 1660 Ti
+* **Phòng phát hiện:** Phòng Marketing (`orch-marketing`)
+* **Mức độ:** HIGH | **Áp dụng khi nhân bản:** Mọi công ty có pipeline Media/Whisper GPU
+* **Triệu chứng:** Chạy Whisper mặc định `fp16=True` trên card Turing (GTX 1660 Ti) gây lỗi NaN hoặc giảm mạnh độ chính xác nhận diện phụ đề.
+* **Rào chắn bắt buộc (Guardrail):** Luôn truyền `fp16=False` trong `model.transcribe(..., fp16=False)`.
+
+## ERR-002: Lỗi HTTP 429 khi tải phụ đề tự động bằng `yt-dlp`
+* **Phòng phát hiện:** Phòng Marketing (`orch-marketing`)
+* **Mức độ:** MEDIUM | **Áp dụng khi nhân bản:** Mọi công ty dùng Content Ingestion
+* **Triệu chứng:** Cờ `--write-auto-subs --sub-langs all` dễ gặp `HTTP 429: Too Many Requests` làm gãy toàn bộ lô tải video.
+* **Rào chắn bắt buộc:** Luôn dùng `--ignore-errors` và ưu tiên tách phụ đề cục bộ bằng Whisper CUDA từ âm thanh tải về.
+
+## ERR-003: Báo cáo xong ảo khi công cụ/thiết bị đứt kết nối ngầm
+* **Phòng phát hiện:** Ban Giám sát (`orch-ban-giam-sat`) & Khối SP&CN (`orch-san-pham-cong-nghe`)
+* **Mức độ:** CRITICAL | **Áp dụng khi nhân bản:** **100% Mọi 1-Person Company**
+* **Triệu chứng:** ADB Samsung A50, Proxy, API hoặc script lỗi nhưng runner/agent vẫn hardcode kết quả `"PASS"` hoặc báo `"Đã hoàn thành"`.
+* **Rào chắn bắt buộc:** Mọi báo cáo QA/Health phải tính động từ kết quả đo thực tế (`check_mcp_and_system_tools()`); cấm tuyệt đối hardcode `"PASS"`. Khi thiết bị/tool offline phải ghi rõ `STANDBY` / `OFFLINE` và gửi `ao report --stuck` hoặc cảnh báo lên Web Portal Chủ tịch.
+
+## ERR-004: Rủi ro khóa tài khoản AdMob/AdSense khi test bằng Live Keys
+* **Phòng phát hiện:** Khối SP&CN & Phòng Tài chính
+* **Mức độ:** CRITICAL | **Áp dụng khi nhân bản:** Mọi công ty kiếm tiền AdMob/AdSense
+* **Triệu chứng:** Dùng key quảng cáo thật trên máy test gây *Invalid Traffic* dẫn đến khóa vĩnh viễn tài khoản.
+* **Rào chắn bắt buộc:** Khóa cứng Google Test Ad Unit IDs (`ca-app-pub-3940256099942544/...`) ở mọi bản dev/test; chỉ chuyển Live Key sau khi Chủ tịch phê duyệt trên Escalation Queue.
+
+## ERR-005: Script tự động ghi đè xóa trắng hộp thư đầu vào (`inbox_links.txt`)
+* **Phòng phát hiện:** Kiểm toán kiến trúc hệ thống (30/11/2026)
+* **Mức độ:** HIGH | **Áp dụng khi nhân bản:** **100% Mọi 1-Person Company**
+* **Triệu chứng:** `one_company_34_agents_runner.py` bản cũ mở `inbox_links.txt` bằng mode `"w"` mỗi lần chạy nên xóa sạch các link mới người dùng vừa thêm vào.
+* **Rào chắn bắt buộc:** Chỉ tạo file mẫu khi file **chưa tồn tại** (`if not os.path.exists(...)`); khi chạy phải **đọc thực tế** danh sách đầu vào từ hộp thư, tuyệt đối không ghi đè dữ liệu người dùng.
+
+## ERR-006: Ghi cứng đường dẫn máy cũ (`E:\1COMPANY\VAN-HANH`, `Desktop\...`)
+* **Phòng phát hiện:** Kiểm toán kiến trúc hệ thống (30/11/2026)
+* **Mức độ:** HIGH | **Áp dụng khi nhân bản:** **100% Mọi 1-Person Company**
+* **Triệu chứng:** File `.bat`, script Python và tài liệu hardcode `E:\1COMPANY\VAN-HANH` làm hỏng toàn bộ khi chuyển sang ổ đĩa/máy mới hoặc chạy trong Git Worktree.
+* **Rào chắn bắt buộc:** Mọi `.bat` dùng `%~dp0`, PowerShell dùng `$PSScriptRoot`, Python resolve động từ `__file__` hoặc biến môi trường `NEXTAI_GROUP_ROOT` / `NEXTAI_WORKSPACE_ROOT`.
+
+## ERR-007: Đặt bộ phận Giám sát & Công nghệ chung bên trong Phòng Marketing
+* **Phòng phát hiện:** Kiểm toán kiến trúc hệ thống (30/11/2026)
+* **Mức độ:** CRITICAL | **Áp dụng khi nhân bản:** **100% Mọi Tập đoàn đa phòng ban**
+* **Triệu chứng:** Một phòng vừa thực thi, vừa tự kiểm duyệt QA (`PHAN-BIEN`), vừa giữ code sản phẩm của Khối Công nghệ → chồng chéo, dẫm chân lên nhau, mất tính độc lập kiểm soát nội bộ.
+* **Rào chắn bắt buộc:** Tách mỗi khối/phòng thành 1 Orchestrator độc lập với `owns` rõ ràng; `BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ` báo cáo trực tiếp Chủ tịch; liên kết liên phòng chỉ đi qua Handoff Contracts.
+
+## ERR-008: Quét cổng trống bằng `connect_ex` từ port `<1024` & thay thế sai Brand/AdMob Unit
+* **Phòng phát hiện:** Kiểm toán mã nguồn `nextai_automation_tools.py` (30/11/2026)
+* **Mức độ:** MEDIUM | **Áp dụng khi nhân bản:** Mọi công ty có Backend/Rebrand Automation
+* **Triệu chứng:** Quét cổng từ `1000` bằng `connect_ex` dễ chọn nhầm cổng privileged `<1024` hoặc cổng bị Windows Hyper-V/WSL đặt chỗ không `bind()` được; hàm đổi brand gộp mọi token thành `nextai` tạo `com.nextai.nextai` và đổi mọi AdMob Unit sang Interstitial làm lẫn Banner/Rewarded.
+* **Rào chắn bắt buộc:** Kiểm tra cổng bằng `socket.bind(("127.0.0.1", port))` trong dải an toàn `1025..10000` (ưu tiên `>= 3000`); bảo toàn cấu trúc package `com.nextai.solution.<slug>` và giữ đúng loại AdMob Test Unit (Banner / Interstitial / Rewarded / Native) + bỏ qua các Test ID có sẵn.

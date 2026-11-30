@@ -1,0 +1,64 @@
+{
+  "schema_version": "5.0.0",
+  "id": "orch-tai-chinh",
+  "code": "TCKT",
+  "name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
+  "parent_id": "orch-ceo",
+  "tier": "DEPARTMENT",
+  "reports_to": "Tổng Giám Đốc (CEO)",
+  "status": "ACTIVE",
+  "mission": "Lập ngân sách toàn Tập đoàn, theo dõi dòng tiền & chi phí AI/Ads/Server, đối soát 3 nguồn thu (AdSense/AdMob, Affiliate, Direct Payment) và thực thi phân quyền chi 4 bước.",
+  "owns": [
+    "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN/"
+  ],
+  "forbidden": [
+    "Không tự duyệt chi ngân sách vượt định mức mà không có phê duyệt Escalation của Chủ tịch."
+  ],
+  "orchestrator": {
+    "name": "CFO Finance Orchestrator (Phòng Tài chính - Kế toán)",
+    "model_tier": "Opus / Pro",
+    "ao_project_id": "nextai-orch-tai-chinh",
+    "paseo_workspace_path": "TỔNG GIÁM ĐỐC (CEO)/PHÒNG TÀI CHÍNH - KẾ TOÁN",
+    "agent_limit": null,
+    "agent_limit_label": "KHÔNG GIỚI HẠN"
+  },
+  "agents": [
+    {
+      "id": "TCKT-AG-001",
+      "name": "CFO_Finance_Orchestrator",
+      "role": "Giám đốc Tài chính AI (CFO Orchestrator)",
+      "team": "Quản trị Tài chính",
+      "model_tier": "Opus / Pro",
+      "status": "ACTIVE",
+      "task": "Quản trị dòng tiền, P&L theo từng phòng/sản phẩm, cảnh báo đốt ngân sách token/ads bất thường."
+    },
+    {
+      "id": "TCKT-AG-002",
+      "name": "Chief_Accountant_Ledger_Bot",
+      "role": "Kế toán trưởng & Sổ cái Tổng hợp",
+      "team": "Kế toán",
+      "model_tier": "Sonnet / Standard",
+      "status": "ACTIVE",
+      "task": "Ghi nhận doanh thu, chi phí, thuế và lập báo cáo tài chính định kỳ."
+    },
+    {
+      "id": "TCKT-AG-003",
+      "name": "Monetization_Reconciliation_Bot",
+      "role": "Chuyên viên Đối soát AdSense / AdMob / Affiliate / Direct Payment",
+      "team": "Thanh toán & Công nợ",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Đối chiếu số liệu doanh thu quảng cáo, hoa hồng affiliate và công nợ khách hàng B2B."
+    },
+    {
+      "id": "TCKT-AG-004",
+      "name": "AI_Token_And_Budget_Planner",
+      "role": "Chuyên viên Kế hoạch Ngân sách & Tối ưu Chi phí AI (PB-005)",
+      "team": "FP&A",
+      "model_tier": "Haiku / Flash",
+      "status": "ACTIVE",
+      "task": "Theo dõi chi phí API từng Orchestrator để đảm bảo tuân thủ chiến lược phân tầng Model."
+    }
+  ],
+  "updated_at": "2026-11-30 11:17:31"
+}

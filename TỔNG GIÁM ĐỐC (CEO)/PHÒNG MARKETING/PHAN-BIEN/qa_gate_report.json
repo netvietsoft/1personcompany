@@ -1,0 +1,29 @@
+{
+  "timestamp": "2026-11-30 11:22:12",
+  "department_id": "orch-marketing",
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "FFmpeg Anti-Copyright Engine",
+      "result": "PASS",
+      "detail": "ffmpeg version 9.0-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    {
+      "check": "yt-dlp Multi-Source Ingestor",
+      "result": "PASS",
+      "detail": "2026.10.26"
+    },
+    {
+      "check": "Inbox Links Real Read (ERR-005 Safe)",
+      "result": "PASS",
+      "detail": "Đã đọc 1 link thực tế từ YEU-CAU/inbox_links.txt (không ghi đè)."
+    },
+    {
+      "check": "4-Channel Pack Completeness (FB/YT/Threads/X)",
+      "result": "PASS",
+      "detail": "Đã sinh 1 gói đăng 4 kênh kèm CTA NextAI."
+    }
+  ],
+  "rework_items_count": 0,
+  "independent_audit_note": "Kiểm toán độc lập cấp Tập đoàn do BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ thực hiện."
+}
