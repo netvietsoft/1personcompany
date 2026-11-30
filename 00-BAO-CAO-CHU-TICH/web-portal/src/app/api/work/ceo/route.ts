@@ -78,7 +78,20 @@ export async function POST(req: Request) {
         priority: body.priority,
         deadline: body.deadline,
       });
-      return NextResponse.json({ ok: true, assignment: created });
+      let startedTaskId = "";
+      if (body.auto_run !== false) {
+        const cascaded = await ceoCascadeAssignmentToAgents(created.assignment_id);
+        const primary = cascaded.tasks_created?.[0];
+        if (primary) {
+          startedTaskId = primary.task_id;
+          triggerTaskExecutionAsync(primary.task_id);
+        }
+      }
+      return NextResponse.json({
+        ok: true,
+        assignment: created,
+        auto_started_task_id: startedTaskId,
+      });
     }
 
     if (kind === "ceo_cascade_to_agents") {

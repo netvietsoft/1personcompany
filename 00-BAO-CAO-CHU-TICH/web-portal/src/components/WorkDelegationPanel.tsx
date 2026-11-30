@@ -847,7 +847,12 @@ export default function WorkDelegationPanel({
                     {a.escalation_note && <div className="issue-note-box">{a.escalation_note}</div>}
 
                     <div className="btn-row">
-                      <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
+                      {a.status !== "COMPLETED" && (
+                        <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunAssignmentNow(a)}>
+                          <Play size={13} /> Chạy Agent ngay
+                        </button>
+                      )}
+                      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
                         CEO gọi phân công Agent
                       </button>
                       <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
@@ -1199,6 +1204,11 @@ export default function WorkDelegationPanel({
                         )}
 
                         <div className="btn-row">
+                          {t.status !== "COMPLETED" && t.status !== "DIRECTOR_RESOLVED" && (
+                            <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunTaskNow(t)}>
+                              <Play size={13} /> Chạy ngay
+                            </button>
+                          )}
                           <button className="btn btn-secondary btn-sm" onClick={() => openStatusModal(t)}>
                             Cập nhật / Báo lỗi
                           </button>

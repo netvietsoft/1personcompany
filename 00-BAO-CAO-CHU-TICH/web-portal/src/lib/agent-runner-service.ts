@@ -211,13 +211,36 @@ function collectCorporateContext(task: AgentTask, dept: any): string {
     `KPI Tập đoàn hiện tại: ${execRep?.executive_kpis?.group_kpi_avg_pct ?? "N/A"}%`,
   ];
 
-  // Include Minh Chau fashion data if present
+  // Include FULL Minh Chau fashion supply chain & realtime data if present so Agents cite 100% real POs, factories, fabrics & VTP
   const scPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "fashion_supply_chain.json");
   if (fs.existsSync(scPath)) {
     const sc = readJsonSafe<any>(scPath, null);
     if (sc) {
+      const partnerLines = (sc.partners || [])
+        .map((p: any) => `  - ${p.partner_id} | ${p.name} | Chuyên: ${p.specialty} | Công suất: ${p.capacity_per_week} sp/tuần`)
+        .join("\n");
+      const poLines = (sc.production_orders || [])
+        .map(
+          (po: any) =>
+            `  - ${po.po_id} | Xưởng: ${po.partner_name} (${po.partner_id}) | Mẫu: ${po.design_code} (${po.design_name}) | Tiến độ: ${po.completed_qty}/${po.total_qty} sp | Giai đoạn: ${po.stage} | Hạn: ${po.due_date}${po.issue_flag ? ` | CẢNH BÁO: ${po.issue_flag}` : ""}`
+        )
+        .join("\n");
+      const fabLines = (sc.fabrics || [])
+        .map((f: any) => `  - ${f.fabric_id} | ${f.name} | Tồn: ${f.stock_qty}/${f.min_threshold} ${f.unit} | NCC: ${f.supplier} | Trạng thái: ${f.qc_status}`)
+        .join("\n");
+      const skuLines = (sc.warehouse_skus || [])
+        .map((s: any) => `  - ${s.sku} | Kho thực: ${s.physical_stock} | Pancake: ${s.pancake_stock} | Shopee: ${s.shopee_stock} | TikTok: ${s.tiktok_stock} | Trạng thái: ${s.status}`)
+        .join("\n");
+      const vtpLines = (sc.shipments_vtp || [])
+        .map((v: any) => `  - ${v.tracking_code} | ${v.order_code} | COD: ${v.cod_amount}đ | VTP: ${v.vtp_status} | Ghi chú: ${v.vtp_note}`)
+        .join("\n");
       parts.push(
-        `Chuỗi cung ứng Thời Trang: ${sc.fabrics?.length || 0} vải, ${sc.accessories?.length || 0} phụ kiện, ${sc.designs?.length || 0} mẫu, ${sc.partners?.length || 0} xưởng SX, ${sc.production_orders?.length || 0} lệnh SX.`
+        `### Dữ liệu Chuỗi Cung Ứng Thời Trang Thật (fashion_supply_chain.json)\n` +
+          `Đối tác SX (${sc.partners?.length || 0}):\n${partnerLines}\n` +
+          `Lệnh SX đang chạy (${sc.production_orders?.length || 0}):\n${poLines}\n` +
+          `Vải đầu vào (${sc.fabrics?.length || 0}):\n${fabLines}\n` +
+          `Tồn kho SKU (${sc.warehouse_skus?.length || 0}):\n${skuLines}\n` +
+          `Vận đơn Viettel Post (${sc.shipments_vtp?.length || 0}):\n${vtpLines}`
       );
     }
   }
