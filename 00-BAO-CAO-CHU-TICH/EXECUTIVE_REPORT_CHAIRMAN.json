@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30 12:06:42",
+  "generated_at": "2026-11-30 12:45:42",
   "company_name": "NextAI",
   "legal_display_name": "Tập đoàn Công nghệ & AI Tự chủ NextAI",
   "chairman": {
@@ -16,9 +16,9 @@
     "total_ai_agents": 80,
     "active_ai_agents": 80,
     "paused_ai_agents": 0,
-    "working_ai_agents": 61,
+    "working_ai_agents": 60,
     "idle_ai_agents": 9,
-    "resting_ai_agents": 10,
+    "resting_ai_agents": 11,
     "agent_limit": "KHÔNG GIỚI HẠN",
     "group_kpi_avg_pct": 79.5,
     "pending_escalations": 2,
@@ -96,7 +96,7 @@
   ],
   "department_reports_summary": [
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-vp-chu-tich",
       "department_code": "VPCT",
       "department_name": "VĂN PHÒNG CHỦ TỊCH",
@@ -141,7 +141,7 @@
       "highlights": "Hỗ trợ Chủ tịch Tony Phạm tổng hợp Báo cáo riêng của Chủ tịch, lọc hàng đợi Escalation, theo dõi chỉ thị can thiệp toàn Tập đoàn và vận hành Hệ thống Thông tin Chung."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-ban-giam-sat",
       "department_code": "BGS",
       "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
@@ -186,7 +186,7 @@
       "highlights": "Kiểm toán độc lập 100% các phòng ban, phát hiện báo cáo ảo (ERR-003), chống rò rỉ Live Ads Keys (ERR-004), kiểm tra tuân thủ thương hiệu NextAI, ngân sách và hợp đồng liên phòng — BÁO CÁO TRỰC TIẾP CHỦ TỊCH."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-ceo",
       "department_code": "CEO",
       "department_name": "TỔNG GIÁM ĐỐC (CEO)",
@@ -209,9 +209,9 @@
         "total": 3,
         "active": 3,
         "paused": 0,
-        "working": 2,
+        "working": 1,
         "idle": 1,
-        "resting": 0
+        "resting": 1
       },
       "kpi_summary": {
         "avg_progress_pct": 94.7,
@@ -231,7 +231,7 @@
       "highlights": "Tổ chức điều hành đồng bộ 6 Khối/Phòng trực thuộc, phân bổ KPI & tài nguyên từ Tập đoàn, điều phối phiếu bàn giao liên phòng để không giẫm chân nhau và chịu trách nhiệm kết quả kinh doanh chung trước Chủ tịch."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-marketing",
       "department_code": "MKT",
       "department_name": "PHÒNG MARKETING",
@@ -276,7 +276,7 @@
       "highlights": "Vận hành hệ sinh thái Content Automation 0-token, ma trận phân phối 4 kênh MXH (FB Reels, YT Shorts, Threads, X), Performance Ads, SEO/ASO, KOL/KOC & Affiliate để kéo Traffic & Lead về hệ sinh thái NextAI."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-kinh-doanh",
       "department_code": "KD",
       "department_name": "PHÒNG KINH DOANH",
@@ -321,7 +321,7 @@
       "highlights": "Tiếp nhận Leads từ Marketing (CT-02), tư vấn & chốt hợp đồng B2B/B2C, phát triển đối tác phân phối/cài đặt Công ty 1 Người Mẫu và bàn giao đơn hàng cho Khối Vận hành (CT-03)."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-tai-chinh",
       "department_code": "TCKT",
       "department_name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
@@ -366,7 +366,7 @@
       "highlights": "Lập ngân sách toàn Tập đoàn, theo dõi dòng tiền & chi phí AI/Ads/Server, đối soát 3 nguồn thu (AdSense/AdMob, Affiliate, Direct Payment) và thực thi phân quyền chi 4 bước."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-nhan-su",
       "department_code": "NS",
       "department_name": "PHÒNG NHÂN SỰ",
@@ -411,7 +411,7 @@
       "highlights": "Kiểm soát toàn bộ nhân sự AI Agent và hồ sơ biên chế toàn Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên nhân sự chính thức, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, giám sát trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và phân bổ vị trí bàn làm việc Văn phòng 3D ảo."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-san-pham-cong-nghe",
       "department_code": "SPCN",
       "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
@@ -456,7 +456,7 @@
       "highlights": "Sở hữu toàn bộ vòng đời Sản phẩm, R&D, Phần mềm & AI Nội bộ: thực thi Task.txt (App/Game Kotlin Jetpack Compose, làm sạch 100% brand sang NextAI, Backend TS/Node cổng động 1025..10000, Web Game HTML5 Portal, test thật Samsung A50) và xây công cụ tự động hóa dùng chung cho Tập đoàn."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-van-hanh-ho-tro",
       "department_code": "VHHT",
       "department_name": "KHỐI VẬN HÀNH & HỖ TRỢ",
@@ -501,7 +501,7 @@
       "highlights": "Quản trị Triển khai dự án khách hàng, Chuẩn hóa SOP/Quy trình, Chăm sóc khách hàng và Pháp chế / Sở hữu trí tuệ (mảng Nhân sự đã tách độc lập về PHÒNG NHÂN SỰ theo CT-08)."
     },
     {
-      "generated_at": "2026-11-30 12:06:42",
+      "generated_at": "2026-11-30 12:45:42",
       "department_id": "orch-dau-tu-du-an",
       "department_code": "DTDA",
       "department_name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
@@ -547,7 +547,7 @@
     }
   ],
   "independent_audit": {
-    "audited_at": "2026-11-30 12:06:42",
+    "audited_at": "2026-11-30 12:45:42",
     "auditor_orchestrator": "orch-ban-giam-sat",
     "reports_directly_to": "Chủ tịch Tony Phạm",
     "overall_verdict": "WATCH_STANDBY",

@@ -1,7 +1,7 @@
 # HIẾN PHÁP TẬP ĐOÀN CÔNG TY MẪU 1 NGƯỜI — `NEXTAI` (`AGENTS.md`)
 
-Phiên bản: **5.2 — Universal Multi-Model & Multi-Orchestrator Autonomous Corporation OS**
-Tương thích 100% mọi AI Agents & Models: **Google Gemini · ChatGPT/OpenAI/Codex · Claude · DeepSeek · Muse · Grok · Qwen · Local/Ollama**
+Phiên bản: **5.5 — Universal Multi-Model, Autonomous Skills/GitHub & MCP/API Corporation OS ("Do Smart Things")**
+Tương thích 100% mọi AI Agents & Models: **Anthropic Claude · OpenAI ChatGPT/Codex · Google Gemini/Imagen/Veo 3 · DeepSeek · Muse · Grok · Qwen · Local/Ollama**
 Chủ tịch Tập đoàn: **Tony Phạm (01 người duy nhất điều hành toàn Tập đoàn)**
 
 ---
@@ -39,3 +39,15 @@ Chủ tịch Tập đoàn: **Tony Phạm (01 người duy nhất điều hành t
 * **Đồng bộ 10 Orchestrators + Kiểm toán độc lập + Sổ bộ Nhân sự:** chạy `CHAY_TOAN_TAP_DOAN.bat` hoặc `paseo script start sync-all`.
 * **Bắt buộc Escalation (`00-BAO-CAO-CHU-TICH/ESCALATIONS_CHU_TICH.json`):** Trước khi bật Live AdSense/AdMob keys, chi ngân sách vượt định mức, phát hành Store, đăng loạt cụm kênh mới hoặc lập công ty con mới.
 * **Cấm báo cáo ảo (`ERR-003`):** Mọi trạng thái DB/Công cụ/KPI/Action phải phản ánh trung thực kết quả đo thực tế.
+
+## 4. PHƯƠNG CHÂM `DO SMART THINGS` — ĐA MODEL LINH HOẠT, TỰ CÀI SKILLS/GITHUB & CẮM MCP/API
+
+1. **Phối hợp Đa-Model mềm dẻo theo phòng ban & chức năng (`00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`):**
+   - Mỗi phòng ban và từng loại tác vụ dùng đúng model mạnh nhất: ví dụ **CEO dùng Claude (`claude-opus-4-6`)**, **Code dùng Codex (`gpt-5-codex`)**, **Gen Ảnh dùng Gemini Image (`gemini-2.5-flash-image`)**, **Gen Video dùng Veo 3 (`veo-3.0-generate-preview`)**, **Kiểm toán dùng OpenAI `o3` / DeepSeek Reasoner**, **Batch Media dùng Local 0-Token** — có thể tùy chỉnh bất cứ lúc nào trên Web Portal (`Đa Model · MCP · Skills` / `PATCH /api/routing`).
+2. **Cấp quyền Agent tự tìm kiếm & cài Skills / GitHub Repo (`00-TAI-NGUYEN-TAP-DOAN/TOOLS/agent_autonomy_registry.json`):**
+   - Các phòng ban được cấp quyền `DO_SMART_THINGS` chủ động tìm kiếm, kiểm tra an toàn và tự cài đặt Skills mới vào `.agents/skills/` hoặc tìm & clone các repo GitHub nguồn mở hợp lý (`MIT`, `Apache-2.0`, `BSD`, `ISC`) vào `00-TAI-NGUYEN-TAP-DOAN/EXTERNAL-REPOS/` theo skill [do-smart-things-autonomy](.agents/skills/do-smart-things-autonomy/SKILL.md).
+3. **Cắm MCP · API · Token & Kết nối Ứng dụng ngoài (`00-TAI-NGUYEN-TAP-DOAN/TOOLS/connectors_registry.json`):**
+   - Mọi phòng ban được cắm trực tiếp MCP Servers (`chrome-devtools`, `meta-ads`, `codegraph`...), REST API, OAuth Token, Webhook và CLI để chủ động điều khiển web/app ngoài hoặc kéo dữ liệu về tự động (đồng bộ tự động xuống `<PHÒNG>/TOOLS/tools.json`, bí mật Token lưu riêng tại `.env.local`).
+4. **Chuỗi Giao việc 3 tầng & Tự báo cáo sự cố:**
+   - Chủ tịch đưa yêu cầu ➔ CEO phân công từng đơn vị kèm tiến độ & deadline ➔ Phòng ban phân công từng Agent (`ONE_TIME` / `DAILY_RECURRING`). Mọi trạng thái `AGENT_ERROR`, `CANNOT_HANDLE`, `DELAYED` tự động báo lên Giám đốc phòng xử lý trực tiếp hoặc đẩy lên CEO / Chủ tịch.
+

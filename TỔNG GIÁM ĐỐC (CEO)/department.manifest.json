@@ -49,13 +49,13 @@
       "ai_model": "gpt-5",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#38bdf8",
-      "work_status": "WORKING",
-      "current_task": "Điều phối nhịp độ hoạt động giữa Marketing, Kinh doanh, Tài chính, SP&CN, Vận hành và Ban Đầu tư.",
-      "last_action_at": "2026-11-30 12:01:28",
+      "work_status": "ON_BREAK",
+      "current_task": "Đang nghỉ giữa ca theo điều phối Phòng Nhân sự / Chủ tịch",
+      "last_action_at": "2026-11-30 12:44:01",
       "desk_position": {
         "x": 14.4,
-        "y": 0.0,
-        "z": -16.0,
+        "y": 0,
+        "z": -16,
         "zone": "Tổng Giám Đốc (CEO)"
       }
     },
@@ -80,8 +80,8 @@
       "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 16.8,
-        "y": 0.0,
-        "z": -16.0,
+        "y": 0,
+        "z": -16,
         "zone": "Tổng Giám Đốc (CEO)"
       }
     },
@@ -106,11 +106,11 @@
       "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 19.2,
-        "y": 0.0,
-        "z": -16.0,
+        "y": 0,
+        "z": -16,
         "zone": "Tổng Giám Đốc (CEO)"
       }
     }
   ],
-  "updated_at": "2026-11-30 12:01:28"
+  "updated_at": "2026-11-30 12:44:01"
 }

@@ -298,3 +298,42 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   INDEX idx_agent_tasks_agent (agent_id),
   INDEX idx_agent_tasks_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 17. Cau hinh dinh tuyen Da-Model linh hoat (CEO=Claude, Code=Codex, Image=Gemini, Video=Veo 3)
+CREATE TABLE IF NOT EXISTS model_routing_profiles (
+  route_key VARCHAR(80) PRIMARY KEY,
+  route_scope ENUM('CAPABILITY','DEPARTMENT') NOT NULL,
+  primary_provider VARCHAR(40) NOT NULL,
+  primary_model VARCHAR(120) NOT NULL,
+  fallback_provider VARCHAR(40) DEFAULT '',
+  fallback_model VARCHAR(120) DEFAULT '',
+  overrides_json JSON NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 18. Danh muc cam MCP / API / Token / Webhook cho tung phong ban
+CREATE TABLE IF NOT EXISTS external_connectors (
+  connector_id VARCHAR(80) PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  kind ENUM('MCP_SERVER','REST_API','OAUTH_TOKEN','WEBHOOK','BROWSER_CLI') NOT NULL,
+  endpoint_or_command VARCHAR(500) NOT NULL,
+  env_token_key VARCHAR(120) DEFAULT '',
+  assigned_departments_json JSON NULL,
+  enabled TINYINT(1) DEFAULT 1,
+  last_status VARCHAR(40) DEFAULT 'UNCHECKED',
+  last_message TEXT,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 19. Kho Skills & GitHub Repos Agent tu tim / cai dat (Do Smart Things)
+CREATE TABLE IF NOT EXISTS agent_autonomy_assets (
+  asset_id VARCHAR(120) PRIMARY KEY,
+  asset_type ENUM('SKILL','GITHUB_REPO') NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  source_url VARCHAR(500) DEFAULT '',
+  license VARCHAR(60) DEFAULT 'MIT',
+  local_path VARCHAR(500) DEFAULT '',
+  assigned_departments_json JSON NULL,
+  installed_by VARCHAR(120) DEFAULT 'Agent',
+  created_at VARCHAR(40) DEFAULT ''
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

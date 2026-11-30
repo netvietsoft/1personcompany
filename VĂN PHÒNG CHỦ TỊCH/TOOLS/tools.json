@@ -21,5 +21,20 @@
   "skills": [
     "executive-briefing",
     "escalation-triage"
+  ],
+  "plugged_connectors": [
+    {
+      "connector_id": "cli-paseo-ao",
+      "name": "Paseo & Agent Orchestrator Bridge",
+      "kind": "BROWSER_CLI",
+      "endpoint_or_command": "paseo",
+      "env_token_key": "",
+      "capabilities": [
+        "Chạy lịch trình tự động hằng ngày",
+        "Điều phối song song nhiều AI Agents",
+        "Báo cáo heartbeat 24/7"
+      ],
+      "auto_pull_schedule": "Liên tục 24/7"
+    }
   ]
 }

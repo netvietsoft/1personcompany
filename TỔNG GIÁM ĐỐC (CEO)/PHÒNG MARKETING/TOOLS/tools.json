@@ -26,5 +26,73 @@
   "skills": [
     "do-smart-things",
     "content-monetization-factory"
+  ],
+  "plugged_connectors": [
+    {
+      "connector_id": "mcp-chrome-devtools",
+      "name": "Chrome DevTools MCP (Điều khiển Trình duyệt Ngoài)",
+      "kind": "MCP_SERVER",
+      "endpoint_or_command": "npx chrome-devtools-mcp@latest",
+      "env_token_key": "",
+      "capabilities": [
+        "Mở & điều khiển web ngoài",
+        "Đăng nhập & lấy dữ liệu DOM",
+        "Kiểm thử UI Desktop/Mobile",
+        "Chụp màn hình & Audit"
+      ],
+      "auto_pull_schedule": "Theo yêu cầu & định kỳ kiểm thử"
+    },
+    {
+      "connector_id": "mcp-meta-ads",
+      "name": "Meta Ads & Pancake MCP (Quảng cáo & Đơn hàng)",
+      "kind": "MCP_SERVER",
+      "endpoint_or_command": "mcp://meta-ads",
+      "env_token_key": "META_ADS_ACCESS_TOKEN",
+      "capabilities": [
+        "Đồng bộ dữ liệu Facebook Ads hằng ngày",
+        "Đọc đơn hàng & tồn kho Pancake",
+        "Tối ưu ngân sách chiến dịch"
+      ],
+      "auto_pull_schedule": "Hằng ngày · 08:00 & 20:00"
+    },
+    {
+      "connector_id": "api-youtube-data",
+      "name": "YouTube Data & Shorts API",
+      "kind": "REST_API",
+      "endpoint_or_command": "https://www.googleapis.com/youtube/v3",
+      "env_token_key": "YOUTUBE_API_KEY",
+      "capabilities": [
+        "Lấy thống kê lượt xem/CTR YouTube Shorts",
+        "Quét kênh đối thủ",
+        "Chuẩn bị metadata đăng tự động"
+      ],
+      "auto_pull_schedule": "Hằng ngày · 09:00"
+    },
+    {
+      "connector_id": "webhook-external-apps",
+      "name": "Webhook Tự động hóa Ngoài (n8n / Telegram / Zalo / Make)",
+      "kind": "WEBHOOK",
+      "endpoint_or_command": "https://n8n.local/webhook/nextai-dispatch",
+      "env_token_key": "EXTERNAL_WEBHOOK_SECRET",
+      "capabilities": [
+        "Gửi cảnh báo nóng về Telegram/Zalo Chủ tịch",
+        "Kích hoạt kịch bản đăng bài 4 kênh",
+        "Đồng bộ CRM bên ngoài"
+      ],
+      "auto_pull_schedule": "Tức thời theo sự kiện"
+    },
+    {
+      "connector_id": "cli-paseo-ao",
+      "name": "Paseo & Agent Orchestrator Bridge",
+      "kind": "BROWSER_CLI",
+      "endpoint_or_command": "paseo",
+      "env_token_key": "",
+      "capabilities": [
+        "Chạy lịch trình tự động hằng ngày",
+        "Điều phối song song nhiều AI Agents",
+        "Báo cáo heartbeat 24/7"
+      ],
+      "auto_pull_schedule": "Liên tục 24/7"
+    }
   ]
 }

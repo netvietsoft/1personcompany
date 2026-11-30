@@ -1,7 +1,7 @@
 {
-  "schema_version": "1.0.0",
-  "policy": "MODEL_AGNOSTIC_UNIVERSAL_STANDARD",
-  "description": "Cấu hình dùng chung toàn Tập đoàn NextAI (và mọi Công ty 1 Người nhân bản) cho TẤT CẢ các loại AI Agents & Models: Google Gemini, ChatGPT/OpenAI, Claude, DeepSeek, Muse, Grok, Qwen và Local/0-Token.",
+  "schema_version": "2.0.0",
+  "policy": "FLEXIBLE_MULTI_MODEL_AND_MULTIMODAL_ROUTING",
+  "description": "Cấu hình phối hợp Đa-Model linh hoạt toàn Tập đoàn NextAI (và mọi Công ty 1 Người nhân bản): mỗi phòng ban & mỗi tác vụ (CEO, Code, Gen Ảnh, Gen Video, Research, Kiểm toán, 0-Token) có thể gán model tối ưu nhất — ví dụ CEO dùng Claude, Code dùng Codex, Gen Ảnh dùng Gemini Image, Gen Video dùng Veo 3.",
   "shared_rules_entrypoints": [
     "AGENTS.md",
     "CLAUDE.md",
@@ -13,15 +13,30 @@
   "shared_skills_directory": ".agents/skills",
   "providers": [
     {
-      "id": "google",
-      "name": "Google Gemini",
-      "api_protocol": "gemini_or_openai_compat",
-      "env_key": "GEMINI_API_KEY",
-      "cli_command": "gemini",
+      "id": "anthropic",
+      "name": "Anthropic Claude",
+      "api_protocol": "anthropic",
+      "env_key": "ANTHROPIC_API_KEY",
+      "cli_command": "claude",
       "models": [
-        { "id": "gemini-2.5-pro", "tier": "Orchestrator / Reasoning", "recommended_for": "Chỉ huy phòng, kiến trúc, tổng hợp chiến lược" },
-        { "id": "gemini-2.5-flash", "tier": "Standard / Coding", "recommended_for": "Chuyên viên kỹ thuật, nội dung, phân tích nhanh" },
-        { "id": "gemini-2.5-flash-lite", "tier": "Fast / Economy", "recommended_for": "Tác vụ lặp khối lượng lớn, phân loại, đóng gói JSON" }
+        {
+          "id": "claude-opus-4-6",
+          "tier": "Executive CEO / Strategy",
+          "modality": "text",
+          "recommended_for": "Tổng Giám Đốc (CEO), Chánh VP Chủ tịch, kiến trúc cấp cao"
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "tier": "Standard / Engineering",
+          "modality": "text",
+          "recommended_for": "Điều phối phòng ban, review code, viết tài liệu & QA Gate"
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "tier": "Fast / Operations",
+          "modality": "text",
+          "recommended_for": "Soạn thảo nhanh, chăm sóc khách hàng, tóm tắt báo cáo"
+        }
       ]
     },
     {
@@ -31,22 +46,87 @@
       "env_key": "OPENAI_API_KEY",
       "cli_command": "codex",
       "models": [
-        { "id": "gpt-5", "tier": "Orchestrator / Reasoning", "recommended_for": "Điều hành CEO/Chủ tịch, lập kế hoạch phức tạp" },
-        { "id": "gpt-4.1", "tier": "Standard / Coding", "recommended_for": "Phát triển phần mềm, kinh doanh, biên tập" },
-        { "id": "o3", "tier": "Deep Reasoning / Audit", "recommended_for": "Thẩm định ROI đầu tư & kiểm toán độc lập" },
-        { "id": "gpt-4.1-mini", "tier": "Fast / Economy", "recommended_for": "Hỗ trợ bán hàng, CSKH, xử lý batch" }
+        {
+          "id": "gpt-5-codex",
+          "tier": "Autonomous Coding (Codex)",
+          "modality": "code",
+          "recommended_for": "Chuyên lập trình, sửa bug, refactor, viết test & tự đẩy PR"
+        },
+        {
+          "id": "codex-mini-latest",
+          "tier": "Fast Codex CLI",
+          "modality": "code",
+          "recommended_for": "Chạy lệnh CLI nhanh, sửa script tự động hóa"
+        },
+        {
+          "id": "gpt-5",
+          "tier": "Orchestrator / Reasoning",
+          "modality": "text",
+          "recommended_for": "Lập kế hoạch phức tạp, tổng hợp điều hành dự phòng CEO"
+        },
+        {
+          "id": "o3",
+          "tier": "Deep Reasoning / Audit",
+          "modality": "text",
+          "recommended_for": "Kiểm toán độc lập Ban Giám sát & thẩm định ROI đầu tư"
+        },
+        {
+          "id": "gpt-image-1",
+          "tier": "Image Generation",
+          "modality": "image",
+          "recommended_for": "Dự phòng sinh ảnh sản phẩm, poster & banner quảng cáo"
+        },
+        {
+          "id": "gpt-4.1-mini",
+          "tier": "Fast / Economy",
+          "modality": "text",
+          "recommended_for": "Hỗ trợ bán hàng, phân loại ticket, xử lý hàng loạt"
+        }
       ]
     },
     {
-      "id": "anthropic",
-      "name": "Anthropic Claude",
-      "api_protocol": "anthropic",
-      "env_key": "ANTHROPIC_API_KEY",
-      "cli_command": "claude",
+      "id": "google",
+      "name": "Google Gemini · Imagen · Veo 3",
+      "api_protocol": "gemini_or_openai_compat",
+      "env_key": "GEMINI_API_KEY",
+      "cli_command": "gemini",
       "models": [
-        { "id": "claude-opus-4", "tier": "Orchestrator / Reasoning", "recommended_for": "Chánh Văn Phòng Chủ tịch, CTO, kiểm toán cấp cao" },
-        { "id": "claude-sonnet-4", "tier": "Standard / Coding", "recommended_for": "Lập trình Full-Stack Kotlin/Next.js, QA Gate" },
-        { "id": "claude-haiku-3.5", "tier": "Fast / Economy", "recommended_for": "Soạn thảo nhanh, tóm tắt, chăm sóc khách hàng" }
+        {
+          "id": "gemini-2.5-pro",
+          "tier": "Orchestrator / Multimodal",
+          "modality": "text",
+          "recommended_for": "Chỉ huy phòng Marketing, phân tích video/audio dài, tổng hợp chiến lược"
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "tier": "Standard / Fast Multimodal",
+          "modality": "text",
+          "recommended_for": "Biên tập nội dung, phân tích tài liệu, xử lý API tốc độ cao"
+        },
+        {
+          "id": "gemini-2.5-flash-image",
+          "tier": "Image Generation (Gemini Image / Nano Banana)",
+          "modality": "image",
+          "recommended_for": "Gen ảnh thương hiệu, thumbnail YouTube/Reels, mockup UI chuẩn Apple"
+        },
+        {
+          "id": "imagen-4.0-generate-001",
+          "tier": "Studio Photorealistic Image",
+          "modality": "image",
+          "recommended_for": "Gen ảnh studio sản phẩm độ phân giải cao cho quảng cáo"
+        },
+        {
+          "id": "veo-3.0-generate-preview",
+          "tier": "Video Generation (Veo 3)",
+          "modality": "video",
+          "recommended_for": "Gen video AI ngắn/quảng cáo có âm thanh đồng bộ (Reels, Shorts, TVC)"
+        },
+        {
+          "id": "gemini-2.5-flash-lite",
+          "tier": "Fast / Economy",
+          "modality": "text",
+          "recommended_for": "Tác vụ lặp khối lượng lớn, phân loại & đóng gói JSON"
+        }
       ]
     },
     {
@@ -57,8 +137,18 @@
       "env_key": "DEEPSEEK_API_KEY",
       "cli_command": "",
       "models": [
-        { "id": "deepseek-reasoner", "tier": "Deep Reasoning / Cost-Effective", "recommended_for": "Phân tích tài chính, tối ưu thuật toán, thẩm định dự án" },
-        { "id": "deepseek-chat", "tier": "Fast / Economy", "recommended_for": "Xử lý nội dung, SEO, chuyển đổi text chi phí siêu thấp" }
+        {
+          "id": "deepseek-reasoner",
+          "tier": "Deep Reasoning / Finance",
+          "modality": "text",
+          "recommended_for": "Phân tích tài chính, đối soát chi phí token, tối ưu thuật toán"
+        },
+        {
+          "id": "deepseek-chat",
+          "tier": "Fast / Economy",
+          "modality": "text",
+          "recommended_for": "Xử lý nội dung, SEO, chuyển đổi text chi phí cực thấp"
+        }
       ]
     },
     {
@@ -69,8 +159,18 @@
       "env_key": "MUSE_API_KEY",
       "cli_command": "",
       "models": [
-        { "id": "muse-pro", "tier": "Creative / Strategy", "recommended_for": "Sáng tạo kịch bản viral, định hướng thương hiệu, thiết kế ý tưởng" },
-        { "id": "muse-fast", "tier": "Fast / Creative", "recommended_for": "Biên kịch video ngắn, biến thể caption đa kênh" }
+        {
+          "id": "muse-pro",
+          "tier": "Creative / Brand Story",
+          "modality": "text",
+          "recommended_for": "Sáng tạo kịch bản viral, định vị thương hiệu, concept chiến dịch"
+        },
+        {
+          "id": "muse-fast",
+          "tier": "Fast / Copywriting",
+          "modality": "text",
+          "recommended_for": "Viết hàng loạt biến thể hook & caption 4 kênh"
+        }
       ]
     },
     {
@@ -81,8 +181,18 @@
       "env_key": "XAI_API_KEY",
       "cli_command": "",
       "models": [
-        { "id": "grok-3", "tier": "Realtime Trend / X Research", "recommended_for": "Bắt trend thời gian thực trên X/MXH, phân tích thị trường & đối thủ" },
-        { "id": "grok-3-mini", "tier": "Fast / Social", "recommended_for": "Viết chuỗi bài X/Threads, seeding & cộng đồng" }
+        {
+          "id": "grok-3",
+          "tier": "Realtime Trend / X Research",
+          "modality": "text",
+          "recommended_for": "Bắt trend thời gian thực trên X/MXH, theo dõi đối thủ"
+        },
+        {
+          "id": "grok-3-mini",
+          "tier": "Fast / Social",
+          "modality": "text",
+          "recommended_for": "Viết chuỗi bài X/Threads, tương tác cộng đồng"
+        }
       ]
     },
     {
@@ -93,8 +203,18 @@
       "env_key": "DASHSCOPE_API_KEY",
       "cli_command": "qwen",
       "models": [
-        { "id": "qwen3-coder-plus", "tier": "Standard / Coding", "recommended_for": "Tái dựng mã nguồn, viết script tự động hóa" },
-        { "id": "qwen-max", "tier": "Multilingual / Asia", "recommended_for": "Bản địa hóa đa ngôn ngữ châu Á (Việt/Trung/Nhật)" }
+        {
+          "id": "qwen3-coder-plus",
+          "tier": "Coding Backup",
+          "modality": "code",
+          "recommended_for": "Dự phòng lập trình, tái dựng mã nguồn, viết script"
+        },
+        {
+          "id": "qwen-max",
+          "tier": "Multilingual / Asia",
+          "modality": "text",
+          "recommended_for": "Bản địa hóa đa ngôn ngữ châu Á (Việt / Trung / Nhật / Hàn)"
+        }
       ]
     },
     {
@@ -105,14 +225,220 @@
       "env_key": "",
       "cli_command": "python",
       "models": [
-        { "id": "local-whisper-ffmpeg", "tier": "0-Token Local Media", "recommended_for": "Tải video yt-dlp, tách phụ đề Whisper CUDA (fp16=False), FFmpeg Anti-Copyright" },
-        { "id": "ollama-local-llm", "tier": "0-Token Local LLM", "recommended_for": "Chạy model mở nội bộ bảo mật dữ liệu tuyệt đối" }
+        {
+          "id": "local-whisper-ffmpeg",
+          "tier": "0-Token Local Media",
+          "modality": "media",
+          "recommended_for": "Tải video yt-dlp, tách sub Whisper CUDA (fp16=False), FFmpeg Anti-Copyright"
+        },
+        {
+          "id": "ollama-local-llm",
+          "tier": "0-Token Local LLM",
+          "modality": "text",
+          "recommended_for": "Chạy model mở nội bộ bảo mật dữ liệu tuyệt đối 0 chi phí API"
+        }
       ]
     }
   ],
+  "capability_routing": [
+    {
+      "capability_id": "executive_ceo",
+      "label": "Điều hành CEO & Chiến lược",
+      "modality": "text",
+      "primary_provider": "anthropic",
+      "primary_model": "claude-opus-4-6",
+      "fallback_provider": "openai",
+      "fallback_model": "gpt-5",
+      "description": "Phòng CEO phân rã chỉ đạo Chủ tịch, lập kế hoạch liên phòng và tháo gỡ vướng mắc."
+    },
+    {
+      "capability_id": "software_coding",
+      "label": "Lập trình & Kỹ thuật (Code)",
+      "modality": "code",
+      "primary_provider": "openai",
+      "primary_model": "gpt-5-codex",
+      "fallback_provider": "anthropic",
+      "fallback_model": "claude-sonnet-4-6",
+      "description": "Viết code App Kotlin, Next.js, Backend API, tự sửa lỗi và chạy kiểm thử tự động."
+    },
+    {
+      "capability_id": "image_generation",
+      "label": "Sinh Ảnh AI (Gen Ảnh)",
+      "modality": "image",
+      "primary_provider": "google",
+      "primary_model": "gemini-2.5-flash-image",
+      "fallback_provider": "openai",
+      "fallback_model": "gpt-image-1",
+      "description": "Tạo ảnh thương hiệu, icon sản phẩm, thumbnail YouTube/Reels và mockup UI."
+    },
+    {
+      "capability_id": "video_generation",
+      "label": "Sinh Video AI (Gen Video)",
+      "modality": "video",
+      "primary_provider": "google",
+      "primary_model": "veo-3.0-generate-preview",
+      "fallback_provider": "local",
+      "fallback_model": "local-whisper-ffmpeg",
+      "description": "Tạo video AI ngắn/quảng cáo bằng Veo 3 kèm âm thanh đồng bộ cho 4 kênh."
+    },
+    {
+      "capability_id": "marketing_creative",
+      "label": "Sáng tạo nội dung & Kịch bản",
+      "modality": "text",
+      "primary_provider": "muse",
+      "primary_model": "muse-pro",
+      "fallback_provider": "google",
+      "fallback_model": "gemini-2.5-pro",
+      "description": "Lên ý tưởng chiến dịch, hook giữ chân 3 giây đầu và kịch bản chuyển đổi."
+    },
+    {
+      "capability_id": "realtime_research",
+      "label": "Nghiên cứu Trend & Đối thủ Realtime",
+      "modality": "text",
+      "primary_provider": "xai",
+      "primary_model": "grok-3",
+      "fallback_provider": "google",
+      "fallback_model": "gemini-2.5-flash",
+      "description": "Bắt xu hướng MXH, phân tích đối thủ và tìm kiếm tài nguyên mới."
+    },
+    {
+      "capability_id": "finance_audit",
+      "label": "Tài chính · ROI · Kiểm toán chéo",
+      "modality": "text",
+      "primary_provider": "openai",
+      "primary_model": "o3",
+      "fallback_provider": "deepseek",
+      "fallback_model": "deepseek-reasoner",
+      "description": "Kiểm toán độc lập khác hãng với CEO/Code để phát hiện lỗi khách quan."
+    },
+    {
+      "capability_id": "media_0token_batch",
+      "label": "Xử lý Media Local (0-Token)",
+      "modality": "media",
+      "primary_provider": "local",
+      "primary_model": "local-whisper-ffmpeg",
+      "fallback_provider": "google",
+      "fallback_model": "gemini-2.5-flash-lite",
+      "description": "Tải lô video, tách phụ đề Whisper CUDA, render FFmpeg Anti-Copyright không tốn token."
+    }
+  ],
+  "department_model_profiles": {
+    "orch-vp-chu-tich": {
+      "primary_provider": "anthropic",
+      "primary_model": "claude-opus-4-6",
+      "fallback_provider": "openai",
+      "fallback_model": "gpt-5",
+      "task_overrides": {
+        "executive_ceo": "anthropic/claude-opus-4-6",
+        "finance_audit": "openai/o3"
+      },
+      "notes": "Văn phòng Chủ tịch tổng hợp báo cáo cấp cao và rà soát quyết định trọng yếu."
+    },
+    "orch-ban-giam-sat": {
+      "primary_provider": "openai",
+      "primary_model": "o3",
+      "fallback_provider": "deepseek",
+      "fallback_model": "deepseek-reasoner",
+      "task_overrides": {
+        "finance_audit": "openai/o3",
+        "software_coding": "anthropic/claude-sonnet-4-6"
+      },
+      "notes": "Kiểm toán chéo khác hãng với phòng thực thi (Cross-Model Audit)."
+    },
+    "orch-ceo": {
+      "primary_provider": "anthropic",
+      "primary_model": "claude-opus-4-6",
+      "fallback_provider": "openai",
+      "fallback_model": "gpt-5",
+      "task_overrides": {
+        "executive_ceo": "anthropic/claude-opus-4-6",
+        "realtime_research": "xai/grok-3"
+      },
+      "notes": "Tổng Giám Đốc (CEO) chạy Claude Opus điều hành và phân rã chỉ đạo xuống các phòng."
+    },
+    "orch-san-pham-cong-nghe": {
+      "primary_provider": "openai",
+      "primary_model": "gpt-5-codex",
+      "fallback_provider": "anthropic",
+      "fallback_model": "claude-sonnet-4-6",
+      "task_overrides": {
+        "software_coding": "openai/gpt-5-codex",
+        "image_generation": "google/gemini-2.5-flash-image",
+        "video_generation": "google/veo-3.0-generate-preview"
+      },
+      "notes": "Khối Sản phẩm & Công nghệ ưu tiên Codex cho Code, Gemini Image cho tài sản UI/Game."
+    },
+    "orch-marketing": {
+      "primary_provider": "google",
+      "primary_model": "gemini-2.5-pro",
+      "fallback_provider": "muse",
+      "fallback_model": "muse-pro",
+      "task_overrides": {
+        "image_generation": "google/gemini-2.5-flash-image",
+        "video_generation": "google/veo-3.0-generate-preview",
+        "marketing_creative": "muse/muse-pro",
+        "realtime_research": "xai/grok-3",
+        "media_0token_batch": "local/local-whisper-ffmpeg"
+      },
+      "notes": "Phòng Marketing phối hợp Gemini Image (gen ảnh), Veo 3 (gen video), Grok (bắt trend) và Local 0-Token."
+    },
+    "orch-kinh-doanh": {
+      "primary_provider": "openai",
+      "primary_model": "gpt-5",
+      "fallback_provider": "anthropic",
+      "fallback_model": "claude-sonnet-4-6",
+      "task_overrides": {
+        "marketing_creative": "anthropic/claude-sonnet-4-6",
+        "realtime_research": "xai/grok-3"
+      },
+      "notes": "Phòng Kinh doanh chốt sale B2B, cá nhân hóa đề xuất và tự động cập nhật CRM."
+    },
+    "orch-tai-chinh": {
+      "primary_provider": "deepseek",
+      "primary_model": "deepseek-reasoner",
+      "fallback_provider": "openai",
+      "fallback_model": "o3",
+      "task_overrides": {
+        "finance_audit": "deepseek/deepseek-reasoner"
+      },
+      "notes": "Phòng Tài chính đối soát chi phí token đa hãng và lập bảng P&L chính xác cao, tiết kiệm chi phí."
+    },
+    "orch-nhan-su": {
+      "primary_provider": "google",
+      "primary_model": "gemini-2.5-flash",
+      "fallback_provider": "anthropic",
+      "fallback_model": "claude-sonnet-4-6",
+      "task_overrides": {
+        "executive_ceo": "anthropic/claude-sonnet-4-6"
+      },
+      "notes": "Phòng Nhân sự điều phối sổ bộ NV-AI, xử lý phiếu tuyển/điều chuyển và giám sát Action 24/7."
+    },
+    "orch-van-hanh-ho-tro": {
+      "primary_provider": "anthropic",
+      "primary_model": "claude-haiku-4-5",
+      "fallback_provider": "google",
+      "fallback_model": "gemini-2.5-flash",
+      "task_overrides": {
+        "software_coding": "openai/codex-mini-latest"
+      },
+      "notes": "Khối Vận hành & Hỗ trợ xử lý SOP, CSKH, pháp chế và tự động hóa triển khai."
+    },
+    "orch-dau-tu-du-an": {
+      "primary_provider": "openai",
+      "primary_model": "o3",
+      "fallback_provider": "deepseek",
+      "fallback_model": "deepseek-reasoner",
+      "task_overrides": {
+        "finance_audit": "openai/o3",
+        "realtime_research": "xai/grok-3"
+      },
+      "notes": "Ban Đầu tư thẩm định dự án mới, mô hình hóa lợi nhuận và nhân bản công ty con."
+    }
+  },
   "cross_model_governance_rules": [
-    "Mọi AI Agent bất kể chạy trên Google, ChatGPT, Claude, DeepSeek, Muse, Grok, Qwen hay Local đều PHẢI đọc chung AGENTS.md và CORPORATE_ERRORS.md.",
-    "Ban Giám sát (orch-ban-giam-sat) khuyến nghị dùng nhà cung cấp KHÁC với phòng thực thi (Cross-Model Audit) để soi lỗi khách quan.",
-    "Chỉ Phòng Nhân sự (orch-nhan-su) có thẩm quyền cấp mã NV-AI-*, đặt tên, bổ nhiệm chức vụ và gán Provider/Model chính thức cho nhân sự mới thông qua Phiếu Yêu Cầu Nhân Sự (HR Requisition)."
+    "Mọi AI Agent bất kể chạy trên Claude, Codex/OpenAI, Gemini/Veo 3, DeepSeek, Muse, Grok, Qwen hay Local đều PHẢI đọc chung AGENTS.md và CORPORATE_ERRORS.md.",
+    "Mỗi phòng ban & từng loại tác vụ (CEO, Code, Gen Ảnh, Gen Video...) sử dụng model tối ưu nhất theo bảng capability_routing và department_model_profiles — tự động fallback khi 1 hãng hết token.",
+    "Ban Giám sát (orch-ban-giam-sat) luôn giữ nguyên tắc Cross-Model Audit (khác hãng với phòng thực thi).",
+    "Chỉ Phòng Nhân sự (orch-nhan-su) có thẩm quyền cấp mã NV-AI-*, đặt tên, bổ nhiệm chức vụ và gán Model chính thức cho nhân sự mới qua Phiếu Yêu Cầu Nhân Sự (CT-08)."
   ]
 }

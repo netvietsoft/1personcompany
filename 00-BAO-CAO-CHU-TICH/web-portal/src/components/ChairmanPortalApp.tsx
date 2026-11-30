@@ -13,12 +13,14 @@ import {
   CheckCircle2,
   ClipboardList,
   Coffee,
+  Cpu,
   Database,
   KeyRound,
   LayoutDashboard,
   Menu,
   Pause,
   Play,
+  Plug,
   Plus,
   RefreshCw,
   Send,
@@ -30,6 +32,7 @@ import {
 } from "lucide-react";
 import VirtualOffice3D from "./VirtualOffice3D";
 import WorkDelegationPanel from "./WorkDelegationPanel";
+import SmartAutonomyPanel from "./SmartAutonomyPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -42,7 +45,7 @@ import type {
 } from "@/lib/types";
 import type { ProviderHealthReport, ProviderIncident } from "@/lib/provider-health";
 
-type TabKey = "overview" | "work" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
+type TabKey = "overview" | "work" | "autonomy" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
 
 const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
   WORKING: { label: "Đang làm việc", cls: "pill-ok" },
@@ -92,6 +95,7 @@ export default function ChairmanPortalApp() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [workInitialDept, setWorkInitialDept] = useState("orch-marketing");
   const [workInitialSubView, setWorkInitialSubView] = useState<"ceo" | "dept">("ceo");
+  const [autonomyInitialSubView, setAutonomyInitialSubView] = useState<"routing" | "connectors" | "discovery">("routing");
 
   // Sub-views
   const [deptSubtab, setDeptSubtab] = useState<"detail" | "intervene" | "handoffs">("detail");
@@ -596,6 +600,11 @@ export default function ChairmanPortalApp() {
     selectTab("work");
   };
 
+  const jumpToAutonomy = (subView: "routing" | "connectors" | "discovery" = "routing") => {
+    setAutonomyInitialSubView(subView);
+    selectTab("autonomy");
+  };
+
   const openProviderFixById = (providerId: string) => {
     const found = (providerHealth?.providers || []).find((p) => p.provider_id === providerId);
     if (found) setKeyFixProvider(found);
@@ -629,6 +638,7 @@ export default function ChairmanPortalApp() {
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
     overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
     work: { title: "Giao việc & Tiến độ", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent (1 lần & hằng ngày) & báo sự cố lên Giám đốc" },
+    autonomy: { title: "Đa Model · MCP · Skills Tự chủ", sub: "Gán model riêng theo phòng/chức năng (Claude · Codex · Gemini Image · Veo 3), cắm MCP/API/Token ngoài và cấp quyền Do Smart Things" },
     keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
     action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
     office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
@@ -652,6 +662,12 @@ export default function ChairmanPortalApp() {
           <ClipboardList size={17} color={workIssuesCount > 0 ? "#d93025" : undefined} /> Giao việc &amp; Tiến độ
         </span>
         {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
+      </button>
+
+      <button className={`nav-btn ${tab === "autonomy" ? "active" : ""}`} onClick={() => selectTab("autonomy")}>
+        <span className="nav-btn-left">
+          <Cpu size={17} /> Đa Model · MCP · Skills
+        </span>
       </button>
 
       <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => selectTab("keys")}>
@@ -1039,6 +1055,17 @@ export default function ChairmanPortalApp() {
           />
         )}
 
+        {/* TAB 1C: FLEXIBLE MULTI-MODEL ROUTING, MCP/API/TOKEN CONNECTORS & AUTONOMOUS SKILLS/GITHUB */}
+        {tab === "autonomy" && (
+          <SmartAutonomyPanel
+            departments={departments}
+            providers={providers}
+            initialSubView={autonomyInitialSubView}
+            onNotify={notify}
+            onDataChanged={loadAll}
+          />
+        )}
+
         {/* TAB 2: AI KEYS & TOKEN / AUTH OUTAGE RECOVERY */}
         {tab === "keys" && (
           <>
@@ -1353,7 +1380,7 @@ export default function ChairmanPortalApp() {
                   <tbody>
                     {filteredHrAgents.map((a) => {
                       const blocked = blockedProviderSet.has(a.ai_provider);
-                      const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status];
+                      const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
                       return (
                         <tr key={a.id}>
                           <td><code>{a.employee_code}</code></td>
@@ -1379,7 +1406,7 @@ export default function ChairmanPortalApp() {
               <div className="mobile-card-list">
                 {filteredHrAgents.map((a) => {
                   const blocked = blockedProviderSet.has(a.ai_provider);
-                  const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status];
+                  const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
                   return (
                     <div key={a.id} className={`data-card ${blocked ? "is-issue" : ""}`}>
                       <div className="row-head">
@@ -1481,6 +1508,9 @@ export default function ChairmanPortalApp() {
                               <button className="btn btn-secondary btn-sm" onClick={() => jumpToWork("dept", deptDetail.manifest.id)}>
                                 <ClipboardList size={13} /> Bảng việc &amp; Sự cố phòng
                               </button>
+                              <button className="btn btn-secondary btn-sm" onClick={() => jumpToAutonomy("connectors")}>
+                                <Plug size={13} /> Cắm MCP / API
+                              </button>
                               <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>
                                 <Zap size={13} /> Can thiệp
                               </button>
@@ -1496,6 +1526,14 @@ export default function ChairmanPortalApp() {
                             </div>
                           </div>
                           <p className="muted" style={{ margin: 0 }}>{deptDetail.manifest?.mission}</p>
+                          {(deptDetail.tools?.plugged_connectors || []).length > 0 && (
+                            <div className="btn-row" style={{ marginTop: 10 }}>
+                              <span className="muted" style={{ fontSize: "0.78rem", fontWeight: 600 }}>Kết nối MCP / API đang cắm:</span>
+                              {(deptDetail.tools.plugged_connectors || []).map((pc: any) => (
+                                <span key={pc.connector_id} className="pill pill-blue">{pc.name}</span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="card">
@@ -1509,7 +1547,7 @@ export default function ChairmanPortalApp() {
                               <thead><tr><th>Mã NV</th><th>Tên nhân sự</th><th>Chức vụ</th><th>Model AI</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
                               <tbody>
                                 {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
-                                  const meta = WORK_STATUS_META[a.work_status || "WORKING"];
+                                  const meta = WORK_STATUS_META[a.work_status || "WORKING"] || WORK_STATUS_META.WORKING;
                                   return (
                                     <tr key={a.id}>
                                       <td><code>{a.employee_code}</code></td>
@@ -1530,7 +1568,7 @@ export default function ChairmanPortalApp() {
                           {/* MOBILE CARDS */}
                           <div className="mobile-card-list">
                             {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
-                              const meta = WORK_STATUS_META[a.work_status || "WORKING"];
+                              const meta = WORK_STATUS_META[a.work_status || "WORKING"] || WORK_STATUS_META.WORKING;
                               return (
                                 <div key={a.id} className="data-card">
                                   <div className="row-head">
@@ -2104,7 +2142,7 @@ export default function ChairmanPortalApp() {
           <span>Nhân sự</span>
           {pendingReqs.length > 0 && <span className="bottom-tab-count">{pendingReqs.length}</span>}
         </button>
-        <button className={`bottom-tab ${["keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+        <button className={`bottom-tab ${["autonomy", "keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
           <Menu size={20} />
           <span>Thêm</span>
           {criticalProviders.length > 0 && <span className="bottom-tab-count">{criticalProviders.length}</span>}

@@ -17,5 +17,46 @@
     "sop-standardization",
     "legal-ip-check",
     "hr-agent-onboarding"
+  ],
+  "plugged_connectors": [
+    {
+      "connector_id": "api-cloudflare",
+      "name": "Cloudflare Tunnel & DNS API",
+      "kind": "REST_API",
+      "endpoint_or_command": "https://api.cloudflare.com/client/v4",
+      "env_token_key": "CLOUDFLARE_API_TOKEN",
+      "capabilities": [
+        "Quản trị DNS & tên miền thật",
+        "Kiểm tra tình trạng Cloudflare Tunnel",
+        "Xóa cache CDN tự động"
+      ],
+      "auto_pull_schedule": "Mỗi 30 phút"
+    },
+    {
+      "connector_id": "webhook-external-apps",
+      "name": "Webhook Tự động hóa Ngoài (n8n / Telegram / Zalo / Make)",
+      "kind": "WEBHOOK",
+      "endpoint_or_command": "https://n8n.local/webhook/nextai-dispatch",
+      "env_token_key": "EXTERNAL_WEBHOOK_SECRET",
+      "capabilities": [
+        "Gửi cảnh báo nóng về Telegram/Zalo Chủ tịch",
+        "Kích hoạt kịch bản đăng bài 4 kênh",
+        "Đồng bộ CRM bên ngoài"
+      ],
+      "auto_pull_schedule": "Tức thời theo sự kiện"
+    },
+    {
+      "connector_id": "cli-paseo-ao",
+      "name": "Paseo & Agent Orchestrator Bridge",
+      "kind": "BROWSER_CLI",
+      "endpoint_or_command": "paseo",
+      "env_token_key": "",
+      "capabilities": [
+        "Chạy lịch trình tự động hằng ngày",
+        "Điều phối song song nhiều AI Agents",
+        "Báo cáo heartbeat 24/7"
+      ],
+      "auto_pull_schedule": "Liên tục 24/7"
+    }
   ]
 }

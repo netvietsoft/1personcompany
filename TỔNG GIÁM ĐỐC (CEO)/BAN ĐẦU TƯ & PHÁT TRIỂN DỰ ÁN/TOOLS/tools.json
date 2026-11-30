@@ -16,5 +16,33 @@
   "skills": [
     "venture-roi-analysis",
     "company-blueprint-cloning"
+  ],
+  "plugged_connectors": [
+    {
+      "connector_id": "api-github",
+      "name": "GitHub REST & Repo API",
+      "kind": "REST_API",
+      "endpoint_or_command": "https://api.github.com",
+      "env_token_key": "GITHUB_TOKEN",
+      "capabilities": [
+        "Tìm kiếm repo GitHub theo sao & giấy phép",
+        "Tự clone & kiểm tra mã nguồn",
+        "Đọc Issues / Tạo Pull Request"
+      ],
+      "auto_pull_schedule": "Theo yêu cầu Agent"
+    },
+    {
+      "connector_id": "cli-paseo-ao",
+      "name": "Paseo & Agent Orchestrator Bridge",
+      "kind": "BROWSER_CLI",
+      "endpoint_or_command": "paseo",
+      "env_token_key": "",
+      "capabilities": [
+        "Chạy lịch trình tự động hằng ngày",
+        "Điều phối song song nhiều AI Agents",
+        "Báo cáo heartbeat 24/7"
+      ],
+      "auto_pull_schedule": "Liên tục 24/7"
+    }
   ]
 }
