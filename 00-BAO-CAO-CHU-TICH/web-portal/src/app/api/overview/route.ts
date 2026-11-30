@@ -2,13 +2,14 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { probeMySql } from "@/lib/db";
 import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
+import { inspectAllProvidersHealth } from "@/lib/provider-health";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
     const root = getGroupRoot();
-    const dbStatus = await probeMySql();
+    const [dbStatus, providerHealth] = await Promise.all([probeMySql(), inspectAllProvidersHealth()]);
     const executiveReport = getExecutiveReport();
     const companyConfig = getCompanyConfig();
     const groupResources = readJsonSafe(
@@ -32,6 +33,7 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       db_status: dbStatus,
+      provider_health: providerHealth,
       executive_report: executiveReport,
       company_config: companyConfig,
       group_resources: groupResources,

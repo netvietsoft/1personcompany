@@ -1,30 +1,64 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRightLeft,
+  BookOpen,
+  Box,
+  Building2,
+  Check,
+  CheckCircle2,
+  Coffee,
+  Database,
+  KeyRound,
+  LayoutDashboard,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  UserCog,
+  Users,
+  X,
+  Zap,
+} from "lucide-react";
 import VirtualOffice3D from "./VirtualOffice3D";
-import type { ActivityLogEntry, AgentRecord, AiProviderInfo, DbStatus, DepartmentSummary, HrRequisition, RequisitionType, WorkStatus } from "@/lib/types";
+import type {
+  ActivityLogEntry,
+  AgentRecord,
+  AiProviderInfo,
+  DbStatus,
+  DepartmentSummary,
+  HrRequisition,
+  RequisitionType,
+  WorkStatus,
+} from "@/lib/types";
+import type { ProviderHealthReport, ProviderIncident } from "@/lib/provider-health";
 
-type TabKey =
-  | "executive"
-  | "action"
-  | "office3d"
-  | "hr"
-  | "departments"
-  | "intervene"
-  | "handoffs"
-  | "knowledge"
-  | "blueprint";
+type TabKey = "overview" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
 
 const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
-  WORKING: { label: "Đang làm việc", cls: "pill-working" },
-  IDLE: { label: "Chờ việc", cls: "pill-idle" },
-  ON_BREAK: { label: "Đang nghỉ", cls: "pill-break" },
-  OFFLINE: { label: "Ngoại tuyến", cls: "pill-offline" },
-  PAUSED: { label: "Tạm dừng", cls: "pill-err" },
+  WORKING: { label: "Đang làm việc", cls: "pill-ok" },
+  IDLE: { label: "Chờ việc", cls: "pill-warn" },
+  ON_BREAK: { label: "Đang nghỉ", cls: "pill" },
+  OFFLINE: { label: "Ngoại tuyến", cls: "pill" },
+  PAUSED: { label: "Tạm dừng", cls: "pill-danger" },
+};
+
+const PROVIDER_STATE_META: Record<string, { label: string; cls: string }> = {
+  HEALTHY: { label: "Ổn định", cls: "pill-ok" },
+  KEY_MISSING: { label: "Chưa nhập Key", cls: "pill-warn" },
+  RATE_LIMITED: { label: "Giới hạn tốc độ", cls: "pill-warn" },
+  TOKEN_EXHAUSTED: { label: "Hết Token / Quota", cls: "pill-danger" },
+  AUTH_LOGGED_OUT: { label: "Auth bị Đăng xuất", cls: "pill-danger" },
+  ERROR: { label: "Lỗi kết nối", cls: "pill-danger" },
 };
 
 export default function ChairmanPortalApp() {
-  const [tab, setTab] = useState<TabKey>("executive");
+  const [tab, setTab] = useState<TabKey>("overview");
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,9 +69,21 @@ export default function ChairmanPortalApp() {
   const [actionSummary, setActionSummary] = useState<any>(null);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [providers, setProviders] = useState<AiProviderInfo[]>([]);
+  const [providerHealth, setProviderHealth] = useState<{
+    overall_status: string;
+    critical_count: number;
+    warning_count: number;
+    total_affected_agents: number;
+    providers: ProviderHealthReport[];
+    incidents: ProviderIncident[];
+  } | null>(null);
   const [requisitions, setRequisitions] = useState<HrRequisition[]>([]);
 
-  // Filters for Action & HR
+  // Sub-views
+  const [deptSubtab, setDeptSubtab] = useState<"detail" | "intervene" | "handoffs">("detail");
+  const [knowSubtab, setKnowSubtab] = useState<"vision" | "errors" | "playbooks" | "blueprint">("vision");
+
+  // Filters
   const [actionDeptFilter, setActionDeptFilter] = useState("");
   const [actionStatusFilter, setActionStatusFilter] = useState("");
   const [actionSearch, setActionSearch] = useState("");
@@ -45,20 +91,26 @@ export default function ChairmanPortalApp() {
   const [hrProviderFilter, setHrProviderFilter] = useState("");
   const [hrSearch, setHrSearch] = useState("");
 
-  // Department drill-down
+  // Department detail, handoffs, knowledge
   const [selectedDeptId, setSelectedDeptId] = useState("orch-nhan-su");
   const [deptDetail, setDeptDetail] = useState<any>(null);
-
-  // Handoffs & Knowledge
   const [handoffsData, setHandoffsData] = useState<any>(null);
   const [knowledgeData, setKnowledgeData] = useState<any>(null);
-  const [knowSubtab, setKnowSubtab] = useState<"vision" | "errors" | "playbooks">("vision");
 
-  // Modals: HR Edit, HR Hire, Department Requisition Request, HR Process Requisition
+  // Popups (Clear Apple Sheets)
   const [editingAgent, setEditingAgent] = useState<AgentRecord | null>(null);
   const [showHireModal, setShowHireModal] = useState(false);
   const [showReqModal, setShowReqModal] = useState(false);
   const [fulfillingReq, setFulfillingReq] = useState<HrRequisition | null>(null);
+  const [keyFixProvider, setKeyFixProvider] = useState<ProviderHealthReport | null>(null);
+  const [failoverProvider, setFailoverProvider] = useState<ProviderHealthReport | null>(null);
+
+  // Popup forms
+  const [newKeyValue, setNewKeyValue] = useState("");
+  const [newBaseUrl, setNewBaseUrl] = useState("");
+  const [failoverTargetProv, setFailoverTargetProv] = useState("google");
+  const [failoverTargetModel, setFailoverTargetModel] = useState("gemini-2.5-flash");
+
   const [fulfillForm, setFulfillForm] = useState({
     display_name: "",
     codename: "",
@@ -70,6 +122,7 @@ export default function ChairmanPortalApp() {
     target_department_id: "orch-marketing",
     hr_note: "",
   });
+
   const [reqForm, setReqForm] = useState({
     request_type: "REQUEST_HIRE" as RequisitionType,
     requesting_department: "orch-marketing",
@@ -83,46 +136,58 @@ export default function ChairmanPortalApp() {
     justification: "",
   });
 
-  // Intervene form
-  const [ivDept, setIvDept] = useState("orch-marketing");
-  const [ivAgent, setIvAgent] = useState("");
-  const [ivAction, setIvAction] = useState("DIRECTIVE");
-  const [ivAdapter, setIvAdapter] = useState("local");
-  const [ivMessage, setIvMessage] = useState("");
-  const [dispatchResult, setDispatchResult] = useState<string>("");
-
-  // Blueprint form
-  const [bpName, setBpName] = useState("NextAI Studio 02");
-  const [bpChairman, setBpChairman] = useState("Tony Phạm");
-  const [bpPreset, setBpPreset] = useState("tech_media_ai");
-  const [bpOutputDir, setBpOutputDir] = useState("");
-  const [bpResult, setBpResult] = useState("");
-
-  // Error / Playbook forms
-  const [errForm, setErrForm] = useState({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" });
-  const [pbForm, setPbForm] = useState({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" });
-
-  // Hire form
   const [hireForm, setHireForm] = useState({
     department_id: "orch-marketing",
     display_name: "",
     codename: "",
     job_title: "",
     level: "Specialist",
-    team: "Mở rộng chuyên sâu",
+    team: "Mở rộng",
     ai_provider: "google",
     ai_model: "gemini-2.5-flash",
-    model_tier: "google / gemini-2.5-flash",
     task: "",
     work_status: "WORKING" as WorkStatus,
   });
 
-  const getModelsForProvider = (providerId: string) =>
-    providers.find((p) => p.id === providerId)?.models || [];
+  // Intervene, Knowledge & Blueprint forms
+  const [ivDept, setIvDept] = useState("orch-marketing");
+  const [ivAgent, setIvAgent] = useState("");
+  const [ivAction, setIvAction] = useState("DIRECTIVE");
+  const [ivAdapter, setIvAdapter] = useState("local");
+  const [ivMessage, setIvMessage] = useState("");
+  const [dispatchResult, setDispatchResult] = useState("");
+
+  const [errForm, setErrForm] = useState({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" });
+  const [pbForm, setPbForm] = useState({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" });
+  const [bpName, setBpName] = useState("NextAI Studio 02");
+  const [bpChairman, setBpChairman] = useState("Tony Phạm");
+  const [bpPreset, setBpPreset] = useState("tech_media_ai");
+  const [bpOutputDir, setBpOutputDir] = useState("");
+  const [bpResult, setBpResult] = useState("");
 
   const notify = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
     setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  const getModelsForProvider = useCallback(
+    (providerId: string) => providers.find((p) => p.id === providerId)?.models || [],
+    [providers]
+  );
+
+  // Close topmost modal on Escape key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setKeyFixProvider(null);
+      setFailoverProvider(null);
+      setEditingAgent(null);
+      setShowHireModal(false);
+      setShowReqModal(false);
+      setFulfillingReq(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -137,6 +202,7 @@ export default function ChairmanPortalApp() {
         setDbStatus(ovRes.db_status);
         setExecRep(ovRes.executive_report);
         setPresets(ovRes.industry_presets || {});
+        if (ovRes.provider_health) setProviderHealth(ovRes.provider_health);
       }
       if (actRes.ok) {
         setAllAgents(actRes.agents || []);
@@ -174,10 +240,30 @@ export default function ChairmanPortalApp() {
   }, [loadAll, loadDepartmentDetail]);
 
   useEffect(() => {
-    if (tab === "handoffs") loadHandoffs();
+    if (tab === "departments" && deptSubtab === "handoffs") loadHandoffs();
     if (tab === "knowledge") loadKnowledge();
-  }, [tab, loadHandoffs, loadKnowledge]);
+  }, [tab, deptSubtab, loadHandoffs, loadKnowledge]);
 
+  // Derived incident & blocked provider sets
+  const criticalProviders = useMemo(
+    () => (providerHealth?.providers || []).filter((p) => p.severity === "CRITICAL"),
+    [providerHealth]
+  );
+  const warningProviders = useMemo(
+    () => (providerHealth?.providers || []).filter((p) => p.severity === "WARNING"),
+    [providerHealth]
+  );
+  const blockedProviderSet = useMemo(
+    () => new Set(criticalProviders.map((p) => p.provider_id)),
+    [criticalProviders]
+  );
+
+  const departments: DepartmentSummary[] = execRep?.department_reports_summary || [];
+  const k = execRep?.executive_kpis || {};
+  const pendingReqs = requisitions.filter((r) => r.status === "PENDING");
+  const pendingEscalations = (execRep?.escalations || []).filter((e: any) => e.status === "PENDING");
+
+  // Actions
   const handleSync = async (runMarketing = false, initSchema = false) => {
     setBusy(true);
     try {
@@ -189,8 +275,7 @@ export default function ChairmanPortalApp() {
       if (!res.ok) throw new Error(res.error);
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
-      const dbTag = res.db_sync?.synced ? "MySQL LIVE (Đã đẩy DB!)" : "JSON Sync (MySQL đang tắt)";
-      notify(`Đồng bộ 10 Orchestrators thành công · DB: ${dbTag}`);
+      notify(res.db_sync?.synced ? "Đã đồng bộ Tập đoàn và đẩy dữ liệu vào MySQL." : "Đã đồng bộ toàn Tập đoàn (MySQL đang tắt — dùng JSON Sync).");
     } catch (e: any) {
       notify(e?.message || "Lỗi đồng bộ", true);
     } finally {
@@ -206,12 +291,112 @@ export default function ChairmanPortalApp() {
         body: JSON.stringify({ agent_id: agentId, work_status: workStatus }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(`Đã chuyển ${res.agent.display_name} (${res.agent.employee_code}) sang [${WORK_STATUS_META[workStatus].label}].`);
+      notify(`Đã chuyển ${res.agent.display_name} sang ${WORK_STATUS_META[workStatus].label}.`);
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
     } catch (e: any) {
-      notify(e?.message || "Lỗi cập nhật trạng thái", true);
+      notify(e?.message || "Lỗi đổi trạng thái", true);
     }
+  };
+
+  const handleUpdateProviderKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!keyFixProvider) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_KEY",
+          provider_id: keyFixProvider.provider_id,
+          api_key: newKeyValue,
+          base_url: newBaseUrl,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(res.message);
+      setKeyFixProvider(null);
+      setNewKeyValue("");
+      setNewBaseUrl("");
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi cập nhật Key", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkProviderHealthy = async (providerId: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "MARK_HEALTHY", provider_id: providerId }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify("Đã xác nhận khôi phục đăng nhập / token.");
+      setKeyFixProvider(null);
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi xác nhận", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFailoverSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!failoverProvider) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "FAILOVER",
+          from_provider: failoverProvider.provider_id,
+          to_provider: failoverTargetProv,
+          to_model: failoverTargetModel,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(res.message);
+      setFailoverProvider(null);
+      await loadAll();
+      await loadDepartmentDetail(selectedDeptId);
+    } catch (err: any) {
+      notify(err?.message || "Lỗi chuyển dự phòng", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSimulateIncident = async (providerId: string, status: "TOKEN_EXHAUSTED" | "AUTH_LOGGED_OUT") => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "REPORT_INCIDENT", provider_id: providerId, status }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(`Đã kích hoạt cảnh báo ${status} cho ${providerId} — kiểm tra thanh khẩn cấp phía trên.`, true);
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi ghi nhận sự cố", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openFailoverModal = (p: ProviderHealthReport) => {
+    const backup = p.recommended_fallback || (p.provider_id === "google" ? "openai" : "google");
+    const backupModels = getModelsForProvider(backup);
+    setFailoverTargetProv(backup);
+    setFailoverTargetModel(backupModels[0]?.id || "gemini-2.5-flash");
+    setFailoverProvider(p);
   };
 
   const handleSaveHrEdit = async (e: React.FormEvent) => {
@@ -234,16 +419,16 @@ export default function ChairmanPortalApp() {
           current_task: editingAgent.current_task,
           work_status: editingAgent.work_status,
           target_department_id: editingAgent.department_id,
-          actor: "Phòng Nhân sự (orch-nhan-su) & Chủ tịch",
+          actor: "Phòng Nhân sự & Chủ tịch",
         }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(`Phòng Nhân sự đã cập nhật hồ sơ '${res.agent.display_name}' (${res.agent.job_title}).`);
+      notify(`Đã cập nhật hồ sơ ${res.agent.display_name} (${res.agent.job_title}).`);
       setEditingAgent(null);
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
     } catch (err: any) {
-      notify(err?.message || "Lỗi lưu hồ sơ HR", true);
+      notify(err?.message || "Lỗi lưu hồ sơ", true);
     } finally {
       setBusy(false);
     }
@@ -259,13 +444,13 @@ export default function ChairmanPortalApp() {
         body: JSON.stringify(hireForm),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(`Phòng Nhân sự đã tuyển mới ${res.agent.employee_code} — ${res.agent.display_name} (${res.agent.job_title}).`);
+      notify(`Phòng Nhân sự đã cấp mã ${res.agent.employee_code} — ${res.agent.display_name}.`);
       setShowHireModal(false);
       setHireForm({ ...hireForm, display_name: "", codename: "", job_title: "", task: "" });
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
     } catch (err: any) {
-      notify(err?.message || "Lỗi tuyển nhân sự AI", true);
+      notify(err?.message || "Lỗi tuyển nhân sự", true);
     } finally {
       setBusy(false);
     }
@@ -281,12 +466,12 @@ export default function ChairmanPortalApp() {
         body: JSON.stringify(reqForm),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(`Đã gửi phiếu ${res.requisition.req_id} sang PHÒNG NHÂN SỰ chờ cấp mã NV & bổ nhiệm.`);
+      notify(`Đã gửi phiếu ${res.requisition.req_id} sang Phòng Nhân sự.`);
       setShowReqModal(false);
       setReqForm({ ...reqForm, requested_job_title: "", justification: "", target_agent_id: "" });
       await loadAll();
     } catch (err: any) {
-      notify(err?.message || "Lỗi gửi yêu cầu nhân sự", true);
+      notify(err?.message || "Lỗi gửi yêu cầu", true);
     } finally {
       setBusy(false);
     }
@@ -312,7 +497,7 @@ export default function ChairmanPortalApp() {
     try {
       const payload =
         decision === "REJECT"
-          ? { decision: "REJECT", hr_note: window.prompt("Lý do Phòng Nhân sự từ chối phiếu:", "Chưa đủ chỉ tiêu ngân sách") || "Từ chối" }
+          ? { decision: "REJECT", hr_note: window.prompt("Lý do từ chối phiếu:", "Chưa đủ chỉ tiêu") || "Từ chối" }
           : { decision: "FULFILL", ...fulfillForm };
       const res = await fetch(`/api/hr/requisitions/${encodeURIComponent(reqId)}/process`, {
         method: "POST",
@@ -320,16 +505,12 @@ export default function ChairmanPortalApp() {
         body: JSON.stringify(payload),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(
-        decision === "FULFILL"
-          ? `Phòng Nhân sự đã cấp mã ${res.agent?.employee_code || ""} (${res.agent?.display_name || ""}) bàn giao về ${res.agent?.department_name || ""}!`
-          : `Đã từ chối phiếu ${reqId}.`
-      );
+      notify(decision === "FULFILL" ? `Đã cấp mã ${res.agent?.employee_code} (${res.agent?.display_name}).` : `Đã từ chối ${reqId}.`);
       setFulfillingReq(null);
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
     } catch (err: any) {
-      notify(err?.message || "Lỗi xử lý phiếu nhân sự", true);
+      notify(err?.message || "Lỗi xử lý phiếu", true);
     } finally {
       setBusy(false);
     }
@@ -352,18 +533,18 @@ export default function ChairmanPortalApp() {
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
       setDispatchResult(JSON.stringify(res, null, 2));
-      notify(`Đã gửi lệnh [${ivAction}] qua kênh ${ivAdapter} (${res.dispatch?.dispatch_status}).`);
+      notify(`Đã gửi lệnh ${ivAction} qua ${ivAdapter}.`);
       await loadAll();
       await loadDepartmentDetail(selectedDeptId);
     } catch (err: any) {
-      notify(err?.message || "Lỗi can thiệp", true);
+      notify(err?.message || "Lỗi gửi lệnh", true);
     } finally {
       setBusy(false);
     }
   };
 
   const handleEscalationDecision = async (escId: string, decision: "APPROVED" | "REJECTED") => {
-    const note = window.prompt(`Nhập ghi chú của Chủ tịch cho ${escId} (${decision}):`, "") ?? "";
+    const note = window.prompt(`Ghi chú của Chủ tịch cho ${escId} (${decision}):`, "") ?? "";
     setBusy(true);
     try {
       const res = await fetch("/api/escalations", {
@@ -372,10 +553,10 @@ export default function ChairmanPortalApp() {
         body: JSON.stringify({ escalation_id: escId, decision, note }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      notify(`Đã ${decision} yêu cầu ${escId}.`);
+      notify(`Đã ${decision === "APPROVED" ? "phê duyệt" : "từ chối"} ${escId}.`);
       await loadAll();
     } catch (err: any) {
-      notify(err?.message || "Lỗi duyệt Escalation", true);
+      notify(err?.message || "Lỗi xử lý Escalation", true);
     } finally {
       setBusy(false);
     }
@@ -384,19 +565,26 @@ export default function ChairmanPortalApp() {
   const jumpIntervene = (deptId: string, agentId = "") => {
     setIvDept(deptId);
     setIvAgent(agentId);
-    setTab("intervene");
+    setTab("departments");
+    setDeptSubtab("intervene");
   };
 
-  const departments: DepartmentSummary[] = execRep?.department_reports_summary || [];
-  const k = execRep?.executive_kpis || {};
+  const openProviderFixById = (providerId: string) => {
+    const found = (providerHealth?.providers || []).find((p) => p.provider_id === providerId);
+    if (found) setKeyFixProvider(found);
+    else setTab("keys");
+  };
 
+  // Filtered lists
   const filteredActionAgents = allAgents.filter((a) => {
+    const isBlocked = blockedProviderSet.has(a.ai_provider);
     if (actionDeptFilter && a.department_id !== actionDeptFilter) return false;
+    if (actionStatusFilter === "BLOCKED" && !isBlocked) return false;
     if (actionStatusFilter === "RESTING" && !["ON_BREAK", "OFFLINE", "PAUSED"].includes(a.work_status)) return false;
-    if (actionStatusFilter && actionStatusFilter !== "RESTING" && a.work_status !== actionStatusFilter) return false;
+    if (actionStatusFilter && !["BLOCKED", "RESTING"].includes(actionStatusFilter) && a.work_status !== actionStatusFilter) return false;
     if (actionSearch.trim()) {
       const q = actionSearch.toLowerCase();
-      if (!`${a.employee_code} ${a.display_name} ${a.name} ${a.job_title} ${a.department_name} ${a.current_task}`.toLowerCase().includes(q)) return false;
+      if (!`${a.employee_code} ${a.display_name} ${a.job_title} ${a.department_name} ${a.ai_provider} ${a.current_task}`.toLowerCase().includes(q)) return false;
     }
     return true;
   });
@@ -406,296 +594,423 @@ export default function ChairmanPortalApp() {
     if (hrProviderFilter && a.ai_provider !== hrProviderFilter) return false;
     if (hrSearch.trim()) {
       const q = hrSearch.toLowerCase();
-      if (!`${a.employee_code} ${a.id} ${a.display_name} ${a.name} ${a.job_title} ${a.level} ${a.department_name} ${a.team} ${a.ai_provider} ${a.ai_model}`.toLowerCase().includes(q)) return false;
+      if (!`${a.employee_code} ${a.display_name} ${a.name} ${a.job_title} ${a.department_name} ${a.ai_provider} ${a.ai_model}`.toLowerCase().includes(q)) return false;
     }
     return true;
   });
 
-  const pendingReqs = requisitions.filter((r) => r.status === "PENDING");
-
-  const tabTitles: Record<TabKey, string> = {
-    executive: "👑 Báo Cáo Điều Hành Riêng Của Chủ Tịch",
-    action: "⚡ Mục Action — Trạng Thái Nhân Sự Đang Làm Việc / Đang Nghỉ",
-    office3d: "🧊 Văn Phòng 3D Ảo Tập Đoàn NextAI (Interactive Three.js)",
-    hr: "👥 Phòng Nhân Sự — Sổ Bộ, Đặt Tên & Bổ Nhiệm Chức Vụ AI Agents",
-    departments: "🏢 Sơ Đồ 10 Orchestrators & Báo Cáo Riêng Từng Phòng Ban",
-    intervene: "🎯 Can Thiệp Tức Thời Đa Kênh (Web / ao / paseo / CLI)",
-    handoffs: "🔗 Liên Thông Liên Phòng Ban (CT-01..CT-08 — Không Dẫm Chân)",
-    knowledge: "🧠 Hệ Thống Thông Tin Chung & Chưng Cất Lỗi / Quy Trình",
-    blueprint: "🏭 Nhà Máy Nhân Bản Công Ty Mẫu 1 Người",
+  const pageMeta: Record<TabKey, { title: string; sub: string }> = {
+    overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
+    keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
+    action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
+    office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
+    hr: { title: "Phòng Nhân sự", sub: "Tiếp nhận phiếu yêu cầu từ các phòng, cấp mã NV, đặt tên, bổ nhiệm chức vụ & điều chuyển" },
+    departments: { title: "Phòng ban & Can thiệp", sub: "10 Orchestrators độc lập, liên thông không dẫm chân và điều phối đa kênh" },
+    knowledge: { title: "Tri thức & Nhân bản", sub: "Tầm nhìn, kho lỗi đã chưng cất, quy trình mẫu và khởi tạo công ty 1 người mới" },
   };
+
+  const alertCount = criticalProviders.length + warningProviders.length;
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand-box">
-          <div className="brand-logo">N</div>
+        <div className="brand-header">
+          <img src="/nextai-apple-mark.jpg" alt="NextAI" className="brand-mark" />
           <div>
-            <div className="brand-name">{execRep?.company_name || "NextAI"}</div>
-            <div className="brand-sub">Next.js · Node · MySQL · 3D</div>
+            <div className="brand-title">{execRep?.company_name || "NextAI"}</div>
+            <div className="brand-sub">1-Person Corp OS</div>
           </div>
         </div>
 
-        <div className="chairman-chip">
-          <span className="dot-live" />
+        <div className="chairman-box">
           <div>
-            <div className="chairman-label">CHỦ TỊCH TẬP ĐOÀN</div>
             <div className="chairman-name">{execRep?.chairman?.name || "Tony Phạm"}</div>
+            <div className="chairman-role">Chủ tịch Tập đoàn</div>
           </div>
-        </div>
-
-        <div className="db-chip">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-            <b>MySQL Database</b>
-            <span className={`pill ${dbStatus?.connected ? "pill-working" : "pill-idle"}`}>
-              {dbStatus?.connected ? "LIVE" : "STANDBY"}
-            </span>
-          </div>
-          <div className="muted" style={{ fontSize: "0.73rem" }}>
-            {dbStatus?.connected
-              ? `${dbStatus.host}:${dbStatus.port}/${dbStatus.database}`
-              : "JSON Fallback · Chạy docker compose up -d để bật MySQL"}
-          </div>
+          <span className="pill pill-ok">
+            <span className="status-dot" />
+            Online
+          </span>
         </div>
 
         <nav className="nav-menu">
-          <button className={`nav-btn ${tab === "executive" ? "active" : ""}`} onClick={() => setTab("executive")}>
-            <span>👑 Báo Cáo Chủ Tịch</span>
+          <button className={`nav-btn ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>
+            <span className="nav-btn-left"><LayoutDashboard size={17} /> Tổng quan</span>
+            {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
           </button>
-          <button className={`nav-btn ${tab === "action" ? "active" : ""}`} onClick={() => setTab("action")}>
-            <span>⚡ Action (Làm / Nghỉ)</span>
-            <span className="pill pill-working">{actionSummary?.working ?? 0}</span>
-          </button>
-          <button className={`nav-btn ${tab === "office3d" ? "active" : ""}`} onClick={() => setTab("office3d")}>
-            <span>🧊 Văn Phòng 3D Ảo</span>
-            <span className="pill pill-info">3D</span>
-          </button>
-          <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => setTab("hr")}>
-            <span>👥 Phòng Nhân Sự</span>
-            <span className={`pill ${pendingReqs.length > 0 ? "pill-idle" : "pill-info"}`}>
-              {pendingReqs.length > 0 ? `${pendingReqs.length} phiếu` : allAgents.length}
+
+          <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => setTab("keys")}>
+            <span className="nav-btn-left">
+              <KeyRound size={17} color={criticalProviders.length > 0 ? "#d93025" : undefined} /> AI Keys &amp; Sự cố
             </span>
+            {criticalProviders.length > 0 ? (
+              <span className="nav-badge nav-badge-danger">{criticalProviders.length} lỗi</span>
+            ) : warningProviders.length > 0 ? (
+              <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
+            ) : null}
           </button>
+
+          <button className={`nav-btn ${tab === "action" ? "active" : ""}`} onClick={() => setTab("action")}>
+            <span className="nav-btn-left"><Activity size={17} /> Hoạt động (Action)</span>
+            <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
+          </button>
+
+          <button className={`nav-btn ${tab === "office3d" ? "active" : ""}`} onClick={() => setTab("office3d")}>
+            <span className="nav-btn-left"><Box size={17} /> Văn phòng 3D</span>
+          </button>
+
+          <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => setTab("hr")}>
+            <span className="nav-btn-left"><Users size={17} /> Phòng Nhân sự</span>
+            {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length} phiếu</span>}
+          </button>
+
           <button className={`nav-btn ${tab === "departments" ? "active" : ""}`} onClick={() => setTab("departments")}>
-            <span>🏢 10 Phòng / Khối</span>
+            <span className="nav-btn-left"><Building2 size={17} /> Phòng ban &amp; Can thiệp</span>
           </button>
-          <button className={`nav-btn ${tab === "intervene" ? "active" : ""}`} onClick={() => setTab("intervene")}>
-            <span>🎯 Can Thiệp Đa Kênh</span>
-          </button>
-          <button className={`nav-btn ${tab === "handoffs" ? "active" : ""}`} onClick={() => setTab("handoffs")}>
-            <span>🔗 Liên Thông Phòng</span>
-          </button>
+
           <button className={`nav-btn ${tab === "knowledge" ? "active" : ""}`} onClick={() => setTab("knowledge")}>
-            <span>🧠 Thông Tin &amp; Chưng Cất</span>
-          </button>
-          <button className={`nav-btn ${tab === "blueprint" ? "active" : ""}`} onClick={() => setTab("blueprint")}>
-            <span>🏭 Nhân Bản Công Ty</span>
+            <span className="nav-btn-left"><BookOpen size={17} /> Tri thức &amp; Nhân bản</span>
           </button>
         </nav>
 
-        <div className="sidebar-section-title">10 ORCHESTRATORS</div>
-        <div className="quick-dept-list">
-          {departments.map((d) => (
-            <button
-              key={d.department_id}
-              className="quick-dept-item"
-              onClick={() => {
-                setTab("departments");
-                loadDepartmentDetail(d.department_id);
-              }}
-            >
-              <span>{d.parent_id === "orch-ceo" ? "↳ " : ""}{d.department_name}</span>
-              <span className="quick-dept-count">{d.agents_summary.total}</span>
-            </button>
-          ))}
+        <div className="sidebar-footer">
+          <div className="status-row">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Database size={14} /> MySQL DB
+            </span>
+            <span className={`pill ${dbStatus?.connected ? "pill-ok" : "pill-warn"}`}>
+              {dbStatus?.connected ? "Đã kết nối" : "JSON Sync"}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>Orchestrators</span>
+            <b>{k.total_orchestrators ?? 10} phòng</b>
+          </div>
         </div>
       </aside>
 
       <main className="main-area">
+        {/* GLOBAL EMERGENCY BANNER — ALWAYS VISIBLE WHEN ANY PROVIDER IS EXHAUSTED / LOGGED OUT / MISSING KEY */}
+        {criticalProviders.length > 0 ? (
+          <div className="emergency-banner" role="alert">
+            <div className="emergency-left">
+              <ShieldAlert size={22} className="emergency-icon" />
+              <div>
+                <div className="emergency-title">
+                  Cảnh báo đình trệ hệ thống AI: {criticalProviders.map((p) => `${p.provider_name} (${PROVIDER_STATE_META[p.status]?.label})`).join(", ")}
+                </div>
+                <div className="emergency-desc">
+                  Có <b>{providerHealth?.total_affected_agents ?? 0} nhân sự AI</b> bị gián đoạn. Hãy nạp API Key mới, đăng nhập lại CLI hoặc chuyển nóng sang nhà cung cấp dự phòng ngay.
+                </div>
+              </div>
+            </div>
+            <div className="btn-row">
+              <button className="btn btn-danger btn-sm" onClick={() => setKeyFixProvider(criticalProviders[0])}>
+                <KeyRound size={14} /> Cập nhật Key / Đăng nhập lại
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={() => openFailoverModal(criticalProviders[0])}>
+                <ArrowRightLeft size={14} /> Chuyển nóng dự phòng
+              </button>
+            </div>
+          </div>
+        ) : warningProviders.length > 0 ? (
+          <div className="emergency-banner warn-mode" role="status">
+            <div className="emergency-left">
+              <AlertTriangle size={20} className="emergency-icon" />
+              <div>
+                <div className="emergency-title">
+                  {warningProviders.length} nhà cung cấp AI chưa cấu hình API Key ({warningProviders.map((p) => p.provider_name).join(", ")})
+                </div>
+                <div className="emergency-desc">
+                  {providerHealth?.total_affected_agents ?? 0} nhân sự AI được gán các hãng này cần bổ sung Key hoặc chuyển dự phòng để sẵn sàng chạy tự động.
+                </div>
+              </div>
+            </div>
+            <button className="btn btn-secondary btn-sm" onClick={() => setTab("keys")}>
+              <KeyRound size={14} /> Cấu hình AI Keys
+            </button>
+          </div>
+        ) : null}
+
         <header className="topbar">
           <div>
-            <h1>{tabTitles[tab]}</h1>
-            <div className="topbar-meta">
-              {execRep?.legal_display_name || "Tập đoàn NextAI"} · {k.total_orchestrators ?? 10} Orchestrators ·{" "}
-              <b style={{ color: "#34d399" }}>{actionSummary?.working ?? 0} đang làm</b> ·{" "}
-              <b style={{ color: "#c084fc" }}>{actionSummary?.resting_total ?? 0} đang nghỉ/dừng</b> · Cloudflare Tunnel Ready
-            </div>
+            <h1>{pageMeta[tab].title}</h1>
+            <div className="topbar-sub">{pageMeta[tab].sub}</div>
           </div>
           <div className="topbar-actions">
             <button className="btn btn-secondary" disabled={busy} onClick={() => handleSync(false, false)}>
-              ⟳ Đồng Bộ &amp; Đẩy MySQL
+              <RefreshCw size={15} /> Đồng bộ dữ liệu
             </button>
-            <button className="btn btn-primary" disabled={busy} onClick={() => handleSync(true, false)}>
-              ▶ Chạy Marketing + Đồng Bộ
-            </button>
+            {tab === "hr" ? (
+              <button className="btn btn-primary" onClick={() => setShowHireModal(true)}>
+                <Plus size={15} /> Cấp nhân sự mới
+              </button>
+            ) : tab === "keys" ? (
+              <button className="btn btn-primary" disabled={busy} onClick={() => loadAll()}>
+                <RefreshCw size={15} /> Kiểm tra tất cả Keys
+              </button>
+            ) : (
+              <button className="btn btn-primary" disabled={busy} onClick={() => handleSync(true, false)}>
+                <Play size={15} /> Chạy chu trình Tập đoàn
+              </button>
+            )}
           </div>
         </header>
 
         {toast && (
-          <div className="toast" style={{ borderColor: toast.err ? "#ef4444" : "#38bdf8" }}>
-            {toast.msg}
+          <div className={`toast ${toast.err ? "is-error" : ""}`}>
+            {toast.err ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+            <span>{toast.msg}</span>
           </div>
         )}
 
-        {/* TAB 1: EXECUTIVE CHAIRMAN REPORT */}
-        {tab === "executive" && (
+        {/* TAB 1: OVERVIEW (EXECUTIVE CHAIRMAN VIEW) */}
+        {tab === "overview" && (
           <>
-            <div className="kpi-grid">
-              <div className="kpi-card">
-                <div className="kpi-label">Orchestrators</div>
-                <div className="kpi-value">{k.active_orchestrators ?? 0}/{k.total_orchestrators ?? 10}</div>
-                <div className="kpi-sub">Bao gồm Phòng Nhân sự độc lập</div>
+            <div className="metric-grid">
+              <div className="metric-card">
+                <div className="metric-label">Nhân sự đang làm việc</div>
+                <div className="metric-value" style={{ color: "var(--signal-ok)" }}>{actionSummary?.working ?? 0}</div>
+                <div className="metric-sub">Trên tổng {actionSummary?.total ?? 0} nhân sự AI</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Đang Làm Việc</div>
-                <div className="kpi-value" style={{ color: "#34d399" }}>{actionSummary?.working ?? 0}</div>
-                <div className="kpi-sub">Trên tổng {actionSummary?.total ?? 0} AI Agents</div>
+              <div className="metric-card">
+                <div className="metric-label">Đang nghỉ / Chờ việc</div>
+                <div className="metric-value">{(actionSummary?.resting_total ?? 0) + (actionSummary?.idle ?? 0)}</div>
+                <div className="metric-sub">{actionSummary?.idle ?? 0} chờ việc, {actionSummary?.on_break ?? 0} đang nghỉ</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Đang Nghỉ / Chờ</div>
-                <div className="kpi-value" style={{ color: "#c084fc" }}>
-                  {(actionSummary?.resting_total ?? 0) + (actionSummary?.idle ?? 0)}
+              <div className="metric-card">
+                <div className="metric-label">Sức khỏe AI Keys</div>
+                <div className="metric-value" style={{ color: criticalProviders.length > 0 ? "var(--signal-danger)" : "var(--text-primary)" }}>
+                  {criticalProviders.length > 0 ? `${criticalProviders.length} sự cố` : alertCount > 0 ? `${alertCount} thiếu Key` : "Ổn định"}
                 </div>
-                <div className="kpi-sub">{actionSummary?.idle ?? 0} chờ việc · {actionSummary?.on_break ?? 0} nghỉ</div>
+                <div className="metric-sub">Theo dõi 8 nhà cung cấp AI</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">KPI Tập Đoàn TB</div>
-                <div className="kpi-value">{k.group_kpi_avg_pct ?? 0}%</div>
-                <div className="kpi-sub">Phân bổ xuống 10 phòng</div>
-              </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Ban Giám Sát</div>
-                <div className="kpi-value" style={{ fontSize: "1.15rem" }}>{k.audit_verdict || "—"}</div>
-                <div className="kpi-sub">{k.audit_findings_count ?? 0} điểm lưu ý</div>
-              </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Tri Thức Chưng Cất</div>
-                <div className="kpi-value">{k.distilled_errors_count ?? 0} / {k.proven_playbooks_count ?? 0}</div>
-                <div className="kpi-sub">Lỗi cấm lặp / Quy trình mẫu</div>
-              </div>
-            </div>
-
-            <div className="card card-accent-blue">
-              <div className="card-head">
-                <h2>🌐 Hạ Tầng Webserver &amp; MySQL DB (Sẵn Sàng Cloudflare Tunnel)</h2>
-                <div className="btn-row">
-                  <span className={`pill ${dbStatus?.connected ? "pill-working" : "pill-idle"}`}>
-                    {dbStatus?.connected ? "MySQL 8.x LIVE" : "MySQL STANDBY (JSON Fallback)"}
-                  </span>
-                  <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleSync(false, true)}>
-                    🗄️ Khởi Tạo Schema &amp; Đẩy MySQL
-                  </button>
-                </div>
-              </div>
-              <div className="muted">
-                {dbStatus?.detail} · Hướng dẫn trỏ domain Cloudflare Tunnel: <code>00-BAO-CAO-CHU-TICH/web-portal/cloudflare/HUONG_DAN_CLOUDFLARE_TUNNEL.md</code>
+              <div className="metric-card">
+                <div className="metric-label">Tiến độ KPI Tập đoàn</div>
+                <div className="metric-value">{k.group_kpi_avg_pct ?? 0}%</div>
+                <div className="metric-sub">Phân bổ xuống {k.total_orchestrators ?? 10} phòng</div>
               </div>
             </div>
 
             <div className="grid-2">
-              <div className="card card-accent-red">
+              <div className="card">
                 <div className="card-head">
-                  <h2>🚨 Escalations Chờ Chủ Tịch Quyết</h2>
-                  <span className="pill pill-idle">{k.pending_escalations ?? 0} chờ duyệt</span>
+                  <h2>Quyết định chờ Chủ tịch duyệt</h2>
+                  <span className={`pill ${pendingEscalations.length > 0 ? "pill-warn" : "pill-ok"}`}>
+                    {pendingEscalations.length} chờ xử lý
+                  </span>
                 </div>
-                {(execRep?.escalations || []).map((e: any) => (
-                  <div className="item-box" key={e.escalation_id}>
-                    <div className="item-box-head">
-                      <div><code>{e.escalation_id}</code> <b>{e.title || e.from_agent}</b></div>
-                      <span className={`pill ${e.status === "APPROVED" ? "pill-working" : e.status === "REJECTED" ? "pill-err" : "pill-idle"}`}>{e.status}</span>
+                <div className="list-stack">
+                  {(execRep?.escalations || []).map((e: any) => (
+                    <div className="list-row" key={e.escalation_id}>
+                      <div className="row-head">
+                        <b>{e.title || e.from_agent}</b>
+                        <span className={`pill ${e.status === "APPROVED" ? "pill-ok" : e.status === "REJECTED" ? "pill-danger" : "pill-warn"}`}>
+                          {e.status === "APPROVED" ? "Đã duyệt" : e.status === "REJECTED" ? "Từ chối" : "Chờ duyệt"}
+                        </span>
+                      </div>
+                      <div className="muted">{e.question}</div>
+                      {e.status === "PENDING" && (
+                        <div className="btn-row" style={{ marginTop: 4 }}>
+                          <button className="btn btn-primary btn-sm" onClick={() => handleEscalationDecision(e.escalation_id, "APPROVED")}>
+                            <Check size={13} /> Phê duyệt
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleEscalationDecision(e.escalation_id, "REJECTED")}>
+                            Từ chối
+                          </button>
+                          <button className="btn btn-ghost btn-sm" onClick={() => jumpIntervene(e.from_department)}>
+                            Can thiệp phòng này
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <div className="muted">{e.from_agent}</div>
-                    <div style={{ margin: "6px 0" }}>{e.question}</div>
-                    <div className="btn-row">
-                      <button className="btn btn-success btn-sm" onClick={() => handleEscalationDecision(e.escalation_id, "APPROVED")}>✓ APPROVE</button>
-                      <button className="btn btn-danger btn-sm" onClick={() => handleEscalationDecision(e.escalation_id, "REJECTED")}>✕ REJECT</button>
-                      <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(e.from_department)}>⚡ Can thiệp</button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
 
-              <div className="card card-accent-amber">
+              <div className="card">
                 <div className="card-head">
-                  <h2>🛡️ Báo Cáo Kiểm Toán Độc Lập (Ban Giám Sát)</h2>
-                  <span className="pill pill-info">{execRep?.independent_audit?.overall_verdict}</span>
+                  <h2>Kiểm toán độc lập — Ban Giám sát</h2>
+                  <span className={`pill ${execRep?.independent_audit?.overall_verdict === "CRITICAL_ALERT" ? "pill-danger" : "pill-ok"}`}>
+                    {execRep?.independent_audit?.overall_verdict || "Ổn định"}
+                  </span>
                 </div>
-                {(execRep?.independent_audit?.checks_passed || []).map((c: string, i: number) => (
-                  <div key={i} style={{ color: "#86efac", fontSize: "0.82rem", marginBottom: 4 }}>✓ {c}</div>
-                ))}
-                {(execRep?.independent_audit?.findings || []).map((f: any) => (
-                  <div className="item-box" key={f.audit_id} style={{ marginTop: 8 }}>
-                    <div className="item-box-head">
-                      <b>{f.title}</b>
-                      <span className={`pill ${f.severity === "CRITICAL" || f.severity === "HIGH" ? "pill-err" : "pill-idle"}`}>{f.severity}</span>
+                <div className="list-stack">
+                  {(execRep?.independent_audit?.checks_passed || []).map((c: string, i: number) => (
+                    <div className="list-row" key={i} style={{ padding: "8px 0" }}>
+                      <div style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.84rem" }}>
+                        <CheckCircle2 size={15} color="#1e8e3e" style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span>{c.replace(/^PASS:\s*/i, "")}</span>
+                      </div>
                     </div>
-                    <div className="muted">{(f.details || []).join(" · ")}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card">
-              <h2>📊 KPI Tập Đoàn Phân Bổ Xuống Các Phòng</h2>
-              {(execRep?.group_kpis || []).map((gk: any) => {
-                const pct = Math.min(100, Math.round((Number(gk.current || 0) / Number(gk.target || 1)) * 100));
-                return (
-                  <div className="item-box" key={gk.id}>
-                    <div className="item-box-head">
-                      <div><code>{gk.id}</code> <b>{gk.name}</b> <span className="muted">({gk.owner_department})</span></div>
-                      <div><b>{gk.current}/{gk.target} {gk.unit}</b></div>
+                  ))}
+                  {(execRep?.independent_audit?.findings || []).map((f: any) => (
+                    <div className="list-row" key={f.audit_id}>
+                      <div className="row-head">
+                        <b>{f.title}</b>
+                        <span className={`pill ${f.severity === "CRITICAL" || f.severity === "HIGH" ? "pill-danger" : "pill-warn"}`}>{f.severity}</span>
+                      </div>
+                      <div className="muted">{(f.details || []).join(" — ")}</div>
                     </div>
-                    <div className="progress-track"><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {/* TAB 2: ACTION — LIVE WORKING / RESTING STAFF */}
-        {tab === "action" && (
-          <>
-            <div className="kpi-grid">
-              <div className="kpi-card" style={{ borderTop: "3px solid #10b981" }}>
-                <div className="kpi-label">🟢 Đang Làm Việc (WORKING)</div>
-                <div className="kpi-value" style={{ color: "#34d399" }}>{actionSummary?.working ?? 0}</div>
-                <div className="kpi-sub">Đang xử lý tác vụ thực tế</div>
-              </div>
-              <div className="kpi-card" style={{ borderTop: "3px solid #f59e0b" }}>
-                <div className="kpi-label">🟡 Chờ Việc (IDLE)</div>
-                <div className="kpi-value" style={{ color: "#fbbf24" }}>{actionSummary?.idle ?? 0}</div>
-                <div className="kpi-sub">Sẵn sàng nhận lệnh ngay</div>
-              </div>
-              <div className="kpi-card" style={{ borderTop: "3px solid #a855f7" }}>
-                <div className="kpi-label">🟣 Đang Nghỉ (ON_BREAK)</div>
-                <div className="kpi-value" style={{ color: "#c084fc" }}>{actionSummary?.on_break ?? 0}</div>
-                <div className="kpi-sub">Nghỉ ca tiết kiệm token</div>
-              </div>
-              <div className="kpi-card" style={{ borderTop: "3px solid #64748b" }}>
-                <div className="kpi-label">⚪ Ngoại Tuyến (OFFLINE)</div>
-                <div className="kpi-value" style={{ color: "#cbd5e1" }}>{actionSummary?.offline ?? 0}</div>
-                <div className="kpi-sub">Tắt ca hoàn toàn</div>
-              </div>
-              <div className="kpi-card" style={{ borderTop: "3px solid #ef4444" }}>
-                <div className="kpi-label">🔴 Tạm Dừng (PAUSED)</div>
-                <div className="kpi-value" style={{ color: "#f87171" }}>{actionSummary?.paused ?? 0}</div>
-                <div className="kpi-sub">Dừng theo lệnh Chủ tịch</div>
+                  ))}
+                </div>
               </div>
             </div>
 
             <div className="card">
               <div className="card-head">
-                <h2>⚡ Bảng Giám Sát Action Thời Gian Thực ({filteredActionAgents.length}/{allAgents.length} nhân sự)</h2>
+                <h2>KPI Tập đoàn</h2>
+                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleSync(false, true)}>
+                  <Database size={14} /> Khởi tạo &amp; Đẩy MySQL
+                </button>
+              </div>
+              <div className="list-stack">
+                {(execRep?.group_kpis || []).map((gk: any) => {
+                  const pct = Math.min(100, Math.round((Number(gk.current || 0) / Number(gk.target || 1)) * 100));
+                  return (
+                    <div className="list-row" key={gk.id}>
+                      <div className="row-head">
+                        <span><b>{gk.name}</b></span>
+                        <span className="muted"><b>{gk.current}/{gk.target} {gk.unit}</b> ({pct}%)</span>
+                      </div>
+                      <div className="progress-track"><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB 2: AI KEYS & TOKEN / AUTH OUTAGE RECOVERY */}
+        {tab === "keys" && (
+          <>
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Trạng thái 8 Nhà cung cấp AI &amp; Cứu hộ đình trệ</h2>
+                  <div className="muted">Khi bất kỳ API key nào hết token hoặc CLI bị đăng xuất, hệ thống lập tức cảnh báo để bạn nạp Key mới hoặc chuyển nóng toàn bộ nhân sự sang hãng dự phòng.</div>
+                </div>
+              </div>
+
+              <div className="provider-grid">
+                {(providerHealth?.providers || []).map((p) => {
+                  const st = PROVIDER_STATE_META[p.status] || { label: p.status, cls: "pill" };
+                  return (
+                    <div key={p.provider_id} className={`provider-card ${p.severity === "CRITICAL" ? "is-critical" : p.severity === "WARNING" ? "is-warning" : ""}`}>
+                      <div>
+                        <div className="row-head" style={{ marginBottom: 6 }}>
+                          <b>{p.provider_name}</b>
+                          <span className={`pill ${st.cls}`}>{st.label}</span>
+                        </div>
+                        <div className="muted" style={{ marginBottom: 8 }}>{p.message}</div>
+                        <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 3 }}>
+                          <span>Nhân sự đang phụ thuộc: <b>{p.affected_agents_count} AI Agents</b></span>
+                          {p.env_key && <span>Biến môi trường: <code>{p.env_key}</code> {p.key_masked ? `(${p.key_masked})` : "(trống)"}</span>}
+                        </div>
+                      </div>
+
+                      <div className="btn-row">
+                        {p.provider_id !== "local" && (
+                          <button
+                            className={`btn btn-sm ${p.severity === "CRITICAL" ? "btn-danger" : "btn-primary"}`}
+                            onClick={() => {
+                              setNewKeyValue("");
+                              setNewBaseUrl("");
+                              setKeyFixProvider(p);
+                            }}
+                          >
+                            <KeyRound size={13} /> {p.key_configured ? "Đổi Key / Re-Auth" : "Nhập API Key"}
+                          </button>
+                        )}
+                        {p.affected_agents_count > 0 && p.provider_id !== "local" && (
+                          <button className="btn btn-secondary btn-sm" onClick={() => openFailoverModal(p)}>
+                            <ArrowRightLeft size={13} /> Chuyển dự phòng
+                          </button>
+                        )}
+                        {p.provider_id !== "local" && p.severity !== "CRITICAL" && (
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            title="Kiểm thử cơ chế cảnh báo khi hãng này hết token"
+                            onClick={() => handleSimulateIncident(p.provider_id, "TOKEN_EXHAUSTED")}
+                          >
+                            Test hết token
+                          </button>
+                        )}
+                        {p.severity === "CRITICAL" && (
+                          <button className="btn btn-ok-soft btn-sm" onClick={() => handleMarkProviderHealthy(p.provider_id)}>
+                            <Check size={13} /> Đã khắc phục
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-head">
+                <h2>Lịch sử sự cố Token &amp; Phiên đăng nhập</h2>
+              </div>
+              {(providerHealth?.incidents || []).length === 0 ? (
+                <p className="muted">Chưa ghi nhận sự cố gián đoạn nào.</p>
+              ) : (
+                <div className="list-stack">
+                  {(providerHealth?.incidents || []).map((inc) => (
+                    <div className="list-row" key={inc.incident_id}>
+                      <div className="row-head">
+                        <span><code>{inc.incident_id}</code> <b>{inc.provider_name}</b> — {PROVIDER_STATE_META[inc.status]?.label || inc.status}</span>
+                        <span className={`pill ${inc.resolved ? "pill-ok" : "pill-danger"}`}>{inc.resolved ? "Đã xử lý" : "Đang đình trệ"}</span>
+                      </div>
+                      <div className="muted">{inc.message} ({inc.affected_agents_count} nhân sự ảnh hưởng)</div>
+                      {inc.resolution_note && <div style={{ fontSize: "0.82rem", color: "var(--signal-ok)" }}>Khắc phục: {inc.resolution_note}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* TAB 3: ACTION (LIVE WORKFORCE STATUS) */}
+        {tab === "action" && (
+          <>
+            <div className="metric-grid">
+              <div className="metric-card">
+                <div className="metric-label">Đang làm việc</div>
+                <div className="metric-value" style={{ color: "var(--signal-ok)" }}>{actionSummary?.working ?? 0}</div>
+                <div className="metric-sub">Ngồi tại bàn thực thi nhiệm vụ</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Chờ việc</div>
+                <div className="metric-value" style={{ color: "var(--signal-warn)" }}>{actionSummary?.idle ?? 0}</div>
+                <div className="metric-sub">Sẵn sàng nhận đầu việc mới</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Đang nghỉ / Ngoại tuyến</div>
+                <div className="metric-value">{(actionSummary?.on_break ?? 0) + (actionSummary?.offline ?? 0)}</div>
+                <div className="metric-sub">Nghỉ ca tiết kiệm token</div>
+              </div>
+              <div className="metric-card">
+                <div className="metric-label">Tạm dừng / Kẹt Token</div>
+                <div className="metric-value" style={{ color: "var(--signal-danger)" }}>
+                  {(actionSummary?.paused ?? 0) + allAgents.filter((a) => blockedProviderSet.has(a.ai_provider)).length}
+                </div>
+                <div className="metric-sub">Cần Chủ tịch kiểm tra</div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-head">
+                <h2>Danh sách nhân sự ({filteredActionAgents.length}/{allAgents.length})</h2>
                 <div className="btn-row">
                   <select value={actionStatusFilter} onChange={(e) => setActionStatusFilter(e.target.value)}>
                     <option value="">Tất cả trạng thái</option>
-                    <option value="WORKING">🟢 Chỉ Đang làm việc</option>
-                    <option value="IDLE">🟡 Chỉ Chờ việc</option>
-                    <option value="RESTING">🟣 Đang nghỉ / Ngoại tuyến / Tạm dừng</option>
-                    <option value="ON_BREAK">☕ Đang nghỉ (ON_BREAK)</option>
-                    <option value="OFFLINE">⚪ Ngoại tuyến (OFFLINE)</option>
-                    <option value="PAUSED">🔴 Tạm dừng (PAUSED)</option>
+                    <option value="WORKING">Đang làm việc</option>
+                    <option value="IDLE">Chờ việc</option>
+                    <option value="RESTING">Đang nghỉ / Dừng</option>
+                    <option value="BLOCKED">Bị đình trệ do hết Token / Auth</option>
                   </select>
                   <select value={actionDeptFilter} onChange={(e) => setActionDeptFilter(e.target.value)}>
                     <option value="">Tất cả 10 phòng ban</option>
@@ -703,38 +1018,54 @@ export default function ChairmanPortalApp() {
                       <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
                     ))}
                   </select>
-                  <input placeholder="Tìm tên nhân sự, chức vụ, việc đang làm..." value={actionSearch} onChange={(e) => setActionSearch(e.target.value)} />
-                  <button className="btn btn-primary btn-sm" onClick={() => setTab("office3d")}>🧊 Xem Trên Văn Phòng 3D</button>
+                  <input placeholder="Tìm nhân sự, chức vụ..." value={actionSearch} onChange={(e) => setActionSearch(e.target.value)} />
                 </div>
               </div>
 
-              <div className="action-card-grid">
+              <div className="action-grid">
                 {filteredActionAgents.map((a) => {
-                  const meta = WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
+                  const blocked = blockedProviderSet.has(a.ai_provider);
+                  const meta = blocked
+                    ? { label: "Kẹt Token / Auth", cls: "pill-danger" }
+                    : WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
                   return (
-                    <div key={a.id} className={`agent-action-card st-${a.work_status}`}>
+                    <div key={a.id} className={`action-card ${blocked ? "is-blocked" : ""}`}>
                       <div>
-                        <div className="item-box-head">
-                          <div>
-                            <code>{a.employee_code}</code> <b>{a.display_name}</b>
-                          </div>
+                        <div className="row-head" style={{ marginBottom: 4 }}>
+                          <div><code>{a.employee_code}</code> <b>{a.display_name}</b></div>
                           <span className={`pill ${meta.cls}`}>
-                            <span className={`pulse-dot ${a.work_status === "WORKING" ? "animate" : ""}`} />
-                            {meta.label}
+                            <span className="status-dot" /> {meta.label}
                           </span>
                         </div>
-                        <div className="muted" style={{ fontSize: "0.8rem" }}>
-                          {a.job_title} · <b>{a.department_name}</b>
+                        <div className="muted" style={{ fontSize: "0.8rem" }}>{a.job_title}</div>
+                        <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                          {a.department_name} · <code>{a.ai_provider}/{a.ai_model}</code>
                         </div>
-                        <div style={{ marginTop: 6, fontSize: "0.82rem", color: "#e2e8f0" }}>
-                          📌 {a.current_task || a.task}
+                        <div style={{ marginTop: 8, fontSize: "0.82rem", color: "var(--text-primary)" }}>
+                          {a.current_task || a.task}
                         </div>
                       </div>
                       <div className="btn-row">
-                        <button className="btn btn-success btn-sm" onClick={() => handleChangeWorkStatus(a.id, "WORKING")}>▶ Làm việc</button>
-                        <button className="btn btn-warn btn-sm" onClick={() => handleChangeWorkStatus(a.id, "ON_BREAK")}>☕ Nghỉ</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => handleChangeWorkStatus(a.id, "PAUSED")}>⏸ Dừng</button>
-                        <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent(a)}>✏️ HR</button>
+                        {blocked ? (
+                          <button className="btn btn-danger btn-sm" onClick={() => openProviderFixById(a.ai_provider)}>
+                            <KeyRound size={13} /> Xử lý Key ngay
+                          </button>
+                        ) : (
+                          <>
+                            <button className="btn btn-ok-soft btn-sm" onClick={() => handleChangeWorkStatus(a.id, "WORKING")}>
+                              <Play size={12} /> Làm việc
+                            </button>
+                            <button className="btn btn-secondary btn-sm" onClick={() => handleChangeWorkStatus(a.id, "ON_BREAK")}>
+                              <Coffee size={12} /> Nghỉ
+                            </button>
+                            <button className="btn btn-danger-soft btn-sm" onClick={() => handleChangeWorkStatus(a.id, "PAUSED")}>
+                              <Pause size={12} /> Dừng
+                            </button>
+                          </>
+                        )}
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingAgent(a)}>
+                          <UserCog size={13} /> HR
+                        </button>
                       </div>
                     </div>
                   );
@@ -742,161 +1073,140 @@ export default function ChairmanPortalApp() {
               </div>
             </div>
 
-            <div className="card">
-              <h2>🕒 Nhật Ký Biến Động Action Gần Đây (Đồng Bộ MySQL `agent_activity_logs`)</h2>
-              {activityLogs.length === 0 ? (
-                <p className="muted">Chưa có biến động mới trong phiên này. Bấm nút Làm việc / Nghỉ / Dừng ở trên để ghi nhận trực tiếp.</p>
-              ) : (
-                activityLogs.slice(0, 15).map((l, idx) => (
-                  <div className="item-box" key={idx}>
-                    <div className="item-box-head">
-                      <div><code>{l.employee_code}</code> <b>{l.display_name || l.agent_id}</b> ({l.department_name || l.department_id})</div>
-                      <div>
-                        <span className="pill pill-offline">{l.previous_status}</span> ➔ <span className="pill pill-info">{l.new_status}</span>
+            {activityLogs.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <h2>Nhật ký biến động gần đây</h2>
+                </div>
+                <div className="list-stack">
+                  {activityLogs.slice(0, 10).map((l, idx) => (
+                    <div className="list-row" key={idx}>
+                      <div className="row-head">
+                        <span><code>{l.employee_code}</code> <b>{l.display_name || l.agent_id}</b></span>
+                        <span className="muted">{l.previous_status} ➔ {l.new_status}</span>
                       </div>
+                      <div className="muted">{l.action_note} · {l.created_at}</div>
                     </div>
-                    <div>{l.action_note}</div>
-                    <div className="muted">{l.created_at} · Thực hiện bởi: {l.actor}</div>
-                  </div>
-                ))
-              )}
-            </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
 
-        {/* TAB 3: VIRTUAL 3D OFFICE */}
+        {/* TAB 4: 3D VIRTUAL OFFICE */}
         {tab === "office3d" && (
-          <div className="card card-accent-blue">
+          <div className="card">
             <div className="card-head">
               <div>
-                <h2>🧊 Văn Phòng 3D Ảo Tập Đoàn NextAI ({allAgents.length} Nhân Sự AI Tại 10 Khu Phòng Ban)</h2>
-                <div className="muted">Mỗi bàn làm việc đồng bộ trực tiếp tọa độ 3D từ Phòng Nhân sự &amp; đèn trạng thái thực từ mục Action.</div>
+                <h2>Trụ sở 3D NextAI ({allAgents.length} nhân sự)</h2>
+                <div className="muted">Kế thừa kiến trúc ánh sáng ban ngày &amp; cơ chế rời bàn ra khu nghỉ khi hết token từ dự án MIT khanh020905/my-office.</div>
               </div>
-              <button className="btn btn-success btn-sm" onClick={() => setShowHireModal(true)}>➕ Tuyển Thêm Nhân Sự Vào Văn Phòng 3D</button>
+              <button className="btn btn-primary btn-sm" onClick={() => setShowHireModal(true)}>
+                <Plus size={14} /> Thêm nhân sự vào văn phòng
+              </button>
             </div>
             <VirtualOffice3D
               agents={allAgents}
+              blockedProviders={blockedProviderSet}
               onChangeWorkStatus={handleChangeWorkStatus}
               onOpenHrEdit={(ag) => setEditingAgent(ag)}
               onJumpIntervene={jumpIntervene}
+              onOpenProviderFix={openProviderFixById}
             />
           </div>
         )}
 
-        {/* TAB 4: PHÒNG NHÂN SỰ (HR CONTROL CENTER + REQUISITIONS + MULTI-MODEL) */}
+        {/* TAB 5: HR DEPARTMENT */}
         {tab === "hr" && (
           <>
-            <div className="card card-accent-amber">
+            <div className="card">
               <div className="card-head">
                 <div>
-                  <h2>📥 Phiếu Yêu Cầu Nhân Sự Từ Các Orchestrator Phòng Ban (Hợp đồng `CT-08`)</h2>
-                  <div className="muted">Orchestrator phòng ban gửi phiếu xin cấp người / bổ nhiệm / điều chuyển ➔ Phòng Nhân sự trực tiếp cấp mã NV, đặt tên, gán Model AI &amp; theo dõi Action.</div>
+                  <h2>Phiếu yêu cầu nhân sự từ các phòng ban (Hợp đồng CT-08)</h2>
+                  <div className="muted">Orchestrator phòng ban gửi yêu cầu tuyển mới, bổ nhiệm hoặc điều chuyển để Phòng Nhân sự cấp mã NV &amp; gán Model AI.</div>
                 </div>
-                <div className="btn-row">
-                  <span className={`pill ${pendingReqs.length > 0 ? "pill-idle" : "pill-working"}`}>{pendingReqs.length} phiếu chờ xử lý</span>
-                  <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(true)}>📩 Tạo Phiếu Yêu Cầu Từ Phòng Ban</button>
-                </div>
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(true)}>
+                  <Send size={13} /> Gửi phiếu yêu cầu
+                </button>
               </div>
-              {requisitions.length === 0 ? (
-                <p className="muted">Chưa có phiếu yêu cầu nhân sự nào.</p>
-              ) : (
-                requisitions.map((r) => (
-                  <div className="item-box" key={r.req_id}>
-                    <div className="item-box-head">
+              <div className="list-stack">
+                {requisitions.map((r) => (
+                  <div className="list-row" key={r.req_id}>
+                    <div className="row-head">
                       <div>
-                        <code>{r.req_id}</code> <span className="pill pill-info">{r.request_type}</span>{" "}
-                        <b>{r.requested_job_title}</b> ({r.requested_level})
+                        <code>{r.req_id}</code> <b>{r.requested_job_title}</b>{" "}
+                        <span className="muted">({r.requesting_department} · {r.preferred_provider}/{r.preferred_model})</span>
                       </div>
-                      <span className={`pill ${r.status === "FULFILLED" ? "pill-working" : r.status === "REJECTED" ? "pill-err" : "pill-idle"}`}>{r.status}</span>
+                      <span className={`pill ${r.status === "FULFILLED" ? "pill-ok" : r.status === "REJECTED" ? "pill-danger" : "pill-warn"}`}>
+                        {r.status === "FULFILLED" ? "Đã cấp phát" : r.status === "REJECTED" ? "Từ chối" : "Chờ Phòng Nhân sự"}
+                      </span>
                     </div>
-                    <div className="muted">
-                      Phòng yêu cầu: <b>{r.requesting_department}</b> · Model đề xuất: <code>{r.preferred_provider} / {r.preferred_model}</code> · Ngày gửi: {r.created_at}
-                    </div>
-                    <div style={{ margin: "5px 0" }}>{r.justification}</div>
-                    {r.hr_note && <div style={{ color: "#86efac", fontSize: "0.82rem" }}>📝 Phòng Nhân sự: {r.hr_note}</div>}
+                    <div className="muted">{r.justification}</div>
+                    {r.hr_note && <div style={{ fontSize: "0.82rem", color: "var(--signal-ok)" }}>{r.hr_note}</div>}
                     {r.status === "PENDING" && (
-                      <div className="btn-row" style={{ marginTop: 8 }}>
-                        <button className="btn btn-success btn-sm" onClick={() => openFulfillModal(r)}>✓ Phòng Nhân Sự Cấp Mã NV, Đặt Tên &amp; Bổ Nhiệm</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => handleProcessRequisition(r.req_id, "REJECT")}>✕ Từ Chối</button>
+                      <div className="btn-row" style={{ marginTop: 4 }}>
+                        <button className="btn btn-primary btn-sm" onClick={() => openFulfillModal(r)}>
+                          <Check size={13} /> Cấp mã NV, đặt tên &amp; bổ nhiệm
+                        </button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleProcessRequisition(r.req_id, "REJECT")}>
+                          Từ chối
+                        </button>
                       </div>
                     )}
                   </div>
-                ))
-              )}
-            </div>
-
-            <div className="card card-accent-blue">
-              <div className="card-head">
-                <h2>🤖 Phân Bổ Hệ Sinh Thái Đa-Model Dùng Chung ({providers.length} Nhà Cung Cấp)</h2>
-                <span className="muted">Cấu hình chung: <code>ai_providers_registry.json</code></span>
-              </div>
-              <div className="btn-row">
-                <button className={`btn btn-sm ${hrProviderFilter === "" ? "btn-primary" : "btn-secondary"}`} onClick={() => setHrProviderFilter("")}>
-                  Tất cả ({allAgents.length})
-                </button>
-                {providers.map((p) => {
-                  const cnt = allAgents.filter((a) => a.ai_provider === p.id).length;
-                  return (
-                    <button
-                      key={p.id}
-                      className={`btn btn-sm ${hrProviderFilter === p.id ? "btn-primary" : "btn-secondary"}`}
-                      onClick={() => setHrProviderFilter(p.id)}
-                    >
-                      {p.name} ({cnt})
-                    </button>
-                  );
-                })}
+                ))}
               </div>
             </div>
 
-            <div className="card card-accent-pink">
+            <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>👥 Sổ Bộ Nhân Sự AI Toàn Tập Đoàn (`HR_AGENT_ROSTER_MASTER.json`)</h2>
-                  <div className="muted">Hiển thị {filteredHrAgents.length}/{allAgents.length} nhân sự — Không giới hạn số lượng.</div>
-                </div>
+                <h2>Sổ bộ nhân sự AI ({filteredHrAgents.length}/{allAgents.length})</h2>
                 <div className="btn-row">
+                  <select value={hrProviderFilter} onChange={(e) => setHrProviderFilter(e.target.value)}>
+                    <option value="">Tất cả 8 hãng AI</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
                   <select value={hrDeptFilter} onChange={(e) => setHrDeptFilter(e.target.value)}>
                     <option value="">Tất cả 10 phòng ban</option>
                     {departments.map((d) => (
                       <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
                     ))}
                   </select>
-                  <input placeholder="Tìm mã NV, tên, chức vụ, model..." value={hrSearch} onChange={(e) => setHrSearch(e.target.value)} />
-                  <button className="btn btn-primary" onClick={() => setShowHireModal(true)}>➕ Cấp Trực Tiếp (HR)</button>
+                  <input placeholder="Tìm mã NV, tên, chức vụ..." value={hrSearch} onChange={(e) => setHrSearch(e.target.value)} />
                 </div>
               </div>
-
-              <div style={{ overflowX: "auto" }}>
+              <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Mã NV</th>
-                      <th>Tên Nhân Sự &amp; Codename</th>
-                      <th>Chức Vụ &amp; Cấp Bậc</th>
-                      <th>Phòng Ban</th>
-                      <th>Nhà Cung Cấp &amp; Model AI</th>
-                      <th>Trạng Thái Action</th>
-                      <th>Vị Trí 3D</th>
-                      <th>Thao Tác Phòng Nhân Sự</th>
+                      <th>Tên nhân sự</th>
+                      <th>Chức vụ &amp; Cấp bậc</th>
+                      <th>Phòng ban</th>
+                      <th>Model AI</th>
+                      <th>Trạng thái</th>
+                      <th>Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredHrAgents.map((a) => {
-                      const meta = WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
+                      const blocked = blockedProviderSet.has(a.ai_provider);
+                      const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status];
                       return (
                         <tr key={a.id}>
-                          <td><code>{a.employee_code}</code><div className="muted" style={{ fontSize: "0.72rem" }}>{a.id}</div></td>
-                          <td><b>{a.display_name}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.name}</div></td>
-                          <td><b>{a.job_title}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.level} · {a.team}</div></td>
+                          <td><code>{a.employee_code}</code></td>
+                          <td><b>{a.display_name}</b><div className="muted" style={{ fontSize: "0.75rem" }}>{a.name}</div></td>
+                          <td>{a.job_title}<div className="muted" style={{ fontSize: "0.75rem" }}>{a.level}</div></td>
                           <td>{a.department_name}</td>
-                          <td><span className="pill pill-info">{a.ai_provider}</span> <code>{a.ai_model}</code></td>
+                          <td><code>{a.ai_provider}/{a.ai_model}</code></td>
                           <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
-                          <td><code>({a.desk_position?.x}, {a.desk_position?.z})</code></td>
                           <td>
                             <div className="btn-row">
-                              <button className="btn btn-primary btn-sm" onClick={() => setEditingAgent(a)}>✏️ Sửa HR</button>
-                              <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(a.department_id, a.id)}>⚡ Lệnh</button>
+                              <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent(a)}>Chỉnh sửa</button>
+                              <button className="btn btn-ghost btn-sm" onClick={() => jumpIntervene(a.department_id, a.id)}>Can thiệp</button>
                             </div>
                           </td>
                         </tr>
@@ -909,658 +1219,598 @@ export default function ChairmanPortalApp() {
           </>
         )}
 
-        {/* TAB 5: DEPARTMENTS DRILL-DOWN */}
+        {/* TAB 6: DEPARTMENTS, INTERVENTION & HANDOFFS */}
         {tab === "departments" && (
-          <div className="dept-layout">
-            <div className="card">
-              <h2>🏛️ 10 Orchestrators</h2>
-              {departments.map((d) => (
-                <div
-                  key={d.department_id}
-                  className={`tree-node ${d.parent_id === "orch-ceo" ? "child" : ""} ${selectedDeptId === d.department_id ? "selected" : ""}`}
-                  onClick={() => loadDepartmentDetail(d.department_id)}
-                >
-                  <div className="item-box-head">
-                    <b>{d.department_name}</b>
-                    <span className={`pill ${d.status === "PAUSED" ? "pill-err" : "pill-working"}`}>{d.status}</span>
-                  </div>
-                  <div className="muted">
-                    🤖 {d.agents_summary.total} Agents (🟢 {d.agents_summary.working ?? 0} làm) · 📊 KPI {d.kpi_summary.avg_progress_pct}%
-                  </div>
-                </div>
-              ))}
+          <>
+            <div style={{ marginBottom: 16 }}>
+              <div className="segmented">
+                <button className={`segmented-btn ${deptSubtab === "detail" ? "active" : ""}`} onClick={() => setDeptSubtab("detail")}>10 Phòng ban</button>
+                <button className={`segmented-btn ${deptSubtab === "intervene" ? "active" : ""}`} onClick={() => setDeptSubtab("intervene")}>Can thiệp đa kênh</button>
+                <button className={`segmented-btn ${deptSubtab === "handoffs" ? "active" : ""}`} onClick={() => setDeptSubtab("handoffs")}>Liên thông liên phòng</button>
+              </div>
             </div>
 
-            <div>
-              {deptDetail && (
-                <>
-                  <div className="card card-accent-blue">
-                    <div className="card-head">
-                      <div>
-                        <h2>{deptDetail.manifest?.name} <code>{deptDetail.manifest?.id}</code></h2>
-                        <div className="muted">{deptDetail.manifest?.orchestrator?.name} · Báo cáo: {deptDetail.manifest?.reports_to}</div>
+            {deptSubtab === "detail" && (
+              <div className="dept-layout">
+                <div className="card" style={{ padding: 12 }}>
+                  {departments.map((d) => (
+                    <button
+                      key={d.department_id}
+                      className={`dept-item ${selectedDeptId === d.department_id ? "selected" : ""}`}
+                      onClick={() => loadDepartmentDetail(d.department_id)}
+                    >
+                      <div className="row-head">
+                        <b style={{ fontSize: "0.86rem" }}>{d.department_name}</b>
+                        <span className="muted">{d.agents_summary.total}</span>
                       </div>
-                      <div className="btn-row">
-                        <button className="btn btn-primary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>⚡ Can Thiệp Phòng Này</button>
-                        <button
-                          className="btn btn-success btn-sm"
-                          onClick={() => {
-                            setReqForm({
-                              ...reqForm,
-                              requesting_department: deptDetail.manifest.id,
-                              target_department: deptDetail.manifest.id,
-                            });
-                            setShowReqModal(true);
-                          }}
-                        >
-                          📩 Gửi Yêu Cầu Xin Cấp Nhân Sự Sang Phòng Nhân Sự
-                        </button>
+                      <div className="muted" style={{ fontSize: "0.76rem" }}>
+                        KPI {d.kpi_summary.avg_progress_pct}% · {d.agents_summary.working ?? 0} đang làm
                       </div>
-                    </div>
-                    <p>{deptDetail.manifest?.mission}</p>
-                  </div>
+                    </button>
+                  ))}
+                </div>
 
-                  <div className="card">
-                    <h2>🤖 Nhân Sự AI Thuộc Phòng ({(deptDetail.manifest?.agents || []).length} Agents)</h2>
-                    <table>
-                      <thead><tr><th>Mã NV</th><th>Tên Nhân Sự</th><th>Chức Vụ</th><th>Model</th><th>Action</th><th>Thao tác</th></tr></thead>
-                      <tbody>
-                        {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
-                          const meta = WORK_STATUS_META[a.work_status || "WORKING"];
-                          return (
-                            <tr key={a.id}>
-                              <td><code>{a.employee_code}</code></td>
-                              <td><b>{a.display_name || a.name}</b><div className="muted">{a.name}</div></td>
-                              <td>{a.job_title || a.role}</td>
-                              <td><code>{a.model_tier}</code></td>
-                              <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
-                              <td>
-                                <div className="btn-row">
-                                  <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent({ ...a, department_id: deptDetail.manifest.id, department_name: deptDetail.manifest.name })}>✏️ HR</button>
-                                  <button className="btn btn-success btn-sm" onClick={() => handleChangeWorkStatus(a.id, a.work_status === "WORKING" ? "ON_BREAK" : "WORKING")}>
-                                    {a.work_status === "WORKING" ? "☕ Nghỉ" : "▶ Làm"}
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="grid-2">
-                    <div className="card">
-                      <h2>📊 KPI Phòng Ban</h2>
-                      {(deptDetail.kpi?.kpis || []).map((kp: any) => (
-                        <div className="item-box" key={kp.id}>
-                          <div className="item-box-head">
-                            <b>{kp.name}</b>
-                            <span><b>{kp.current}/{kp.target} {kp.unit}</b></span>
+                <div>
+                  {deptDetail && (
+                    <>
+                      <div className="card">
+                        <div className="card-head">
+                          <div>
+                            <h2>{deptDetail.manifest?.name}</h2>
+                            <div className="muted">{deptDetail.manifest?.orchestrator?.name} · Báo cáo lên {deptDetail.manifest?.reports_to}</div>
+                          </div>
+                          <div className="btn-row">
+                            <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>
+                              <Zap size={13} /> Can thiệp
+                            </button>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                setReqForm({ ...reqForm, requesting_department: deptDetail.manifest.id, target_department: deptDetail.manifest.id });
+                                setShowReqModal(true);
+                              }}
+                            >
+                              <Send size={13} /> Xin cấp thêm nhân sự
+                            </button>
                           </div>
                         </div>
+                        <p className="muted" style={{ margin: 0 }}>{deptDetail.manifest?.mission}</p>
+                      </div>
+
+                      <div className="card">
+                        <div className="card-head">
+                          <h2>Nhân sự AI của phòng ({(deptDetail.manifest?.agents || []).length})</h2>
+                        </div>
+                        <div className="table-wrap">
+                          <table>
+                            <thead><tr><th>Mã NV</th><th>Tên nhân sự</th><th>Chức vụ</th><th>Model AI</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                            <tbody>
+                              {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
+                                const meta = WORK_STATUS_META[a.work_status || "WORKING"];
+                                return (
+                                  <tr key={a.id}>
+                                    <td><code>{a.employee_code}</code></td>
+                                    <td><b>{a.display_name || a.name}</b></td>
+                                    <td>{a.job_title || a.role}</td>
+                                    <td><code>{a.ai_provider}/{a.ai_model}</code></td>
+                                    <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
+                                    <td>
+                                      <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent({ ...a, department_id: deptDetail.manifest.id, department_name: deptDetail.manifest.name })}>Sửa HR</button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {deptSubtab === "intervene" && (
+              <div className="grid-2">
+                <div className="card">
+                  <div className="card-head"><h2>Gửi lệnh can thiệp trực tiếp</h2></div>
+                  <form className="form-stack" onSubmit={handleInterveneSubmit}>
+                    <label>
+                      Phòng ban mục tiêu
+                      <select value={ivDept} onChange={(e) => { setIvDept(e.target.value); setIvAgent(""); }}>
+                        {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      Nhân sự cụ thể (tùy chọn)
+                      <select value={ivAgent} onChange={(e) => setIvAgent(e.target.value)}>
+                        <option value="">Toàn bộ Orchestrator phòng</option>
+                        {allAgents.filter((a) => a.department_id === ivDept).map((a) => (
+                          <option key={a.id} value={a.id}>{a.employee_code} — {a.display_name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="form-row-2">
+                      <label>
+                        Hành động
+                        <select value={ivAction} onChange={(e) => setIvAction(e.target.value)}>
+                          <option value="DIRECTIVE">Chỉ thị gấp (Chairman Override)</option>
+                          <option value="RUN_DO_SMART_THINGS">Chạy chu trình ngay</option>
+                          <option value="PAUSE">Tạm dừng phòng</option>
+                          <option value="RESUME">Mở hoạt động lại</option>
+                          <option value="AUDIT_NOW">Kiểm toán đột xuất</option>
+                        </select>
+                      </label>
+                      <label>
+                        Kênh điều khiển
+                        <select value={ivAdapter} onChange={(e) => setIvAdapter(e.target.value)}>
+                          <option value="local">Web Local + MySQL</option>
+                          <option value="ao">Agent Orchestrator (ao)</option>
+                          <option value="paseo">Paseo Daemon</option>
+                          <option value="custom_cli">Custom CLI / Webhook</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label>
+                      Nội dung chỉ đạo
+                      <textarea rows={4} required value={ivMessage} onChange={(e) => setIvMessage(e.target.value)} placeholder="Nhập yêu cầu can thiệp..." />
+                    </label>
+                    <button className="btn btn-primary" type="submit" disabled={busy}>Thực thi ngay</button>
+                  </form>
+                </div>
+                <div className="card">
+                  <div className="card-head"><h2>Phản hồi điều phối</h2></div>
+                  <div className="terminal-box">{dispatchResult || "Kết quả thực thi và lệnh CLI (ao / paseo) sẽ hiển thị tại đây."}</div>
+                </div>
+              </div>
+            )}
+
+            {deptSubtab === "handoffs" && (
+              <div className="card">
+                <div className="card-head"><h2>Hợp đồng liên thông phòng ban (CT-01 đến CT-08)</h2></div>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>Mã</th><th>Phòng giao</th><th>Phòng nhận</th><th>Quy tắc không dẫm chân</th></tr></thead>
+                    <tbody>
+                      {(handoffsData?.contracts_meta?.contracts || []).map((c: any) => (
+                        <tr key={c.contract_id}>
+                          <td><code>{c.contract_id}</code></td>
+                          <td><b>{c.from_department}</b></td>
+                          <td><b>{c.to_department}</b></td>
+                          <td className="muted">{c.no_overlap_rule}</td>
+                        </tr>
                       ))}
-                    </div>
-                    <div className="card">
-                      <h2>📦 Tài Nguyên &amp; Sản Phẩm (`SAN-PHAM/`)</h2>
-                      <ul>
-                        {(deptDetail.resources?.allocated_resources || []).map((r: any) => (
-                          <li key={r.id}><b>{r.name}</b> <span className="pill pill-info">{r.type}</span></li>
-                        ))}
-                      </ul>
-                      <h2 style={{ marginTop: 12 }}>✅ Sản Phẩm</h2>
-                      <ul>
-                        {(deptDetail.deliverables?.deliverables || []).map((dl: any) => (
-                          <li key={dl.id}><b>{dl.name}</b> · <code>{dl.path}</code></li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 6: MULTI-CHANNEL INTERVENTION */}
-        {tab === "intervene" && (
-          <div className="grid-2">
-            <div className="card card-accent-blue">
-              <h2>🎯 Gửi Lệnh Can Thiệp Trực Tiếp Của Chủ Tịch</h2>
-              <form className="form-stack" onSubmit={handleInterveneSubmit}>
-                <label>
-                  Phòng ban mục tiêu
-                  <select value={ivDept} onChange={(e) => { setIvDept(e.target.value); setIvAgent(""); }}>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Nhân sự AI cụ thể (để trống = toàn phòng)
-                  <select value={ivAgent} onChange={(e) => setIvAgent(e.target.value)}>
-                    <option value="">— Toàn bộ Orchestrator phòng —</option>
-                    {allAgents.filter((a) => a.department_id === ivDept).map((a) => (
-                      <option key={a.id} value={a.id}>{a.employee_code} — {a.display_name} ({a.job_title})</option>
-                    ))}
-                  </select>
-                </label>
-                <div className="form-row-2">
-                  <label>
-                    Hành động
-                    <select value={ivAction} onChange={(e) => setIvAction(e.target.value)}>
-                      <option value="DIRECTIVE">Gửi Chỉ thị gấp (CHAIRMAN_OVERRIDE)</option>
-                      <option value="RUN_DO_SMART_THINGS">Chạy chu trình phòng ngay</option>
-                      <option value="PAUSE">Tạm dừng khẩn cấp (PAUSE)</option>
-                      <option value="RESUME">Mở hoạt động lại (RESUME)</option>
-                      <option value="AUDIT_NOW">Lệnh Kiểm toán đột xuất</option>
-                      <option value="ALLOCATE_RESOURCE">Cấp bổ sung Tài nguyên</option>
-                    </select>
-                  </label>
-                  <label>
-                    Kênh điều khiển (Adapter)
-                    <select value={ivAdapter} onChange={(e) => setIvAdapter(e.target.value)}>
-                      <option value="local">Web Portal Local + MySQL</option>
-                      <option value="ao">Agent Orchestrator (ao)</option>
-                      <option value="paseo">Paseo Daemon (paseo)</option>
-                      <option value="custom_cli">Custom CLI / Webhook</option>
-                    </select>
-                  </label>
+                    </tbody>
+                  </table>
                 </div>
-                <label>
-                  Nội dung chỉ thị / Yêu cầu xử lý
-                  <textarea rows={4} required value={ivMessage} onChange={(e) => setIvMessage(e.target.value)} placeholder="Nhập yêu cầu can thiệp của Chủ tịch..." />
-                </label>
-                <button className="btn btn-primary" type="submit" disabled={busy}>⚡ Thực Thi Lệnh Can Thiệp</button>
-              </form>
-            </div>
-            <div className="card">
-              <h2>📡 Kết Quả Điều Phối &amp; Lệnh CLI</h2>
-              <div className="terminal-box">{dispatchResult || "Chọn phòng/nhân sự và gửi lệnh để xem phản hồi thực tế từ Web / ao / paseo."}</div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 7: HANDOFFS */}
-        {tab === "handoffs" && (
-          <>
-            <div className="card">
-              <h2>🔗 Hợp Đồng Liên Phòng Ban (`CT-01`..`CT-08`)</h2>
-              <p className="muted">{handoffsData?.contracts_meta?.principle}</p>
-              <table>
-                <thead><tr><th>Mã</th><th>Phòng Giao</th><th>Phòng Nhận</th><th>Loại Đầu Ra</th><th>Quy Tắc Không Dẫm Chân</th></tr></thead>
-                <tbody>
-                  {(handoffsData?.contracts_meta?.contracts || []).map((c: any) => (
-                    <tr key={c.contract_id}>
-                      <td><code>{c.contract_id}</code></td>
-                      <td><b>{c.from_department}</b></td>
-                      <td><b>{c.to_department}</b></td>
-                      <td><span className="pill pill-info">{c.artifact_type}</span></td>
-                      <td style={{ color: "#fde68a" }}>{c.no_overlap_rule}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="card">
-              <h2>📨 Phiếu Bàn Giao Thực Tế</h2>
-              {(handoffsData?.handoffs || []).map((h: any) => (
-                <div className="item-box" key={h.handoff_id}>
-                  <div className="item-box-head">
-                    <div><code>{h.handoff_id}</code> <b>{h.title}</b></div>
-                    <span className="pill pill-working">{h.status}</span>
-                  </div>
-                  <div className="muted">{h.from_department} ➔ {h.to_department} · <code>{h.deliverable_path}</code></div>
-                </div>
-              ))}
-            </div>
+              </div>
+            )}
           </>
         )}
 
-        {/* TAB 8: KNOWLEDGE & DISTILLATION */}
+        {/* TAB 7: KNOWLEDGE & BLUEPRINT CLONING */}
         {tab === "knowledge" && (
           <>
-            <div className="btn-row" style={{ marginBottom: 14 }}>
-              <button className={`btn ${knowSubtab === "vision" ? "btn-primary" : "btn-secondary"}`} onClick={() => setKnowSubtab("vision")}>🎯 Tầm Nhìn &amp; Sản Phẩm</button>
-              <button className={`btn ${knowSubtab === "errors" ? "btn-primary" : "btn-secondary"}`} onClick={() => setKnowSubtab("errors")}>🧯 Kho Chưng Cất Lỗi</button>
-              <button className={`btn ${knowSubtab === "playbooks" ? "btn-primary" : "btn-secondary"}`} onClick={() => setKnowSubtab("playbooks")}>📘 Kho Quy Trình Mẫu</button>
+            <div style={{ marginBottom: 16 }}>
+              <div className="segmented">
+                <button className={`segmented-btn ${knowSubtab === "vision" ? "active" : ""}`} onClick={() => setKnowSubtab("vision")}>Tầm nhìn</button>
+                <button className={`segmented-btn ${knowSubtab === "errors" ? "active" : ""}`} onClick={() => setKnowSubtab("errors")}>Lỗi đã chưng cất</button>
+                <button className={`segmented-btn ${knowSubtab === "playbooks" ? "active" : ""}`} onClick={() => setKnowSubtab("playbooks")}>Quy trình mẫu</button>
+                <button className={`segmented-btn ${knowSubtab === "blueprint" ? "active" : ""}`} onClick={() => setKnowSubtab("blueprint")}>Nhân bản công ty</button>
+              </div>
             </div>
+
             {knowSubtab === "vision" && (
               <div className="card"><pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>{knowledgeData?.vision_markdown}</pre></div>
             )}
+
             {knowSubtab === "errors" && (
               <div className="grid-2">
                 <div className="card">
-                  <h2>🧯 Lỗi Đã Chưng Cất (Kế Thừa Cho Công Ty Mới)</h2>
-                  {(knowledgeData?.errors_registry?.errors || []).map((e: any) => (
-                    <div className="item-box" key={e.id}>
-                      <div className="item-box-head"><b><code>{e.id}</code> {e.title}</b><span className="pill pill-err">{e.severity}</span></div>
-                      <div className="muted">Triệu chứng: {e.symptom}</div>
-                      <div style={{ color: "#86efac", marginTop: 4 }}>Guardrail: {e.guardrail}</div>
-                    </div>
-                  ))}
+                  <div className="card-head"><h2>Kho lỗi chưng cất (Kế thừa cho công ty mới)</h2></div>
+                  <div className="list-stack">
+                    {(knowledgeData?.errors_registry?.errors || []).map((e: any) => (
+                      <div className="list-row" key={e.id}>
+                        <div className="row-head"><b><code>{e.id}</code> {e.title}</b><span className="pill pill-danger">{e.severity}</span></div>
+                        <div className="muted">{e.guardrail}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="card card-accent-amber">
-                  <h2>➕ Chưng Cất Lỗi Mới</h2>
+                <div className="card">
+                  <div className="card-head"><h2>Chưng cất lỗi mới</h2></div>
                   <form className="form-stack" onSubmit={async (ev) => {
                     ev.preventDefault();
                     const r = await fetch("/api/knowledge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "error", ...errForm }) }).then((x) => x.json());
-                    if (r.ok) { notify(`Đã lưu ${r.item.id} vào Kho Lỗi & MySQL.`); setErrForm({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" }); loadKnowledge(); loadAll(); }
+                    if (r.ok) { notify(`Đã lưu ${r.item.id}.`); setErrForm({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" }); loadKnowledge(); loadAll(); }
                   }}>
                     <label>Tên lỗi <input required value={errForm.title} onChange={(e) => setErrForm({ ...errForm, title: e.target.value })} /></label>
                     <label>Triệu chứng <textarea rows={2} required value={errForm.symptom} onChange={(e) => setErrForm({ ...errForm, symptom: e.target.value })} /></label>
                     <label>Nguyên nhân gốc <textarea rows={2} required value={errForm.root_cause} onChange={(e) => setErrForm({ ...errForm, root_cause: e.target.value })} /></label>
-                    <label>Rào chắn bắt buộc <textarea rows={2} required value={errForm.guardrail} onChange={(e) => setErrForm({ ...errForm, guardrail: e.target.value })} /></label>
-                    <button className="btn btn-primary" type="submit">Lưu Vào Kho Chưng Cất</button>
+                    <label>Rào chắn phòng ngừa <textarea rows={2} required value={errForm.guardrail} onChange={(e) => setErrForm({ ...errForm, guardrail: e.target.value })} /></label>
+                    <button className="btn btn-primary" type="submit">Lưu vào kho lỗi</button>
                   </form>
                 </div>
               </div>
             )}
+
             {knowSubtab === "playbooks" && (
               <div className="grid-2">
                 <div className="card">
-                  <h2>📘 Quy Trình Hiệu Quả Đã Đóng Gói Thành Mẫu</h2>
-                  {(knowledgeData?.playbooks_registry?.playbooks || []).map((p: any) => (
-                    <div className="item-box" key={p.id}>
-                      <div className="item-box-head"><b><code>{p.id}</code> {p.name}</b><span className="pill pill-working">{p.category}</span></div>
-                      <div>{p.summary}</div>
-                      <div style={{ color: "#38bdf8", marginTop: 4 }}>Hiệu quả: {p.expected_impact}</div>
-                    </div>
-                  ))}
+                  <div className="card-head"><h2>Quy trình hiệu quả đã chuẩn hóa</h2></div>
+                  <div className="list-stack">
+                    {(knowledgeData?.playbooks_registry?.playbooks || []).map((p: any) => (
+                      <div className="list-row" key={p.id}>
+                        <div className="row-head"><b><code>{p.id}</code> {p.name}</b><span className="pill pill-ok">{p.category}</span></div>
+                        <div className="muted">{p.summary}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="card card-accent-green">
-                  <h2>➕ Lưu Quy Trình Chuẩn Mới</h2>
+                <div className="card">
+                  <div className="card-head"><h2>Lưu quy trình mẫu mới</h2></div>
                   <form className="form-stack" onSubmit={async (ev) => {
                     ev.preventDefault();
                     const r = await fetch("/api/knowledge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "playbook", ...pbForm }) }).then((x) => x.json());
-                    if (r.ok) { notify(`Đã lưu ${r.item.id} vào Kho Quy Trình Mẫu & MySQL.`); setPbForm({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" }); loadKnowledge(); loadAll(); }
+                    if (r.ok) { notify(`Đã lưu ${r.item.id}.`); setPbForm({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" }); loadKnowledge(); loadAll(); }
                   }}>
                     <label>Tên quy trình <input required value={pbForm.name} onChange={(e) => setPbForm({ ...pbForm, name: e.target.value })} /></label>
-                    <label>Tóm tắt quy trình <textarea rows={3} required value={pbForm.summary} onChange={(e) => setPbForm({ ...pbForm, summary: e.target.value })} /></label>
+                    <label>Tóm tắt cốt lõi <textarea rows={3} required value={pbForm.summary} onChange={(e) => setPbForm({ ...pbForm, summary: e.target.value })} /></label>
                     <label>Hiệu quả kỳ vọng <textarea rows={2} required value={pbForm.expected_impact} onChange={(e) => setPbForm({ ...pbForm, expected_impact: e.target.value })} /></label>
-                    <button className="btn btn-primary" type="submit">Lưu Quy Trình Mẫu</button>
+                    <button className="btn btn-primary" type="submit">Lưu quy trình mẫu</button>
                   </form>
+                </div>
+              </div>
+            )}
+
+            {knowSubtab === "blueprint" && (
+              <div className="grid-2">
+                <div className="card">
+                  <div className="card-head"><h2>Nhân bản Công ty Mẫu 1 Người</h2></div>
+                  <form className="form-stack" onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!bpOutputDir.trim()) { notify("Vui lòng nhập đường dẫn thư mục đích.", true); return; }
+                    const r = await fetch("/api/blueprint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "generate", company_name: bpName, chairman_name: bpChairman, preset_key: bpPreset, output_dir: bpOutputDir }) }).then((x) => x.json());
+                    if (r.ok) { setBpResult(JSON.stringify(r.result, null, 2)); notify(`Đã khởi tạo công ty tại ${r.result.output_dir}`); } else notify(r.error, true);
+                  }}>
+                    <div className="form-row-2">
+                      <label>Tên công ty mới <input required value={bpName} onChange={(e) => setBpName(e.target.value)} /></label>
+                      <label>Chủ tịch <input required value={bpChairman} onChange={(e) => setBpChairman(e.target.value)} /></label>
+                    </div>
+                    <label>
+                      Mẫu ngành nghề
+                      <select value={bpPreset} onChange={(e) => setBpPreset(e.target.value)}>
+                        {Object.entries(presets).map(([key, val]: any) => <option key={key} value={key}>{val.label}</option>)}
+                      </select>
+                    </label>
+                    <label>Thư mục đích <input placeholder="VD: F:\COMPANIES\NEXTAI_STUDIO_02" value={bpOutputDir} onChange={(e) => setBpOutputDir(e.target.value)} /></label>
+                    <div className="btn-row">
+                      <button type="button" className="btn btn-secondary" onClick={async () => {
+                        const r = await fetch("/api/blueprint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "preview", company_name: bpName, chairman_name: bpChairman, preset_key: bpPreset }) }).then((x) => x.json());
+                        if (r.ok) setBpResult(JSON.stringify(r.result, null, 2));
+                      }}>Xem trước cấu trúc</button>
+                      <button type="submit" className="btn btn-primary">Khởi tạo công ty mới</button>
+                    </div>
+                  </form>
+                </div>
+                <div className="card">
+                  <div className="card-head"><h2>Bản thiết kế nhân bản</h2></div>
+                  <div className="terminal-box">{bpResult || "Bấm Xem trước cấu trúc để kiểm tra phòng ban và tri thức kế thừa."}</div>
                 </div>
               </div>
             )}
           </>
         )}
-
-        {/* TAB 9: BLUEPRINT FACTORY */}
-        {tab === "blueprint" && (
-          <div className="grid-2">
-            <div className="card card-accent-purple">
-              <h2>🏭 Nhân Bản Công Ty Mẫu 1 Người (Từ Chuẩn NextAI)</h2>
-              <form className="form-stack" onSubmit={async (e) => {
-                e.preventDefault();
-                if (!bpOutputDir.trim()) { notify("Nhập đường dẫn thư mục đích để sinh công ty mới.", true); return; }
-                const r = await fetch("/api/blueprint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "generate", company_name: bpName, chairman_name: bpChairman, preset_key: bpPreset, output_dir: bpOutputDir }) }).then((x) => x.json());
-                if (r.ok) { setBpResult(JSON.stringify(r.result, null, 2)); notify(`Đã nhân bản công ty tại ${r.result.output_dir}`); } else notify(r.error, true);
-              }}>
-                <div className="form-row-2">
-                  <label>Tên công ty mới <input required value={bpName} onChange={(e) => setBpName(e.target.value)} /></label>
-                  <label>Chủ tịch (1 người) <input required value={bpChairman} onChange={(e) => setBpChairman(e.target.value)} /></label>
-                </div>
-                <label>
-                  Mẫu ngành nghề
-                  <select value={bpPreset} onChange={(e) => setBpPreset(e.target.value)}>
-                    {Object.entries(presets).map(([key, val]: any) => (
-                      <option key={key} value={key}>{val.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>Thư mục đích <input placeholder="VD: F:\COMPANIES\NEXTAI_STUDIO_02" value={bpOutputDir} onChange={(e) => setBpOutputDir(e.target.value)} /></label>
-                <div className="btn-row">
-                  <button type="button" className="btn btn-secondary" onClick={async () => {
-                    const r = await fetch("/api/blueprint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "preview", company_name: bpName, chairman_name: bpChairman, preset_key: bpPreset }) }).then((x) => x.json());
-                    if (r.ok) setBpResult(JSON.stringify(r.result, null, 2));
-                  }}>👁️ Xem Trước</button>
-                  <button type="submit" className="btn btn-primary">🚀 Khởi Tạo Công Ty Mới</button>
-                </div>
-              </form>
-            </div>
-            <div className="card">
-              <h2>📐 Bản Thiết Kế Công Ty Nhân Bản</h2>
-              <div className="terminal-box">{bpResult || "Bấm Xem Trước để xem cấu trúc phòng ban & lệnh nhân bản."}</div>
-            </div>
-          </div>
-        )}
       </main>
 
-      {/* MODAL: PHÒNG NHÂN SỰ — ĐẶT TÊN / BỔ NHIỆM CHỨC VỤ / ĐIỀU CHUYỂN */}
-      {editingAgent && (
-        <div className="modal">
-          <div className="modal-card">
-            <div className="card-head">
-              <h2>✏️ Phòng Nhân Sự — Hồ Sơ {editingAgent.employee_code}</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent(null)}>✕</button>
+      {/* POPUP 1: CẬP NHẬT API KEY / RE-AUTH CLI (CLEAR APPLE SHEET) */}
+      {keyFixProvider && (
+        <div className="modal-backdrop" onClick={() => setKeyFixProvider(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Cập nhật Key &amp; Khôi phục {keyFixProvider.provider_name}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setKeyFixProvider(null)}><X size={16} /></button>
             </div>
-            <form className="form-stack" onSubmit={handleSaveHrEdit}>
-              <div className="form-row-2">
-                <label>Tên nhân sự chính thức <input required value={editingAgent.display_name} onChange={(e) => setEditingAgent({ ...editingAgent, display_name: e.target.value })} /></label>
-                <label>Codename kỹ thuật <input required value={editingAgent.name} onChange={(e) => setEditingAgent({ ...editingAgent, name: e.target.value })} /></label>
+            <form onSubmit={handleUpdateProviderKey}>
+              <div className="modal-body form-stack">
+                <div className="muted">
+                  Trạng thái hiện tại: <b>{PROVIDER_STATE_META[keyFixProvider.status]?.label || keyFixProvider.status}</b> · Ảnh hưởng <b>{keyFixProvider.affected_agents_count} nhân sự AI</b>.
+                </div>
+                <div className="terminal-box" style={{ minHeight: "auto", padding: "10px 12px" }}>
+                  Hướng dẫn khôi phục: {keyFixProvider.reauth_command}
+                </div>
+                <label>
+                  Nhập API Key mới cho <code>{keyFixProvider.env_key}</code> (lưu an toàn tại .env.local)
+                  <input type="password" required placeholder="Dán API Key mới tại đây..." value={newKeyValue} onChange={(e) => setNewKeyValue(e.target.value)} />
+                </label>
+                {keyFixProvider.provider_id === "muse" && (
+                  <label>
+                    MUSE_API_BASE_URL (tùy chọn)
+                    <input placeholder="https://api.muse.ai/v1" value={newBaseUrl} onChange={(e) => setNewBaseUrl(e.target.value)} />
+                  </label>
+                )}
               </div>
-              <label>Chức vụ (Job Title) <input required value={editingAgent.job_title} onChange={(e) => setEditingAgent({ ...editingAgent, job_title: e.target.value })} /></label>
-              <div className="form-row-2">
-                <label>
-                  Cấp bậc (Level)
-                  <select value={editingAgent.level} onChange={(e) => setEditingAgent({ ...editingAgent, level: e.target.value })}>
-                    <option value="C-Level / Director">C-Level / Director</option>
-                    <option value="Manager / Lead">Manager / Lead</option>
-                    <option value="Senior Specialist">Senior Specialist</option>
-                    <option value="Specialist">Specialist</option>
-                  </select>
-                </label>
-                <label>
-                  Phòng ban (Điều chuyển)
-                  <select value={editingAgent.department_id} onChange={(e) => setEditingAgent({ ...editingAgent, department_id: e.target.value })}>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="form-row-2">
-                <label>
-                  Nhà cung cấp AI (Google / ChatGPT / Claude / DeepSeek / Muse / Grok...)
-                  <select
-                    value={editingAgent.ai_provider || "google"}
-                    onChange={(e) => {
-                      const p = e.target.value;
-                      const ms = getModelsForProvider(p);
-                      setEditingAgent({ ...editingAgent, ai_provider: p, ai_model: ms[0]?.id || "" });
-                    }}
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Model AI cụ thể
-                  <select
-                    value={editingAgent.ai_model || ""}
-                    onChange={(e) => setEditingAgent({ ...editingAgent, ai_model: e.target.value })}
-                  >
-                    {getModelsForProvider(editingAgent.ai_provider || "google").map((m) => (
-                      <option key={m.id} value={m.id}>{m.id} — {m.tier}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label>
-                Trạng thái Action (Làm việc / Nghỉ / Tạm dừng)
-                <select value={editingAgent.work_status} onChange={(e) => setEditingAgent({ ...editingAgent, work_status: e.target.value as WorkStatus })}>
-                  <option value="WORKING">🟢 Đang làm việc (WORKING)</option>
-                  <option value="IDLE">🟡 Chờ việc (IDLE)</option>
-                  <option value="ON_BREAK">🟣 Đang nghỉ (ON_BREAK)</option>
-                  <option value="OFFLINE">⚪ Ngoại tuyến (OFFLINE)</option>
-                  <option value="PAUSED">🔴 Tạm dừng (PAUSED)</option>
-                </select>
-              </label>
-              <label>Công việc hiện tại <textarea rows={2} value={editingAgent.current_task} onChange={(e) => setEditingAgent({ ...editingAgent, current_task: e.target.value })} /></label>
-              <div className="btn-row">
-                <button type="button" className="btn btn-secondary" onClick={() => setEditingAgent(null)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu Hồ Sơ &amp; Đồng Bộ MySQL</button>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => handleMarkProviderHealthy(keyFixProvider.provider_id)}>
+                  Đã đăng nhập lại CLI
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setKeyFixProvider(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu Key &amp; Khôi phục</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* MODAL: PHÒNG NHÂN SỰ — TUYỂN NHÂN SỰ AI MỚI (KHÔNG GIỚI HẠN) */}
-      {showHireModal && (
-        <div className="modal">
-          <div className="modal-card">
-            <div className="card-head">
-              <h2>➕ Phòng Nhân Sự — Tuyển Nhân Sự AI Mới (Không Giới Hạn)</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowHireModal(false)}>✕</button>
+      {/* POPUP 2: CHUYỂN NÓNG DỰ PHÒNG 1-CLICK (EMERGENCY FAILOVER) */}
+      {failoverProvider && (
+        <div className="modal-backdrop" onClick={() => setFailoverProvider(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Chuyển nóng dự phòng từ {failoverProvider.provider_name}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setFailoverProvider(null)}><X size={16} /></button>
             </div>
-            <form className="form-stack" onSubmit={handleHireSubmit}>
-              <label>
-                Phòng ban tiếp nhận
-                <select value={hireForm.department_id} onChange={(e) => setHireForm({ ...hireForm, department_id: e.target.value })}>
-                  {departments.map((d) => (
-                    <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="form-row-2">
-                <label>Tên nhân sự (Phòng Nhân sự đặt) <input required placeholder="VD: Minh Anh" value={hireForm.display_name} onChange={(e) => setHireForm({ ...hireForm, display_name: e.target.value })} /></label>
-                <label>Codename kỹ thuật <input required placeholder="VD: TikTok_Live_Bot" value={hireForm.codename} onChange={(e) => setHireForm({ ...hireForm, codename: e.target.value })} /></label>
-              </div>
-              <label>Chức vụ bổ nhiệm <input required placeholder="VD: Chuyên viên Tối ưu Livestream TikTok" value={hireForm.job_title} onChange={(e) => setHireForm({ ...hireForm, job_title: e.target.value })} /></label>
-              <div className="form-row-2">
-                <label>
-                  Nhà cung cấp AI
-                  <select
-                    value={hireForm.ai_provider}
-                    onChange={(e) => {
-                      const p = e.target.value;
-                      const ms = getModelsForProvider(p);
-                      setHireForm({ ...hireForm, ai_provider: p, ai_model: ms[0]?.id || "" });
-                    }}
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Model AI
-                  <select value={hireForm.ai_model} onChange={(e) => setHireForm({ ...hireForm, ai_model: e.target.value })}>
-                    {getModelsForProvider(hireForm.ai_provider).map((m) => (
-                      <option key={m.id} value={m.id}>{m.id} — {m.tier}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="form-row-2">
-                <label>
-                  Cấp bậc
-                  <select value={hireForm.level} onChange={(e) => setHireForm({ ...hireForm, level: e.target.value })}>
-                    <option value="C-Level / Director">C-Level / Director</option>
-                    <option value="Manager / Lead">Manager / Lead</option>
-                    <option value="Senior Specialist">Senior Specialist</option>
-                    <option value="Specialist">Specialist</option>
-                  </select>
-                </label>
-                <label>
-                  Trạng thái khởi tạo
-                  <select value={hireForm.work_status} onChange={(e) => setHireForm({ ...hireForm, work_status: e.target.value as WorkStatus })}>
-                    <option value="WORKING">🟢 Đang làm việc</option>
-                    <option value="IDLE">🟡 Chờ việc</option>
-                    <option value="ON_BREAK">🟣 Đang nghỉ</option>
-                  </select>
-                </label>
-              </div>
-              <label>Nhiệm vụ giao ban đầu <textarea rows={2} required value={hireForm.task} onChange={(e) => setHireForm({ ...hireForm, task: e.target.value })} /></label>
-              <div className="btn-row">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowHireModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>Cấp Mã NV &amp; Tuyển Vào Văn Phòng 3D</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ORCHESTRATOR PHÒNG BAN GỬI PHIẾU YÊU CẦU NHÂN SỰ SANG PHÒNG NHÂN SỰ */}
-      {showReqModal && (
-        <div className="modal">
-          <div className="modal-card">
-            <div className="card-head">
-              <h2>📩 Gửi Phiếu Yêu Cầu Nhân Sự Sang Phòng Nhân Sự (`CT-08`)</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(false)}>✕</button>
-            </div>
-            <form className="form-stack" onSubmit={handleSubmitRequisition}>
-              <div className="form-row-2">
-                <label>
-                  Loại yêu cầu
-                  <select value={reqForm.request_type} onChange={(e) => setReqForm({ ...reqForm, request_type: e.target.value as RequisitionType })}>
-                    <option value="REQUEST_HIRE">Xin cấp thêm Nhân sự AI mới</option>
-                    <option value="REQUEST_PROMOTE">Xin bổ nhiệm chức vụ / đổi Model AI</option>
-                    <option value="REQUEST_TRANSFER">Xin điều chuyển nhân sự sang phòng khác</option>
-                  </select>
-                </label>
-                <label>
-                  Phòng ban gửi yêu cầu
-                  <select value={reqForm.requesting_department} onChange={(e) => setReqForm({ ...reqForm, requesting_department: e.target.value, target_department: e.target.value })}>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {reqForm.request_type !== "REQUEST_HIRE" && (
+            <form onSubmit={handleFailoverSubmit}>
+              <div className="modal-body form-stack">
+                <div className="muted">
+                  Chuyển tức thời toàn bộ <b>{failoverProvider.affected_agents_count} nhân sự AI</b> đang dùng <b>{failoverProvider.provider_name}</b> sang hãng dự phòng để Tập đoàn tiếp tục chạy không gián đoạn.
+                </div>
                 <div className="form-row-2">
                   <label>
-                    Nhân sự AI cần bổ nhiệm / điều chuyển
-                    <select value={reqForm.target_agent_id} onChange={(e) => setReqForm({ ...reqForm, target_agent_id: e.target.value })}>
-                      <option value="">— Chọn nhân sự —</option>
-                      {allAgents.map((a) => (
-                        <option key={a.id} value={a.id}>{a.employee_code} — {a.display_name} ({a.department_name})</option>
+                    Hãng AI dự phòng
+                    <select
+                      value={failoverTargetProv}
+                      onChange={(e) => {
+                        const p = e.target.value;
+                        const ms = getModelsForProvider(p);
+                        setFailoverTargetProv(p);
+                        setFailoverTargetModel(ms[0]?.id || "");
+                      }}
+                    >
+                      {providers.filter((p) => p.id !== failoverProvider.provider_id).map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
                       ))}
                     </select>
                   </label>
                   <label>
-                    Phòng ban đích
-                    <select value={reqForm.target_department} onChange={(e) => setReqForm({ ...reqForm, target_department: e.target.value })}>
-                      {departments.map((d) => (
-                        <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                    Model dự phòng
+                    <select value={failoverTargetModel} onChange={(e) => setFailoverTargetModel(e.target.value)}>
+                      {getModelsForProvider(failoverTargetProv).map((m) => (
+                        <option key={m.id} value={m.id}>{m.id}</option>
                       ))}
                     </select>
                   </label>
                 </div>
-              )}
-              <div className="form-row-2">
-                <label>Chức vụ đề xuất <input required placeholder="VD: Chuyên viên SEO & Traffic YouTube" value={reqForm.requested_job_title} onChange={(e) => setReqForm({ ...reqForm, requested_job_title: e.target.value })} /></label>
-                <label>
-                  Cấp bậc đề xuất
-                  <select value={reqForm.requested_level} onChange={(e) => setReqForm({ ...reqForm, requested_level: e.target.value })}>
-                    <option value="C-Level / Director">C-Level / Director</option>
-                    <option value="Manager / Lead">Manager / Lead</option>
-                    <option value="Senior Specialist">Senior Specialist</option>
-                    <option value="Specialist">Specialist</option>
-                  </select>
-                </label>
               </div>
-              <div className="form-row-2">
-                <label>
-                  Hãng AI đề xuất (Google / ChatGPT / Claude / DeepSeek / Muse / Grok...)
-                  <select
-                    value={reqForm.preferred_provider}
-                    onChange={(e) => {
-                      const p = e.target.value;
-                      const ms = getModelsForProvider(p);
-                      setReqForm({ ...reqForm, preferred_provider: p, preferred_model: ms[0]?.id || "" });
-                    }}
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Model đề xuất
-                  <select value={reqForm.preferred_model} onChange={(e) => setReqForm({ ...reqForm, preferred_model: e.target.value })}>
-                    {getModelsForProvider(reqForm.preferred_provider).map((m) => (
-                      <option key={m.id} value={m.id}>{m.id}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label>Lý do / Nhiệm vụ cần bổ sung <textarea rows={3} required value={reqForm.justification} onChange={(e) => setReqForm({ ...reqForm, justification: e.target.value })} /></label>
-              <div className="btn-row">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowReqModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>Gửi Phiếu Sang Phòng Nhân Sự</button>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setFailoverProvider(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Chuyển nóng {failoverProvider.affected_agents_count} nhân sự ngay</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* MODAL: PHÒNG NHÂN SỰ DUYỆT & CẤP MÃ NV / ĐẶT TÊN / BỔ NHIỆM TỪ PHIẾU YÊU CẦU */}
+      {/* POPUP 3: PHÒNG NHÂN SỰ — SỬA HỒ SƠ / ĐẶT TÊN / BỔ NHIỆM / ĐIỀU CHUYỂN */}
+      {editingAgent && (
+        <div className="modal-backdrop" onClick={() => setEditingAgent(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Hồ sơ nhân sự {editingAgent.employee_code}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditingAgent(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleSaveHrEdit}>
+              <div className="modal-body form-stack">
+                <div className="form-row-2">
+                  <label>Tên nhân sự <input required value={editingAgent.display_name} onChange={(e) => setEditingAgent({ ...editingAgent, display_name: e.target.value })} /></label>
+                  <label>Codename <input required value={editingAgent.name} onChange={(e) => setEditingAgent({ ...editingAgent, name: e.target.value })} /></label>
+                </div>
+                <label>Chức vụ <input required value={editingAgent.job_title} onChange={(e) => setEditingAgent({ ...editingAgent, job_title: e.target.value })} /></label>
+                <div className="form-row-2">
+                  <label>
+                    Cấp bậc
+                    <select value={editingAgent.level} onChange={(e) => setEditingAgent({ ...editingAgent, level: e.target.value })}>
+                      <option value="C-Level / Director">C-Level / Director</option>
+                      <option value="Manager / Lead">Manager / Lead</option>
+                      <option value="Senior Specialist">Senior Specialist</option>
+                      <option value="Specialist">Specialist</option>
+                    </select>
+                  </label>
+                  <label>
+                    Phòng ban (Điều chuyển)
+                    <select value={editingAgent.department_id} onChange={(e) => setEditingAgent({ ...editingAgent, department_id: e.target.value })}>
+                      {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Nhà cung cấp AI
+                    <select
+                      value={editingAgent.ai_provider || "google"}
+                      onChange={(e) => {
+                        const p = e.target.value;
+                        const ms = getModelsForProvider(p);
+                        setEditingAgent({ ...editingAgent, ai_provider: p, ai_model: ms[0]?.id || "" });
+                      }}
+                    >
+                      {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Model AI
+                    <select value={editingAgent.ai_model || ""} onChange={(e) => setEditingAgent({ ...editingAgent, ai_model: e.target.value })}>
+                      {getModelsForProvider(editingAgent.ai_provider || "google").map((m) => (
+                        <option key={m.id} value={m.id}>{m.id}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  Trạng thái Action
+                  <select value={editingAgent.work_status} onChange={(e) => setEditingAgent({ ...editingAgent, work_status: e.target.value as WorkStatus })}>
+                    <option value="WORKING">Đang làm việc</option>
+                    <option value="IDLE">Chờ việc</option>
+                    <option value="ON_BREAK">Đang nghỉ</option>
+                    <option value="OFFLINE">Ngoại tuyến</option>
+                    <option value="PAUSED">Tạm dừng</option>
+                  </select>
+                </label>
+                <label>Công việc hiện tại <textarea rows={2} value={editingAgent.current_task} onChange={(e) => setEditingAgent({ ...editingAgent, current_task: e.target.value })} /></label>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setEditingAgent(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu thay đổi</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP 4: PHÒNG NHÂN SỰ CẤP TRỰC TIẾP NHÂN SỰ MỚI */}
+      {showHireModal && (
+        <div className="modal-backdrop" onClick={() => setShowHireModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Phòng Nhân sự — Cấp nhân sự AI mới</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowHireModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleHireSubmit}>
+              <div className="modal-body form-stack">
+                <label>
+                  Phòng tiếp nhận
+                  <select value={hireForm.department_id} onChange={(e) => setHireForm({ ...hireForm, department_id: e.target.value })}>
+                    {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                  </select>
+                </label>
+                <div className="form-row-2">
+                  <label>Tên nhân sự <input required placeholder="VD: Minh Anh" value={hireForm.display_name} onChange={(e) => setHireForm({ ...hireForm, display_name: e.target.value })} /></label>
+                  <label>Codename <input required placeholder="VD: TikTok_Live_Bot" value={hireForm.codename} onChange={(e) => setHireForm({ ...hireForm, codename: e.target.value })} /></label>
+                </div>
+                <label>Chức vụ bổ nhiệm <input required value={hireForm.job_title} onChange={(e) => setHireForm({ ...hireForm, job_title: e.target.value })} /></label>
+                <div className="form-row-2">
+                  <label>
+                    Nhà cung cấp AI
+                    <select value={hireForm.ai_provider} onChange={(e) => { const p = e.target.value; setHireForm({ ...hireForm, ai_provider: p, ai_model: getModelsForProvider(p)[0]?.id || "" }); }}>
+                      {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Model AI
+                    <select value={hireForm.ai_model} onChange={(e) => setHireForm({ ...hireForm, ai_model: e.target.value })}>
+                      {getModelsForProvider(hireForm.ai_provider).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label>Nhiệm vụ ban đầu <textarea rows={2} required value={hireForm.task} onChange={(e) => setHireForm({ ...hireForm, task: e.target.value })} /></label>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowHireModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Cấp mã NV &amp; Tuyển mới</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP 5: PHÒNG BAN GỬI PHIẾU YÊU CẦU NHÂN SỰ */}
+      {showReqModal && (
+        <div className="modal-backdrop" onClick={() => setShowReqModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Gửi phiếu yêu cầu nhân sự sang Phòng Nhân sự</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowReqModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleSubmitRequisition}>
+              <div className="modal-body form-stack">
+                <div className="form-row-2">
+                  <label>
+                    Loại yêu cầu
+                    <select value={reqForm.request_type} onChange={(e) => setReqForm({ ...reqForm, request_type: e.target.value as RequisitionType })}>
+                      <option value="REQUEST_HIRE">Xin cấp nhân sự AI mới</option>
+                      <option value="REQUEST_PROMOTE">Xin bổ nhiệm / đổi Model</option>
+                      <option value="REQUEST_TRANSFER">Xin điều chuyển phòng</option>
+                    </select>
+                  </label>
+                  <label>
+                    Phòng gửi yêu cầu
+                    <select value={reqForm.requesting_department} onChange={(e) => setReqForm({ ...reqForm, requesting_department: e.target.value, target_department: e.target.value })}>
+                      {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label>Chức vụ đề xuất <input required value={reqForm.requested_job_title} onChange={(e) => setReqForm({ ...reqForm, requested_job_title: e.target.value })} /></label>
+                <div className="form-row-2">
+                  <label>
+                    Hãng AI đề xuất
+                    <select value={reqForm.preferred_provider} onChange={(e) => { const p = e.target.value; setReqForm({ ...reqForm, preferred_provider: p, preferred_model: getModelsForProvider(p)[0]?.id || "" }); }}>
+                      {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Model đề xuất
+                    <select value={reqForm.preferred_model} onChange={(e) => setReqForm({ ...reqForm, preferred_model: e.target.value })}>
+                      {getModelsForProvider(reqForm.preferred_provider).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label>Lý do / Nhiệm vụ <textarea rows={3} required value={reqForm.justification} onChange={(e) => setReqForm({ ...reqForm, justification: e.target.value })} /></label>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowReqModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Gửi sang Phòng Nhân sự</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP 6: PHÒNG NHÂN SỰ DUYỆT & CẤP PHÁT THEO PHIẾU */}
       {fulfillingReq && (
-        <div className="modal">
-          <div className="modal-card">
-            <div className="card-head">
-              <h2>✓ Phòng Nhân Sự Cấp Phát Theo Phiếu {fulfillingReq.req_id}</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setFulfillingReq(null)}>✕</button>
+        <div className="modal-backdrop" onClick={() => setFulfillingReq(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Cấp phát nhân sự cho phiếu {fulfillingReq.req_id}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setFulfillingReq(null)}><X size={16} /></button>
             </div>
-            <div className="item-box">
-              <b>Phòng yêu cầu:</b> {fulfillingReq.requesting_department} · <b>Loại:</b> {fulfillingReq.request_type}<br />
-              <span className="muted">{fulfillingReq.justification}</span>
-            </div>
-            <form
-              className="form-stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleProcessRequisition(fulfillingReq.req_id, "FULFILL");
-              }}
-            >
-              <div className="form-row-2">
-                <label>Đặt tên nhân sự chính thức <input required placeholder="VD: Thiên Ân" value={fulfillForm.display_name} onChange={(e) => setFulfillForm({ ...fulfillForm, display_name: e.target.value })} /></label>
-                <label>Codename kỹ thuật <input required value={fulfillForm.codename} onChange={(e) => setFulfillForm({ ...fulfillForm, codename: e.target.value })} /></label>
+            <form onSubmit={(e) => { e.preventDefault(); handleProcessRequisition(fulfillingReq.req_id, "FULFILL"); }}>
+              <div className="modal-body form-stack">
+                <div className="muted">Phòng yêu cầu: <b>{fulfillingReq.requesting_department}</b> — {fulfillingReq.justification}</div>
+                <div className="form-row-2">
+                  <label>Đặt tên nhân sự <input required placeholder="VD: Thiên Ân" value={fulfillForm.display_name} onChange={(e) => setFulfillForm({ ...fulfillForm, display_name: e.target.value })} /></label>
+                  <label>Codename <input required value={fulfillForm.codename} onChange={(e) => setFulfillForm({ ...fulfillForm, codename: e.target.value })} /></label>
+                </div>
+                <div className="form-row-2">
+                  <label>Chức vụ bổ nhiệm <input required value={fulfillForm.job_title} onChange={(e) => setFulfillForm({ ...fulfillForm, job_title: e.target.value })} /></label>
+                  <label>
+                    Cấp bậc
+                    <select value={fulfillForm.level} onChange={(e) => setFulfillForm({ ...fulfillForm, level: e.target.value })}>
+                      <option value="C-Level / Director">C-Level / Director</option>
+                      <option value="Manager / Lead">Manager / Lead</option>
+                      <option value="Senior Specialist">Senior Specialist</option>
+                      <option value="Specialist">Specialist</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Gán hãng AI
+                    <select value={fulfillForm.ai_provider} onChange={(e) => { const p = e.target.value; setFulfillForm({ ...fulfillForm, ai_provider: p, ai_model: getModelsForProvider(p)[0]?.id || "" }); }}>
+                      {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Gán Model AI
+                    <select value={fulfillForm.ai_model} onChange={(e) => setFulfillForm({ ...fulfillForm, ai_model: e.target.value })}>
+                      {getModelsForProvider(fulfillForm.ai_provider).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label>Ghi chú quyết định <input value={fulfillForm.hr_note} onChange={(e) => setFulfillForm({ ...fulfillForm, hr_note: e.target.value })} /></label>
               </div>
-              <div className="form-row-2">
-                <label>Bổ nhiệm chức vụ <input required value={fulfillForm.job_title} onChange={(e) => setFulfillForm({ ...fulfillForm, job_title: e.target.value })} /></label>
-                <label>
-                  Cấp bậc
-                  <select value={fulfillForm.level} onChange={(e) => setFulfillForm({ ...fulfillForm, level: e.target.value })}>
-                    <option value="C-Level / Director">C-Level / Director</option>
-                    <option value="Manager / Lead">Manager / Lead</option>
-                    <option value="Senior Specialist">Senior Specialist</option>
-                    <option value="Specialist">Specialist</option>
-                  </select>
-                </label>
-              </div>
-              <div className="form-row-2">
-                <label>
-                  Gán Nhà cung cấp AI
-                  <select
-                    value={fulfillForm.ai_provider}
-                    onChange={(e) => {
-                      const p = e.target.value;
-                      const ms = getModelsForProvider(p);
-                      setFulfillForm({ ...fulfillForm, ai_provider: p, ai_model: ms[0]?.id || "" });
-                    }}
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Gán Model AI
-                  <select value={fulfillForm.ai_model} onChange={(e) => setFulfillForm({ ...fulfillForm, ai_model: e.target.value })}>
-                    {getModelsForProvider(fulfillForm.ai_provider).map((m) => (
-                      <option key={m.id} value={m.id}>{m.id}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="form-row-2">
-                <label>
-                  Phòng bàn giao
-                  <select value={fulfillForm.target_department_id} onChange={(e) => setFulfillForm({ ...fulfillForm, target_department_id: e.target.value })}>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Trạng thái Action ban đầu
-                  <select value={fulfillForm.work_status} onChange={(e) => setFulfillForm({ ...fulfillForm, work_status: e.target.value as WorkStatus })}>
-                    <option value="WORKING">🟢 Đang làm việc</option>
-                    <option value="IDLE">🟡 Chờ việc</option>
-                    <option value="ON_BREAK">🟣 Đang nghỉ</option>
-                  </select>
-                </label>
-              </div>
-              <label>Ghi chú quyết định bổ nhiệm <input value={fulfillForm.hr_note} onChange={(e) => setFulfillForm({ ...fulfillForm, hr_note: e.target.value })} placeholder="VD: Đã duyệt cấp mã NV-AI mới & bàn giao về phòng" /></label>
-              <div className="btn-row">
+              <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setFulfillingReq(null)}>Hủy</button>
-                <button type="submit" className="btn btn-success" disabled={busy}>✓ Cấp Mã NV, Bổ Nhiệm &amp; Đẩy MySQL</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Cấp mã NV &amp; Bàn giao</button>
               </div>
             </form>
           </div>
