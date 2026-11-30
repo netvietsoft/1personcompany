@@ -1,18 +1,28 @@
 import { NextResponse } from "next/server";
-import { checkChairmanPin } from "@/lib/corp-service";
-import { updateAgentTaskAction } from "@/lib/work-service";
+import { checkChairmanPin, getSystemControlState } from "@/lib/corp-service";
+import { deleteAgentTask, updateAgentTaskAction } from "@/lib/work-service";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(req: Request, context: { params: Promise<{ taskId: string }> }) {
   const auth = checkChairmanPin(req.headers);
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    return NextResponse.json({ ok: false, error: `Hệ thống đang Dừng khẩn: ${sysCtrl.reason}` }, { status: 423 });
+  }
 
   try {
     const { taskId } = await context.params;
     const body = await req.json();
     const res = await updateAgentTaskAction(taskId, {
       action_mode: body.action_mode,
+      title: body.title,
+      description: body.description,
+      task_type: body.task_type,
+      schedule_label: body.schedule_label,
+      priority: body.priority,
+      deadline: body.deadline,
       status: body.status,
       progress_pct: body.progress_pct,
       issue_reason: body.issue_reason,
@@ -23,6 +33,23 @@ export async function PATCH(req: Request, context: { params: Promise<{ taskId: s
       output_summary: body.output_summary,
       executed_model: body.executed_model,
     });
+    return NextResponse.json({ ok: true, ...res });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: Request, context: { params: Promise<{ taskId: string }> }) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    return NextResponse.json({ ok: false, error: `Hệ thống đang Dừng khẩn: ${sysCtrl.reason}` }, { status: 423 });
+  }
+
+  try {
+    const { taskId } = await context.params;
+    const res = await deleteAgentTask(taskId);
     return NextResponse.json({ ok: true, ...res });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });

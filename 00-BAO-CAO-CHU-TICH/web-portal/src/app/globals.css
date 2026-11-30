@@ -2048,6 +2048,18 @@ textarea:focus {
   color: #ffffff;
 }
 
+.bulletin-board .btn-danger {
+  background: rgba(220, 38, 38, 0.28);
+  color: #ffffff;
+  border-color: rgba(252, 165, 165, 0.72);
+}
+
+.bulletin-board .btn-danger:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #fca5a5;
+}
+
 .bulletin-board .filter-bar select,
 .bulletin-board .filter-bar input {
   background: rgba(0, 0, 0, 0.24);

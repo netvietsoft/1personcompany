@@ -10,11 +10,12 @@ import {
   ClipboardList,
   Clock,
   FileText,
+  Pencil,
   Play,
   Plus,
   Repeat,
   ShieldAlert,
-  SlidersHorizontal,
+  Trash2,
   UserCheck,
   Users,
   Wrench,
@@ -101,9 +102,11 @@ export default function WorkDelegationPanel({
 
   // Popups
   const [showChairmanReqModal, setShowChairmanReqModal] = useState(false);
+  const [editingChairmanReq, setEditingChairmanReq] = useState<ChairmanRequest | null>(null);
   const [showCeoAssignModal, setShowCeoAssignModal] = useState(false);
   const [editingCeoAsg, setEditingCeoAsg] = useState<CeoAssignment | null>(null);
   const [showAgentTaskModal, setShowAgentTaskModal] = useState(false);
+  const [editingAgentTask, setEditingAgentTask] = useState<AgentTask | null>(null);
   const [statusModalTask, setStatusModalTask] = useState<AgentTask | null>(null);
   const [directorModalTask, setDirectorModalTask] = useState<AgentTask | null>(null);
 
@@ -198,9 +201,11 @@ export default function WorkDelegationPanel({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setShowChairmanReqModal(false);
+      setEditingChairmanReq(null);
       setShowCeoAssignModal(false);
       setEditingCeoAsg(null);
       setShowAgentTaskModal(false);
+      setEditingAgentTask(null);
       setStatusModalTask(null);
       setDirectorModalTask(null);
     };
@@ -391,6 +396,66 @@ export default function WorkDelegationPanel({
     }
   };
 
+  const handleSaveChairmanReqEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingChairmanReq) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/ceo", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "chairman_request",
+          request_id: editingChairmanReq.request_id,
+          title: editingChairmanReq.title,
+          description: editingChairmanReq.description,
+          priority: editingChairmanReq.priority,
+          deadline: editingChairmanReq.deadline,
+          status: editingChairmanReq.status,
+          progress_pct: editingChairmanReq.progress_pct,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(`Đã lưu chỉnh sửa yêu cầu ${editingChairmanReq.request_id}.`);
+      setEditingChairmanReq(null);
+      await loadCeoBoard();
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi sửa yêu cầu Chủ tịch", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteChairmanReq = async (reqItem: ChairmanRequest) => {
+    const linkedCount = ceoAssignments.filter((a) => a.chairman_request_id === reqItem.request_id).length;
+    const msg =
+      linkedCount > 0
+        ? `Xác nhận XÓA yêu cầu "${reqItem.request_id} — ${reqItem.title}"?\nThao tác này sẽ xóa kèm ${linkedCount} đầu việc CEO & tác vụ Agent liên kết của yêu cầu này.`
+        : `Xác nhận XÓA yêu cầu "${reqItem.request_id} — ${reqItem.title}" khỏi bảng tin?`;
+    if (typeof window !== "undefined" && !window.confirm(msg)) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/ceo", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "chairman_request", request_id: reqItem.request_id, cascade: true }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(
+        `Đã xóa yêu cầu ${reqItem.request_id}` +
+          (res.deleted_assignments?.length ? ` (kèm ${res.deleted_assignments.length} đầu việc phòng, ${res.deleted_tasks?.length || 0} việc Agent).` : ".")
+      );
+      await loadCeoBoard();
+      await loadDeptBoard(selectedDeptId);
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa yêu cầu Chủ tịch", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCeoAssignmentEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCeoAsg) return;
@@ -400,7 +465,12 @@ export default function WorkDelegationPanel({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          kind: "ceo_assignment",
           assignment_id: editingCeoAsg.assignment_id,
+          title: editingCeoAsg.title,
+          description: editingCeoAsg.description,
+          department_id: editingCeoAsg.department_id,
+          priority: editingCeoAsg.priority,
           progress_pct: editingCeoAsg.progress_pct,
           status: editingCeoAsg.status,
           deadline: editingCeoAsg.deadline,
@@ -408,12 +478,92 @@ export default function WorkDelegationPanel({
         }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      onNotify(`Đã cập nhật tiến độ ${editingCeoAsg.assignment_id} (${editingCeoAsg.progress_pct}%).`);
+      onNotify(`Đã lưu chỉnh sửa đầu việc ${editingCeoAsg.assignment_id} (${editingCeoAsg.progress_pct}%).`);
       setEditingCeoAsg(null);
       await loadCeoBoard();
       await onDataChanged();
     } catch (err: any) {
       onNotify(err?.message || "Lỗi cập nhật đầu việc CEO", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCeoAsg = async (asg: CeoAssignment) => {
+    const msg = `Xác nhận XÓA đầu việc CEO "${asg.assignment_id} — ${asg.title}" (${asg.department_name})?\nCác tác vụ Agent con trực thuộc đầu việc này cũng sẽ được gỡ bỏ khỏi bảng tin.`;
+    if (typeof window !== "undefined" && !window.confirm(msg)) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/ceo", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "ceo_assignment", assignment_id: asg.assignment_id, cascade: true }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(
+        `Đã xóa đầu việc ${asg.assignment_id}` +
+          (res.deleted_tasks?.length ? ` (kèm ${res.deleted_tasks.length} nhiệm vụ Agent con).` : ".")
+      );
+      await loadCeoBoard();
+      await loadDeptBoard(selectedDeptId);
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa đầu việc CEO", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveAgentTaskEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAgentTask) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/work/tasks/${encodeURIComponent(editingAgentTask.task_id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action_mode: "EDIT_DETAILS",
+          title: editingAgentTask.title,
+          description: editingAgentTask.description,
+          new_agent_id: editingAgentTask.agent_id,
+          task_type: editingAgentTask.task_type,
+          schedule_label: editingAgentTask.schedule_label,
+          priority: editingAgentTask.priority,
+          deadline: editingAgentTask.deadline,
+          progress_pct: editingAgentTask.progress_pct,
+          status: editingAgentTask.status,
+          issue_reason: editingAgentTask.issue_reason,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(`Đã lưu chỉnh sửa nhiệm vụ ${editingAgentTask.task_id}.`);
+      setEditingAgentTask(null);
+      await loadDeptBoard(selectedDeptId);
+      await loadCeoBoard();
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi sửa nhiệm vụ Agent", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAgentTask = async (t: AgentTask) => {
+    const msg = `Xác nhận XÓA nhiệm vụ "${t.task_id} — ${t.title}" của Agent ${t.agent_display_name}?`;
+    if (typeof window !== "undefined" && !window.confirm(msg)) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/work/tasks/${encodeURIComponent(t.task_id)}`, {
+        method: "DELETE",
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(`Đã xóa nhiệm vụ ${t.task_id} khỏi bảng tin ${deptName}.`);
+      await loadDeptBoard(selectedDeptId);
+      await loadCeoBoard();
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa nhiệm vụ Agent", true);
     } finally {
       setBusy(false);
     }
@@ -670,6 +820,11 @@ export default function WorkDelegationPanel({
             </div>
 
             <div className="list-stack">
+              {chairmanReqs.length === 0 && (
+                <div className="muted" style={{ padding: "8px 0" }}>
+                  Chưa có yêu cầu nào trên bảng tin. Nhấn &ldquo;Đưa yêu cầu mới&rdquo; để giao xuống Phòng CEO.
+                </div>
+              )}
               {chairmanReqs.map((r) => {
                 const pr = PRIORITY_META[r.priority] || PRIORITY_META.MEDIUM;
                 const linkedCount = ceoAssignments.filter((a) => a.chairman_request_id === r.request_id).length;
@@ -684,6 +839,24 @@ export default function WorkDelegationPanel({
                         <span className="pill">
                           <CalendarClock size={12} /> Hạn: {r.deadline}
                         </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy}
+                          onClick={() => setEditingChairmanReq({ ...r })}
+                          title="Sửa yêu cầu Chủ tịch"
+                        >
+                          <Pencil size={12} /> Sửa
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busy}
+                          onClick={() => handleDeleteChairmanReq(r)}
+                          title="Xóa yêu cầu Chủ tịch"
+                        >
+                          <Trash2 size={12} /> Xóa
+                        </button>
                       </div>
                     </div>
                     {r.description && <div className="muted">{r.description}</div>}
@@ -730,6 +903,13 @@ export default function WorkDelegationPanel({
                   </tr>
                 </thead>
                 <tbody>
+                  {ceoAssignments.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="muted" style={{ textAlign: "center", padding: "18px 8px" }}>
+                        Chưa có đầu việc CEO nào trên bảng tin. Nhấn &ldquo;Giao việc cho đơn vị&rdquo; để phân công mới.
+                      </td>
+                    </tr>
+                  )}
                   {ceoAssignments.map((a) => {
                     const st = CEO_STATUS_META[a.status] || CEO_STATUS_META.IN_PROGRESS;
                     const deptIssues = issuesByDept[a.department_id] || 0;
@@ -783,8 +963,11 @@ export default function WorkDelegationPanel({
                             <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
                               CEO gọi Agent
                             </button>
-                            <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
-                              <SlidersHorizontal size={12} /> Cập nhật
+                            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setEditingCeoAsg({ ...a })}>
+                              <Pencil size={12} /> Sửa
+                            </button>
+                            <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => handleDeleteCeoAsg(a)}>
+                              <Trash2 size={12} /> Xóa
                             </button>
                             <button className="btn btn-ghost btn-sm" onClick={() => jumpToDeptBoard(a.department_id, deptIssues > 0)}>
                               Xem phòng <ArrowUpRight size={13} />
@@ -855,8 +1038,11 @@ export default function WorkDelegationPanel({
                       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
                         CEO gọi phân công Agent
                       </button>
-                      <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
-                        <SlidersHorizontal size={13} /> Cập nhật
+                      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setEditingCeoAsg({ ...a })}>
+                        <Pencil size={13} /> Sửa
+                      </button>
+                      <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => handleDeleteCeoAsg(a)}>
+                        <Trash2 size={13} /> Xóa
                       </button>
                       <button
                         className="btn btn-sm btn-secondary"
@@ -1123,14 +1309,20 @@ export default function WorkDelegationPanel({
                                     <Play size={12} /> Chạy ngay
                                   </button>
                                 )}
+                                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setEditingAgentTask({ ...t })}>
+                                  <Pencil size={12} /> Sửa
+                                </button>
                                 <button className="btn btn-secondary btn-sm" onClick={() => openStatusModal(t)}>
-                                  Cập nhật / Báo lỗi
+                                  Trạng thái / Báo lỗi
                                 </button>
                                 {(issue || t.status === "ESCALATED_TO_CEO") && (
                                   <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
                                     Giám đốc xử lý
                                   </button>
                                 )}
+                                <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => handleDeleteAgentTask(t)}>
+                                  <Trash2 size={12} /> Xóa
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1209,14 +1401,20 @@ export default function WorkDelegationPanel({
                               <Play size={13} /> Chạy ngay
                             </button>
                           )}
+                          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setEditingAgentTask({ ...t })}>
+                            <Pencil size={13} /> Sửa
+                          </button>
                           <button className="btn btn-secondary btn-sm" onClick={() => openStatusModal(t)}>
-                            Cập nhật / Báo lỗi
+                            Trạng thái / Báo lỗi
                           </button>
                           {(issue || t.status === "ESCALATED_TO_CEO") && (
                             <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
                               <Wrench size={13} /> Giám đốc xử lý
                             </button>
                           )}
+                          <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => handleDeleteAgentTask(t)}>
+                            <Trash2 size={13} /> Xóa
+                          </button>
                         </div>
                       </div>
                     );
@@ -1312,6 +1510,88 @@ export default function WorkDelegationPanel({
         </div>
       )}
 
+      {/* POPUP A2: SỬA YÊU CẦU CHỦ TỊCH */}
+      {editingChairmanReq && (
+        <div className="modal-backdrop" onClick={() => setEditingChairmanReq(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Sửa yêu cầu {editingChairmanReq.request_id}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditingChairmanReq(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleSaveChairmanReqEdit}>
+              <div className="modal-body form-stack">
+                <label>
+                  Tiêu đề yêu cầu chiến lược
+                  <input
+                    required
+                    value={editingChairmanReq.title}
+                    onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Chi tiết yêu cầu &amp; Kết quả kỳ vọng
+                  <textarea
+                    rows={3}
+                    value={editingChairmanReq.description}
+                    onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, description: e.target.value })}
+                  />
+                </label>
+                <div className="form-row-2">
+                  <label>
+                    Mức độ ưu tiên
+                    <select
+                      value={editingChairmanReq.priority}
+                      onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, priority: e.target.value as any })}
+                    >
+                      <option value="URGENT">Khẩn cấp</option>
+                      <option value="HIGH">Cao</option>
+                      <option value="MEDIUM">Trung bình</option>
+                      <option value="LOW">Thấp</option>
+                    </select>
+                  </label>
+                  <label>
+                    Deadline tổng
+                    <input
+                      value={editingChairmanReq.deadline}
+                      onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, deadline: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Trạng thái
+                    <select
+                      value={editingChairmanReq.status}
+                      onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, status: e.target.value as any })}
+                    >
+                      <option value="OPEN">Mở mới</option>
+                      <option value="IN_PROGRESS">Đang triển khai</option>
+                      <option value="COMPLETED">Hoàn thành</option>
+                      <option value="DELAYED">Chậm tiến độ</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tiến độ tổng ({editingChairmanReq.progress_pct}%)
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={editingChairmanReq.progress_pct}
+                      onChange={(e) => setEditingChairmanReq({ ...editingChairmanReq, progress_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setEditingChairmanReq(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu thay đổi</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* POPUP B: CEO GIAO VIỆC XUỐNG PHÒNG BAN */}
       {showCeoAssignModal && (
         <div className="modal-backdrop" onClick={() => setShowCeoAssignModal(false)}>
@@ -1372,18 +1652,79 @@ export default function WorkDelegationPanel({
         </div>
       )}
 
-      {/* POPUP C: CEO CẬP NHẬT TIẾN ĐỘ & DEADLINE ĐƠN VỊ */}
+      {/* POPUP C: SỬA ĐẦU VIỆC CEO PHÂN CÔNG XUỐNG ĐƠN VỊ */}
       {editingCeoAsg && (
         <div className="modal-backdrop" onClick={() => setEditingCeoAsg(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Cập nhật tiến độ {editingCeoAsg.assignment_id}</h2>
+              <h2>Sửa đầu việc {editingCeoAsg.assignment_id}</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditingCeoAsg(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveCeoAssignmentEdit}>
               <div className="modal-body form-stack">
-                <div className="muted"><b>{editingCeoAsg.department_name}</b> — {editingCeoAsg.title}</div>
+                <label>
+                  Phòng ban / Đơn vị phụ trách
+                  <select
+                    value={editingCeoAsg.department_id}
+                    onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, department_id: e.target.value })}
+                  >
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Tên đầu việc
+                  <input
+                    required
+                    value={editingCeoAsg.title}
+                    onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Nội dung yêu cầu &amp; Tiêu chuẩn bàn giao
+                  <textarea
+                    rows={3}
+                    value={editingCeoAsg.description}
+                    onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, description: e.target.value })}
+                  />
+                </label>
                 <div className="form-row-2">
+                  <label>
+                    Mức ưu tiên
+                    <select
+                      value={editingCeoAsg.priority}
+                      onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, priority: e.target.value as any })}
+                    >
+                      <option value="URGENT">Khẩn cấp</option>
+                      <option value="HIGH">Cao</option>
+                      <option value="MEDIUM">Trung bình</option>
+                      <option value="LOW">Thấp</option>
+                    </select>
+                  </label>
+                  <label>
+                    Deadline
+                    <input
+                      value={editingCeoAsg.deadline}
+                      onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, deadline: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Tình trạng đơn vị
+                    <select
+                      value={editingCeoAsg.status}
+                      onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, status: e.target.value as CeoAssignmentStatus })}
+                    >
+                      <option value="NOT_STARTED">Chưa bắt đầu</option>
+                      <option value="IN_PROGRESS">Đang thực hiện</option>
+                      <option value="COMPLETED">Hoàn thành</option>
+                      <option value="DELAYED">Chậm tiến độ</option>
+                      <option value="BLOCKED_ISSUE">Có sự cố chặn</option>
+                      <option value="ESCALATED_TO_CHAIRMAN">Đã báo Chủ tịch</option>
+                    </select>
+                  </label>
                   <label>
                     Tiến độ hoàn thành ({editingCeoAsg.progress_pct}%)
                     <input
@@ -1395,32 +1736,11 @@ export default function WorkDelegationPanel({
                       onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, progress_pct: Number(e.target.value) })}
                     />
                   </label>
-                  <label>
-                    Deadline
-                    <input
-                      value={editingCeoAsg.deadline}
-                      onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, deadline: e.target.value })}
-                    />
-                  </label>
                 </div>
-                <label>
-                  Tình trạng đơn vị
-                  <select
-                    value={editingCeoAsg.status}
-                    onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, status: e.target.value as CeoAssignmentStatus })}
-                  >
-                    <option value="NOT_STARTED">Chưa bắt đầu</option>
-                    <option value="IN_PROGRESS">Đang thực hiện</option>
-                    <option value="COMPLETED">Hoàn thành</option>
-                    <option value="DELAYED">Chậm tiến độ</option>
-                    <option value="BLOCKED_ISSUE">Có sự cố chặn</option>
-                    <option value="ESCALATED_TO_CHAIRMAN">Đã báo Chủ tịch</option>
-                  </select>
-                </label>
                 <label>
                   Ghi chú điều phối / Sự cố
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={editingCeoAsg.escalation_note}
                     onChange={(e) => setEditingCeoAsg({ ...editingCeoAsg, escalation_note: e.target.value })}
                   />
@@ -1428,7 +1748,7 @@ export default function WorkDelegationPanel({
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingCeoAsg(null)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu tiến độ</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu thay đổi</button>
               </div>
             </form>
           </div>
@@ -1513,6 +1833,136 @@ export default function WorkDelegationPanel({
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setShowAgentTaskModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary" disabled={busy}>Giao việc cho Agent</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP D2: SỬA CHI TIẾT NHIỆM VỤ AGENT */}
+      {editingAgentTask && (
+        <div className="modal-backdrop" onClick={() => setEditingAgentTask(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Sửa nhiệm vụ {editingAgentTask.task_id}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditingAgentTask(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleSaveAgentTaskEdit}>
+              <div className="modal-body form-stack">
+                <label>
+                  Agent phụ trách
+                  <select
+                    value={editingAgentTask.agent_id}
+                    onChange={(e) => setEditingAgentTask({ ...editingAgentTask, agent_id: e.target.value })}
+                  >
+                    {deptAgents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.employee_code} — {a.display_name} ({a.job_title})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Tên nhiệm vụ
+                  <input
+                    required
+                    value={editingAgentTask.title}
+                    onChange={(e) => setEditingAgentTask({ ...editingAgentTask, title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Hướng dẫn &amp; Kết quả đầu ra
+                  <textarea
+                    rows={3}
+                    value={editingAgentTask.description}
+                    onChange={(e) => setEditingAgentTask({ ...editingAgentTask, description: e.target.value })}
+                  />
+                </label>
+                <div className="form-row-2">
+                  <label>
+                    Loại công việc
+                    <select
+                      value={editingAgentTask.task_type}
+                      onChange={(e) =>
+                        setEditingAgentTask({
+                          ...editingAgentTask,
+                          task_type: e.target.value as TaskFrequency,
+                        })
+                      }
+                    >
+                      <option value="ONE_TIME">Việc 1 lần (One-time)</option>
+                      <option value="DAILY_RECURRING">Việc lặp lại hằng ngày (Daily)</option>
+                    </select>
+                  </label>
+                  <label>
+                    Lịch thực hiện
+                    <input
+                      value={editingAgentTask.schedule_label}
+                      onChange={(e) => setEditingAgentTask({ ...editingAgentTask, schedule_label: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Mức ưu tiên
+                    <select
+                      value={editingAgentTask.priority}
+                      onChange={(e) => setEditingAgentTask({ ...editingAgentTask, priority: e.target.value as any })}
+                    >
+                      <option value="URGENT">Khẩn cấp</option>
+                      <option value="HIGH">Cao</option>
+                      <option value="MEDIUM">Trung bình</option>
+                      <option value="LOW">Thấp</option>
+                    </select>
+                  </label>
+                  <label>
+                    Deadline
+                    <input
+                      value={editingAgentTask.deadline}
+                      onChange={(e) => setEditingAgentTask({ ...editingAgentTask, deadline: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="form-row-2">
+                  <label>
+                    Trạng thái
+                    <select
+                      value={editingAgentTask.status}
+                      onChange={(e) => {
+                        const next = e.target.value as AgentTaskStatus;
+                        setEditingAgentTask({
+                          ...editingAgentTask,
+                          status: next,
+                          progress_pct: next === "COMPLETED" ? 100 : editingAgentTask.progress_pct,
+                        });
+                      }}
+                    >
+                      <option value="TODO">Chờ thực hiện</option>
+                      <option value="IN_PROGRESS">Đang làm</option>
+                      <option value="COMPLETED">Đã xử lý xong</option>
+                      <option value="DELAYED">Chậm tiến độ</option>
+                      <option value="AGENT_ERROR">Agent bị lỗi</option>
+                      <option value="CANNOT_HANDLE">Không làm được</option>
+                      <option value="DIRECTOR_RESOLVED">Giám đốc đã xử lý</option>
+                      <option value="ESCALATED_TO_CEO">Đã đẩy cấp trên</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tiến độ ({editingAgentTask.progress_pct}%)
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={editingAgentTask.progress_pct}
+                      onChange={(e) => setEditingAgentTask({ ...editingAgentTask, progress_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setEditingAgentTask(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu thay đổi</button>
               </div>
             </form>
           </div>

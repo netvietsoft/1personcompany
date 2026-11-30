@@ -708,6 +708,92 @@ export function getAllIssuesAcrossCorporation(): AgentTask[] {
   return issues;
 }
 
+function nextSequenceId(prefix: string, existingIds: string[]): string {
+  let maxNum = 0;
+  for (const id of existingIds) {
+    if (!id || !id.startsWith(prefix)) continue;
+    const tail = id.slice(prefix.length);
+    const n = parseInt(tail, 10);
+    if (Number.isFinite(n) && n > maxNum) maxNum = n;
+  }
+  return `${prefix}${String(maxNum + 1).padStart(3, "0")}`;
+}
+
+function recalculateParentRequestInBoard(board: CeoBoardStore, requestId: string | null | undefined): void {
+  if (!requestId) return;
+  const reqIdx = board.chairman_requests.findIndex((r) => r.request_id === requestId);
+  if (reqIdx === -1) return;
+  const linked = board.ceo_assignments.filter((a) => a.chairman_request_id === requestId);
+  if (linked.length === 0) return;
+  const avg = Math.round(linked.reduce((acc, x) => acc + (x.progress_pct || 0), 0) / linked.length);
+  board.chairman_requests[reqIdx].progress_pct = avg;
+  if (avg >= 100) board.chairman_requests[reqIdx].status = "COMPLETED";
+  else if (linked.some((x) => x.status === "DELAYED" || x.status === "BLOCKED_ISSUE" || x.status === "ESCALATED_TO_CHAIRMAN")) {
+    board.chairman_requests[reqIdx].status = "DELAYED";
+  } else {
+    board.chairman_requests[reqIdx].status = "IN_PROGRESS";
+  }
+}
+
+function recalculateParentAssignmentFromTasks(ceoAssignmentId: string | null | undefined): void {
+  if (!ceoAssignmentId) return;
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const asgIdx = board.ceo_assignments.findIndex((a) => a.assignment_id === ceoAssignmentId);
+  if (asgIdx === -1) return;
+  const cfg = getCompanyConfig();
+  const linkedTasks: AgentTask[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const p = getDeptTasksPath(d.path);
+    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+    for (const t of s.tasks || []) {
+      if (t.ceo_assignment_id === ceoAssignmentId) linkedTasks.push(t);
+    }
+  }
+  if (linkedTasks.length > 0) {
+    const avg = Math.round(linkedTasks.reduce((acc, t) => acc + (t.progress_pct || 0), 0) / linkedTasks.length);
+    board.ceo_assignments[asgIdx].progress_pct = avg;
+    if (avg >= 100) board.ceo_assignments[asgIdx].status = "COMPLETED";
+    else if (linkedTasks.some((t) => t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE")) {
+      board.ceo_assignments[asgIdx].status = "BLOCKED_ISSUE";
+    } else if (linkedTasks.some((t) => t.status === "DELAYED")) {
+      board.ceo_assignments[asgIdx].status = "DELAYED";
+    } else {
+      board.ceo_assignments[asgIdx].status = "IN_PROGRESS";
+    }
+    board.ceo_assignments[asgIdx].updated_at = nowStr();
+    recalculateParentRequestInBoard(board, board.ceo_assignments[asgIdx].chairman_request_id);
+    writeJsonSafe(ceoPath, board);
+  }
+}
+
+async function deleteWorkRowsFromMySql(opts: {
+  requestIds?: string[];
+  assignmentIds?: string[];
+  taskIds?: string[];
+}): Promise<void> {
+  const dbStatus = await probeMySql();
+  if (!dbStatus.connected) return;
+  try {
+    const pool = getPool();
+    for (const tid of opts.taskIds || []) {
+      await pool.execute(`DELETE FROM agent_tasks WHERE task_id = ?`, [tid]);
+    }
+    for (const aid of opts.assignmentIds || []) {
+      await pool.execute(`DELETE FROM ceo_assignments WHERE assignment_id = ?`, [aid]);
+    }
+    for (const rid of opts.requestIds || []) {
+      await pool.execute(`DELETE FROM chairman_requests WHERE request_id = ?`, [rid]);
+    }
+  } catch {
+    // Non-fatal when tables haven't run db:init yet
+  }
+}
+
 export async function createChairmanRequest(payload: {
   title: string;
   description: string;
@@ -733,7 +819,7 @@ export async function createChairmanRequest(payload: {
     ceo_assignments: [],
   });
   const now = nowStr();
-  const reqId = `CH-REQ-${String(board.chairman_requests.length + 1).padStart(3, "0")}`;
+  const reqId = nextSequenceId("CH-REQ-", board.chairman_requests.map((r) => r.request_id));
   const reqObj: ChairmanRequest = {
     request_id: reqId,
     title: payload.title.trim(),
@@ -780,7 +866,7 @@ export async function createChairmanRequest(payload: {
       : `[Hàng đợi QUEUED · Model dự kiến: ${plannedModelStr} — ${res?.runtime_note || "chờ worker nhận việc"}]`;
 
     const asg: CeoAssignment = {
-      assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
+      assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
       chairman_request_id: reqId,
       department_id: dept.id,
       department_name: dept.name,
@@ -805,7 +891,7 @@ export async function createChairmanRequest(payload: {
       const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
       const runId = `RUN-${Date.now().toString(36).toUpperCase()}-${dept.code}`;
       const task: AgentTask = {
-        task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+        task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
         ceo_assignment_id: asg.assignment_id,
         department_id: dept.id,
         department_name: dept.name,
@@ -898,7 +984,7 @@ export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promis
 
   picked.forEach((ag, idx) => {
     const t: AgentTask = {
-      task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+      task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
       ceo_assignment_id: asg.assignment_id,
       department_id: dept.id,
       department_name: dept.name,
@@ -929,6 +1015,117 @@ export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promis
   return { assignment: asg, tasks_created: created, runtime_label: runtimeLabel };
 }
 
+export async function updateChairmanRequest(
+  requestId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+    deadline?: string;
+    status?: "OPEN" | "IN_PROGRESS" | "COMPLETED" | "DELAYED";
+    progress_pct?: number;
+  }
+): Promise<ChairmanRequest> {
+  seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const idx = board.chairman_requests.findIndex((r) => r.request_id === requestId);
+  if (idx === -1) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
+
+  const item = { ...board.chairman_requests[idx] };
+  if (payload.title !== undefined && payload.title.trim()) item.title = payload.title.trim();
+  if (payload.description !== undefined) item.description = payload.description.trim();
+  if (payload.priority) item.priority = payload.priority;
+  if (payload.deadline !== undefined) item.deadline = payload.deadline.trim();
+  if (payload.progress_pct !== undefined) {
+    item.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+  }
+  if (payload.status) item.status = payload.status;
+  if (item.progress_pct === 100 && !payload.status) item.status = "COMPLETED";
+
+  board.chairman_requests[idx] = item;
+  writeJsonSafe(ceoPath, board);
+  await syncWorkTablesToMySql();
+  return item;
+}
+
+export async function deleteChairmanRequest(
+  requestId: string,
+  cascade = true
+): Promise<{ deleted_request_id: string; deleted_assignments: string[]; deleted_tasks: string[] }> {
+  seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const exists = board.chairman_requests.some((r) => r.request_id === requestId);
+  if (!exists) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
+
+  board.chairman_requests = board.chairman_requests.filter((r) => r.request_id !== requestId);
+  const deletedAssignments: string[] = [];
+  const deletedTasks: string[] = [];
+
+  if (cascade) {
+    const linkedAsgs = board.ceo_assignments.filter((a) => a.chairman_request_id === requestId);
+    for (const a of linkedAsgs) deletedAssignments.push(a.assignment_id);
+    board.ceo_assignments = board.ceo_assignments.filter((a) => a.chairman_request_id !== requestId);
+
+    if (deletedAssignments.length > 0) {
+      const asgSet = new Set(deletedAssignments);
+      const cfg = getCompanyConfig();
+      for (const d of cfg.departments_registry || []) {
+        const p = getDeptTasksPath(d.path);
+        const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+        const kept: AgentTask[] = [];
+        let changed = false;
+        for (const t of s.tasks || []) {
+          if (t.ceo_assignment_id && asgSet.has(t.ceo_assignment_id)) {
+            deletedTasks.push(t.task_id);
+            changed = true;
+          } else {
+            kept.push(t);
+          }
+        }
+        if (changed) {
+          s.tasks = kept;
+          writeJsonSafe(p, s);
+        }
+      }
+    }
+  } else {
+    board.ceo_assignments = board.ceo_assignments.map((a) =>
+      a.chairman_request_id === requestId ? { ...a, chairman_request_id: null } : a
+    );
+  }
+
+  writeJsonSafe(ceoPath, board);
+  await deleteWorkRowsFromMySql({
+    requestIds: [requestId],
+    assignmentIds: deletedAssignments,
+    taskIds: deletedTasks,
+  });
+  await syncWorkTablesToMySql();
+  return {
+    deleted_request_id: requestId,
+    deleted_assignments: deletedAssignments,
+    deleted_tasks: deletedTasks,
+  };
+}
+
 export async function createCeoAssignment(payload: {
   chairman_request_id?: string | null;
   department_id: string;
@@ -938,6 +1135,10 @@ export async function createCeoAssignment(payload: {
   deadline?: string;
 }): Promise<CeoAssignment> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const cfg = getCompanyConfig();
   const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
   if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
@@ -953,7 +1154,7 @@ export async function createCeoAssignment(payload: {
   const now = nowStr();
 
   const asg: CeoAssignment = {
-    assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
+    assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
     chairman_request_id: payload.chairman_request_id || null,
     department_id: dept.id,
     department_name: dept.name,
@@ -977,6 +1178,10 @@ export async function createCeoAssignment(payload: {
 export async function updateCeoAssignment(
   assignmentId: string,
   payload: {
+    title?: string;
+    description?: string;
+    department_id?: string;
+    priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
     progress_pct?: number;
     status?: CeoAssignmentStatus;
     deadline?: string;
@@ -999,6 +1204,18 @@ export async function updateCeoAssignment(
 
   const now = nowStr();
   const item = { ...board.ceo_assignments[idx] };
+  if (payload.title !== undefined && payload.title.trim()) item.title = payload.title.trim();
+  if (payload.description !== undefined) item.description = payload.description.trim();
+  if (payload.priority) item.priority = payload.priority;
+  if (payload.department_id && payload.department_id !== item.department_id) {
+    const cfg = getCompanyConfig();
+    const nextDept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
+    if (!nextDept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
+    const lead = getAllAgentsMaster().find((a) => a.department_id === nextDept.id);
+    item.department_id = nextDept.id;
+    item.department_name = nextDept.name;
+    item.director_name = lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng";
+  }
   if (payload.progress_pct !== undefined) item.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
   if (payload.status) item.status = payload.status;
   if (payload.deadline !== undefined) item.deadline = payload.deadline.trim();
@@ -1007,27 +1224,69 @@ export async function updateCeoAssignment(
   item.updated_at = now;
   board.ceo_assignments[idx] = item;
 
-  // Recalculate parent Chairman request progress if linked
-  if (item.chairman_request_id) {
-    const reqIdx = board.chairman_requests.findIndex((r) => r.request_id === item.chairman_request_id);
-    if (reqIdx !== -1) {
-      const linked = board.ceo_assignments.filter((a) => a.chairman_request_id === item.chairman_request_id);
-      if (linked.length > 0) {
-        const avg = Math.round(linked.reduce((acc, x) => acc + (x.progress_pct || 0), 0) / linked.length);
-        board.chairman_requests[reqIdx].progress_pct = avg;
-        if (avg >= 100) board.chairman_requests[reqIdx].status = "COMPLETED";
-        else if (linked.some((x) => x.status === "DELAYED" || x.status === "BLOCKED_ISSUE" || x.status === "ESCALATED_TO_CHAIRMAN")) {
-          board.chairman_requests[reqIdx].status = "DELAYED";
-        } else {
-          board.chairman_requests[reqIdx].status = "IN_PROGRESS";
-        }
-      }
-    }
-  }
+  recalculateParentRequestInBoard(board, item.chairman_request_id);
 
   writeJsonSafe(ceoPath, board);
   await syncWorkTablesToMySql();
   return item;
+}
+
+export async function deleteCeoAssignment(
+  assignmentId: string,
+  cascadeTasks = true
+): Promise<{ deleted_assignment_id: string; deleted_tasks: string[] }> {
+  seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const target = board.ceo_assignments.find((a) => a.assignment_id === assignmentId);
+  if (!target) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
+
+  board.ceo_assignments = board.ceo_assignments.filter((a) => a.assignment_id !== assignmentId);
+  recalculateParentRequestInBoard(board, target.chairman_request_id);
+
+  const deletedTasks: string[] = [];
+  const cfg = getCompanyConfig();
+  for (const d of cfg.departments_registry || []) {
+    const p = getDeptTasksPath(d.path);
+    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+    let changed = false;
+    if (cascadeTasks) {
+      const kept: AgentTask[] = [];
+      for (const t of s.tasks || []) {
+        if (t.ceo_assignment_id === assignmentId) {
+          deletedTasks.push(t.task_id);
+          changed = true;
+        } else {
+          kept.push(t);
+        }
+      }
+      if (changed) s.tasks = kept;
+    } else {
+      for (const t of s.tasks || []) {
+        if (t.ceo_assignment_id === assignmentId) {
+          t.ceo_assignment_id = null;
+          changed = true;
+        }
+      }
+    }
+    if (changed) writeJsonSafe(p, s);
+  }
+
+  writeJsonSafe(ceoPath, board);
+  await deleteWorkRowsFromMySql({
+    assignmentIds: [assignmentId],
+    taskIds: deletedTasks,
+  });
+  await syncWorkTablesToMySql();
+  return { deleted_assignment_id: assignmentId, deleted_tasks: deletedTasks };
 }
 
 export async function createDepartmentAgentTask(payload: {
@@ -1042,6 +1301,10 @@ export async function createDepartmentAgentTask(payload: {
   deadline?: string;
 }): Promise<AgentTask> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const cfg = getCompanyConfig();
   const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
   if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
@@ -1055,7 +1318,7 @@ export async function createDepartmentAgentTask(payload: {
   const tType: TaskFrequency = payload.task_type || "ONE_TIME";
 
   const task: AgentTask = {
-    task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+    task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
     ceo_assignment_id: payload.ceo_assignment_id || null,
     department_id: dept.id,
     department_name: dept.name,
@@ -1094,7 +1357,13 @@ export async function createDepartmentAgentTask(payload: {
 export async function updateAgentTaskAction(
   taskId: string,
   payload: {
-    action_mode?: "UPDATE_STATUS" | "DIRECTOR_RESOLVE" | "REASSIGN_AGENT" | "ESCALATE_UP";
+    action_mode?: "UPDATE_STATUS" | "DIRECTOR_RESOLVE" | "REASSIGN_AGENT" | "ESCALATE_UP" | "EDIT_DETAILS";
+    title?: string;
+    description?: string;
+    task_type?: TaskFrequency;
+    schedule_label?: string;
+    priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+    deadline?: string;
     status?: AgentTaskStatus;
     progress_pct?: number;
     issue_reason?: string;
@@ -1107,6 +1376,10 @@ export async function updateAgentTaskAction(
   }
 ): Promise<{ task: AgentTask; escalation_created?: any }> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const cfg = getCompanyConfig();
   const allAgents = getAllAgentsMaster();
   const now = nowStr();
@@ -1138,7 +1411,32 @@ export async function updateAgentTaskAction(
   const mode = payload.action_mode || "UPDATE_STATUS";
   let createdEsc: any = null;
 
-  if (mode === "DIRECTOR_RESOLVE") {
+  if (mode === "EDIT_DETAILS") {
+    if (payload.title !== undefined && payload.title.trim()) task.title = payload.title.trim();
+    if (payload.description !== undefined) task.description = payload.description.trim();
+    if (payload.task_type) task.task_type = payload.task_type;
+    if (payload.schedule_label !== undefined) task.schedule_label = payload.schedule_label.trim();
+    if (payload.priority) task.priority = payload.priority;
+    if (payload.deadline !== undefined) task.deadline = payload.deadline.trim();
+    if (payload.new_agent_id && payload.new_agent_id !== task.agent_id) {
+      const newAg = allAgents.find((a) => a.id === payload.new_agent_id);
+      if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}'`);
+      task.agent_id = newAg.id;
+      task.employee_code = newAg.employee_code;
+      task.agent_display_name = newAg.display_name;
+    }
+    if (payload.status) task.status = payload.status;
+    if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+    if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
+    if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
+    else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
+    else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
+    else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
+    if (isIssueStatus(task.status)) {
+      task.reported_to_director = true;
+      task.escalated_level = "DIRECTOR";
+    }
+  } else if (mode === "DIRECTOR_RESOLVE") {
     task.status = "DIRECTOR_RESOLVED";
     task.progress_pct = 100;
     task.director_action_note = payload.director_action_note?.trim() || "Giám đốc phòng đã trực tiếp xử lý và đóng sự cố.";
@@ -1226,6 +1524,10 @@ export async function updateAgentTaskAction(
   foundStore.tasks[idx] = task;
   writeJsonSafe(foundPath, foundStore);
 
+  if (task.ceo_assignment_id && mode !== "ESCALATE_UP") {
+    recalculateParentAssignmentFromTasks(task.ceo_assignment_id);
+  }
+
   await appendActivityLog({
     agent_id: task.agent_id,
     employee_code: task.employee_code,
@@ -1235,7 +1537,7 @@ export async function updateAgentTaskAction(
     previous_status: prevStatus,
     new_status: task.status,
     action_note: `[${task.task_id}] ${task.title} — ${task.director_action_note || task.issue_reason || `Tiến độ ${task.progress_pct}%`}`,
-    actor: mode === "UPDATE_STATUS" ? `${task.agent_display_name} / Phòng ban` : `Giám đốc ${foundDept.name}`,
+    actor: mode === "UPDATE_STATUS" || mode === "EDIT_DETAILS" ? `${task.agent_display_name} / Phòng ban` : `Giám đốc ${foundDept.name}`,
   });
 
   // Automatically record 6-item Post-Task Compliance Record (Log, Task, Memory, Error, Distill, Lesson) on completion or error
@@ -1275,6 +1577,39 @@ export async function updateAgentTaskAction(
   return { task, escalation_created: createdEsc };
 }
 
+export async function deleteAgentTask(taskId: string): Promise<{
+  deleted_task_id: string;
+  department_id: string;
+  ceo_assignment_id: string | null;
+}> {
+  seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
+  const cfg = getCompanyConfig();
+  for (const d of cfg.departments_registry || []) {
+    const p = getDeptTasksPath(d.path);
+    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+    const target = (s.tasks || []).find((t) => t.task_id === taskId);
+    if (target) {
+      s.tasks = (s.tasks || []).filter((t) => t.task_id !== taskId);
+      writeJsonSafe(p, s);
+      if (target.ceo_assignment_id) {
+        recalculateParentAssignmentFromTasks(target.ceo_assignment_id);
+      }
+      await deleteWorkRowsFromMySql({ taskIds: [taskId] });
+      await syncWorkTablesToMySql();
+      return {
+        deleted_task_id: taskId,
+        department_id: d.id,
+        ceo_assignment_id: target.ceo_assignment_id || null,
+      };
+    }
+  }
+  throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+}
+
 export async function syncWorkTablesToMySql(): Promise<void> {
   const dbStatus = await probeMySql();
   if (!dbStatus.connected) return;
@@ -1285,7 +1620,7 @@ export async function syncWorkTablesToMySql(): Promise<void> {
       await pool.execute(
         `INSERT INTO chairman_requests (request_id, title, description, priority, deadline, status, progress_pct, created_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE status=VALUES(status), progress_pct=VALUES(progress_pct)`,
+         ON DUPLICATE KEY UPDATE title=VALUES(title), description=VALUES(description), priority=VALUES(priority), deadline=VALUES(deadline), status=VALUES(status), progress_pct=VALUES(progress_pct)`,
         [cr.request_id, cr.title, cr.description, cr.priority, cr.deadline || null, cr.status, cr.progress_pct, cr.created_by, cr.created_at]
       );
     }
@@ -1293,7 +1628,7 @@ export async function syncWorkTablesToMySql(): Promise<void> {
       await pool.execute(
         `INSERT INTO ceo_assignments (assignment_id, chairman_request_id, department_id, department_name, director_name, title, description, priority, progress_pct, deadline, status, escalation_note, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE progress_pct=VALUES(progress_pct), status=VALUES(status), escalation_note=VALUES(escalation_note)`,
+         ON DUPLICATE KEY UPDATE department_id=VALUES(department_id), department_name=VALUES(department_name), director_name=VALUES(director_name), title=VALUES(title), description=VALUES(description), priority=VALUES(priority), progress_pct=VALUES(progress_pct), deadline=VALUES(deadline), status=VALUES(status), escalation_note=VALUES(escalation_note)`,
         [a.assignment_id, a.chairman_request_id, a.department_id, a.department_name, a.director_name, a.title, a.description, a.priority, a.progress_pct, a.deadline || null, a.status, a.escalation_note, a.created_at]
       );
     }
@@ -1304,7 +1639,7 @@ export async function syncWorkTablesToMySql(): Promise<void> {
         await pool.execute(
           `INSERT INTO agent_tasks (task_id, ceo_assignment_id, department_id, agent_id, employee_code, agent_display_name, title, description, task_type, schedule_label, priority, progress_pct, deadline, status, issue_reason, reported_to_director, director_action_note, escalated_level, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id), employee_code=VALUES(employee_code), agent_display_name=VALUES(agent_display_name), progress_pct=VALUES(progress_pct), status=VALUES(status), issue_reason=VALUES(issue_reason), reported_to_director=VALUES(reported_to_director), director_action_note=VALUES(director_action_note), escalated_level=VALUES(escalated_level)`,
+           ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id), employee_code=VALUES(employee_code), agent_display_name=VALUES(agent_display_name), title=VALUES(title), description=VALUES(description), task_type=VALUES(task_type), schedule_label=VALUES(schedule_label), priority=VALUES(priority), progress_pct=VALUES(progress_pct), deadline=VALUES(deadline), status=VALUES(status), issue_reason=VALUES(issue_reason), reported_to_director=VALUES(reported_to_director), director_action_note=VALUES(director_action_note), escalated_level=VALUES(escalated_level)`,
           [t.task_id, t.ceo_assignment_id, t.department_id, t.agent_id, t.employee_code, t.agent_display_name, t.title, t.description, t.task_type, t.schedule_label, t.priority, t.progress_pct, t.deadline, t.status, t.issue_reason, t.reported_to_director ? 1 : 0, t.director_action_note, t.escalated_level, t.created_at]
         );
       }
