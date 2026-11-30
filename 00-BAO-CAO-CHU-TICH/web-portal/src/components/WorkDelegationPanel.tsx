@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  FileText,
+  Play,
   Plus,
   Repeat,
   ShieldAlert,
@@ -301,7 +303,7 @@ export default function WorkDelegationPanel({
         body: JSON.stringify({ kind: "ceo_cascade_to_agents", assignment_id: asg.assignment_id }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      onNotify(`CEO đã phân công ${res.tasks_created.length} đầu việc xuống Agent phòng ${asg.department_name} (${res.runtime_label}).`);
+      onNotify(`CEO đã phân công & kích hoạt Agent chạy thật cho phòng ${asg.department_name} (${res.runtime_label}).`);
       await loadCeoBoard();
       await loadDeptBoard(asg.department_id);
       await onDataChanged();
@@ -311,6 +313,57 @@ export default function WorkDelegationPanel({
       setBusy(false);
     }
   };
+
+  const handleRunAssignmentNow = async (asg: CeoAssignment) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignment_id: asg.assignment_id, async: true }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(res.message || `Đã khởi chạy Agent cho ${asg.assignment_id} — tiến độ sẽ tự cập nhật mỗi 4 giây.`);
+      await loadCeoBoard();
+      await loadDeptBoard(asg.department_id);
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi khởi chạy Agent", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunTaskNow = async (t: AgentTask) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_id: t.task_id, async: true }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(res.message || `Agent ${t.agent_display_name} đang chạy thực thi ${t.task_id}...`);
+      await loadDeptBoard(selectedDeptId);
+      await loadCeoBoard();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi chạy tác vụ Agent", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Auto-poll every 4s while any task/assignment is actively RUNNING so Chairman sees live progress
+  useEffect(() => {
+    const hasRunning =
+      deptTasks.some((t) => t.execution_stage === "RUNNING" && t.status !== "COMPLETED") ||
+      ceoAssignments.some((a) => (a.description || "").includes("[Đang chạy RUNNING"));
+    if (!hasRunning) return;
+    const timer = setInterval(() => {
+      loadCeoBoard();
+      loadDeptBoard(selectedDeptId);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [deptTasks, ceoAssignments, selectedDeptId, loadCeoBoard, loadDeptBoard]);
 
   const handleCreateCeoAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -722,7 +775,12 @@ export default function WorkDelegationPanel({
                         </td>
                         <td>
                           <div className="btn-row">
-                            <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
+                            {a.status !== "COMPLETED" && (
+                              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunAssignmentNow(a)}>
+                                <Play size={12} /> Chạy Agent ngay
+                              </button>
+                            )}
+                            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
                               CEO gọi Agent
                             </button>
                             <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
@@ -1014,6 +1072,13 @@ export default function WorkDelegationPanel({
                             <td>
                               <b>{t.title}</b>
                               {t.description && <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>{t.description}</div>}
+                              {t.output_artifact_path && (
+                                <div className="director-note-box" style={{ marginTop: 6 }}>
+                                  <FileText size={12} style={{ display: "inline", marginRight: 4 }} />
+                                  <b>Thành phẩm:</b> <code>{t.output_artifact_path}</code>
+                                  {t.executed_model ? ` · Model chạy: ${t.executed_model}` : ""}
+                                </div>
+                              )}
                               {t.issue_reason && (
                                 <div className={`issue-note-box ${t.status === "DELAYED" ? "is-warn" : ""}`} style={{ marginTop: 6 }}>
                                   {t.issue_reason}
@@ -1048,6 +1113,11 @@ export default function WorkDelegationPanel({
                             </td>
                             <td>
                               <div className="btn-row">
+                                {t.status !== "COMPLETED" && t.status !== "DIRECTOR_RESOLVED" && (
+                                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunTaskNow(t)}>
+                                    <Play size={12} /> Chạy ngay
+                                  </button>
+                                )}
                                 <button className="btn btn-secondary btn-sm" onClick={() => openStatusModal(t)}>
                                   Cập nhật / Báo lỗi
                                 </button>

@@ -12,9 +12,9 @@
   ],
   "shared_skills_directory": ".agents/skills",
   "ceo_dispatch_policy": {
-    "mode": "MULTI_MODEL_AUTO_FALLBACK",
-    "ceo_master_provider": "anthropic",
-    "ceo_master_model": "claude-opus-4-6",
+    "mode": "SINGLE_CEO_HUB",
+    "ceo_master_provider": "google",
+    "ceo_master_model": "gemini-2.5-pro",
     "auto_fallback_to_ceo_when_missing": true,
     "auto_cascade_to_department_agents": true,
     "description": "Chế độ SINGLE_CEO_HUB: chỉ cần 1 model CEO gọi phân công cho toàn bộ Agent bên dưới. Chế độ MULTI_MODEL_AUTO_FALLBACK: ưu tiên bảng Setting đa model (Claude, Codex, Gemini Image, Veo 3...), nếu chưa đủ Key/Model thì CEO tự động thế thân điều phối để công ty chạy liên tục."
@@ -94,46 +94,148 @@
     },
     {
       "id": "google",
-      "name": "Google Gemini · Imagen · Veo 3",
+      "name": "Google Gemini 4 · 3.x · Deep Research · Veo 3.1 · Imagen 4",
       "api_protocol": "gemini_or_openai_compat",
       "env_key": "GEMINI_API_KEY",
       "cli_command": "gemini",
       "models": [
         {
-          "id": "gemini-2.5-pro",
-          "tier": "Orchestrator / Multimodal",
+          "id": "gemini-4-hydrogen",
+          "tier": "Gemini 4 Frontier Agentic (Default)",
           "modality": "text",
-          "recommended_for": "Chỉ huy phòng Marketing, phân tích video/audio dài, tổng hợp chiến lược"
+          "recommended_for": "Agent mặc định đa bước, lập trình, gọi công cụ & điều phối doanh nghiệp (1M+ token)"
         },
         {
-          "id": "gemini-2.5-flash",
-          "tier": "Standard / Fast Multimodal",
+          "id": "gemini-4-argon",
+          "tier": "Gemini 4 High-Speed Executive",
           "modality": "text",
-          "recommended_for": "Biên tập nội dung, phân tích tài liệu, xử lý API tốc độ cao"
+          "recommended_for": "CEO & Giám đốc phòng phân tích doanh thu, lợi nhuận, KPI tốc độ cao"
         },
         {
-          "id": "gemini-2.5-flash-image",
-          "tier": "Image Generation (Gemini Image / Nano Banana)",
+          "id": "gemini-4-carbon",
+          "tier": "Gemini 4 Deep Reasoning",
+          "modality": "text",
+          "recommended_for": "Phân tích chiến lược sâu, kiểm toán độc lập & tối ưu biên lợi nhuận"
+        },
+        {
+          "id": "gemini-4-neon",
+          "tier": "Gemini 4 Complex Multimodal",
+          "modality": "text",
+          "recommended_for": "Xử lý tài liệu đa phương thức, ảnh mẫu, PDF & chuỗi cung ứng phức tạp"
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "tier": "Gemini 3.8 Ultra-Fast Agent",
+          "modality": "text",
+          "recommended_for": "Trực Page Facebook, chốt đơn Pancake, chăm sóc sàn Shopee/TikTok realtime"
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "tier": "Gemini 3.1 Pro Orchestrator",
+          "modality": "text",
+          "recommended_for": "Chỉ huy phòng ban, đọc Excel/Word lớn & tổng hợp báo cáo điều hành"
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "tier": "Gemini 3 Fast Multimodal",
+          "modality": "text",
+          "recommended_for": "Biên tập nội dung, trích xuất số liệu & xử lý API tốc độ cao"
+        },
+        {
+          "id": "gemini-3.1-flash-lite-preview",
+          "tier": "Gemini 3.1 Flash-Lite Economy",
+          "modality": "text",
+          "recommended_for": "Phân loại đơn hàng, gắn thẻ khách hàng & tác vụ lặp khối lượng lớn"
+        },
+        {
+          "id": "deep-research-preview-04-2026",
+          "tier": "Agent: Gemini Deep Research",
+          "modality": "text",
+          "recommended_for": "Agent tự lập kế hoạch nghiên cứu sâu thị trường, đối thủ & viết báo cáo có trích dẫn"
+        },
+        {
+          "id": "deep-research-max-preview-04-2026",
+          "tier": "Agent: Gemini Deep Research Max",
+          "modality": "text",
+          "recommended_for": "Agent nghiên cứu chuyên sâu cấp HĐQT, thẩm định mở kênh & mở rộng BST"
+        },
+        {
+          "id": "gemini-2.5-computer-use-preview",
+          "tier": "Agent: Gemini Computer Use (UI)",
+          "modality": "text",
+          "recommended_for": "Agent nhìn giao diện & tự thao tác Seller Center Shopee, TikTok, Pancake"
+        },
+        {
+          "id": "gemini-2.5-flash-native-audio-preview",
+          "tier": "Agent: Gemini Live Voice / Audio",
+          "modality": "audio",
+          "recommended_for": "Agent thoại thời gian thực hỗ trợ CSKH, cứu đơn & kịch bản Livestream"
+        },
+        {
+          "id": "gemini-decision-1",
+          "tier": "Agent: Gemini Decisions (Rubric)",
+          "modality": "text",
+          "recommended_for": "Agent ra quyết định phân loại rủi ro hoàn đơn, chấm điểm chất lượng tự động"
+        },
+        {
+          "id": "gemini-3-pro-image-preview",
+          "tier": "Nano Banana Pro (Image Gen)",
           "modality": "image",
-          "recommended_for": "Gen ảnh thương hiệu, thumbnail YouTube/Reels, mockup UI chuẩn Apple"
+          "recommended_for": "Gen ảnh Lookbook thời trang cao cấp, chỉnh sửa ảnh theo hội thoại chuẩn thương hiệu"
+        },
+        {
+          "id": "gemini-3.1-flash-image-preview",
+          "tier": "Nano Banana 2 (Fast Image Gen)",
+          "modality": "image",
+          "recommended_for": "Gen nhanh ảnh quảng cáo, banner Flash Sale Shopee/TikTok, thumbnail"
         },
         {
           "id": "imagen-4.0-generate-001",
-          "tier": "Studio Photorealistic Image",
+          "tier": "Imagen 4 Studio Photorealistic",
           "modality": "image",
-          "recommended_for": "Gen ảnh studio sản phẩm độ phân giải cao cho quảng cáo"
+          "recommended_for": "Gen ảnh studio sản phẩm sắc nét độ phân giải cao cho chiến dịch Ads"
         },
         {
-          "id": "veo-3.0-generate-preview",
-          "tier": "Video Generation (Veo 3)",
+          "id": "veo-3.1-generate-001",
+          "tier": "Veo 3.1 Video + Native Audio",
           "modality": "video",
-          "recommended_for": "Gen video AI ngắn/quảng cáo có âm thanh đồng bộ (Reels, Shorts, TVC)"
+          "recommended_for": "Gen video thời trang Reels/TikTok/TVC có âm thanh & hội thoại đồng bộ"
+        },
+        {
+          "id": "veo-3.1-fast-generate-preview",
+          "tier": "Veo 3.1 Fast Video",
+          "modality": "video",
+          "recommended_for": "Gen nhanh nhiều biến thể video test A/B quảng cáo Meta & TikTok"
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "tier": "Gemini 2.5 Pro (Stable Legacy)",
+          "modality": "text",
+          "recommended_for": "Bản ổn định dự phòng phân tích tài liệu dài"
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "tier": "Gemini 2.5 Flash (Stable Legacy)",
+          "modality": "text",
+          "recommended_for": "Bản ổn định dự phòng xử lý nhanh"
+        },
+        {
+          "id": "gemini-2.5-flash-image",
+          "tier": "Gemini 2.5 Image (Legacy)",
+          "modality": "image",
+          "recommended_for": "Dự phòng sinh ảnh nhanh"
         },
         {
           "id": "gemini-2.5-flash-lite",
-          "tier": "Fast / Economy",
+          "tier": "Gemini 2.5 Flash-Lite (Legacy)",
           "modality": "text",
-          "recommended_for": "Tác vụ lặp khối lượng lớn, phân loại & đóng gói JSON"
+          "recommended_for": "Dự phòng tác vụ nhẹ chi phí thấp"
+        },
+        {
+          "id": "gemini-embedding-2",
+          "tier": "Gemini Embedding 2 (Multimodal RAG)",
+          "modality": "text",
+          "recommended_for": "Vector hóa toàn bộ ảnh mẫu, PDF, Excel, Word để tìm kiếm tri thức nội bộ"
         }
       ]
     },
@@ -354,8 +456,8 @@
       "notes": "Kiểm toán chéo khác hãng với phòng thực thi (Cross-Model Audit)."
     },
     "orch-ceo": {
-      "primary_provider": "anthropic",
-      "primary_model": "claude-opus-4-6",
+      "primary_provider": "google",
+      "primary_model": "gemini-2.5-pro",
       "fallback_provider": "openai",
       "fallback_model": "gpt-5",
       "task_overrides": {

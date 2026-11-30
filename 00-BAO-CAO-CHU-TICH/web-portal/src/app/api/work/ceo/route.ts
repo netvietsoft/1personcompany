@@ -9,6 +9,7 @@ import {
   getCeoWorkBoard,
   updateCeoAssignment,
 } from "@/lib/work-service";
+import { triggerTaskExecutionAsync } from "@/lib/agent-runner-service";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,17 @@ export async function POST(req: Request) {
         auto_assign_departments: Array.isArray(body.auto_assign_departments) ? body.auto_assign_departments : [],
         auto_cascade_to_agents: body.auto_cascade_to_agents,
       });
-      return NextResponse.json({ ok: true, ...created });
+      // Auto-start real background execution for dispatched tasks so nothing stays stuck in QUEUED!
+      for (const dt of created.agent_tasks_dispatched || []) {
+        if (dt.execution_stage !== "BLOCKED_CAPABILITY") {
+          triggerTaskExecutionAsync(dt.task_id);
+        }
+      }
+      return NextResponse.json({
+        ok: true,
+        ...created,
+        auto_execution_started: (created.agent_tasks_dispatched || []).length,
+      });
     }
 
     if (kind === "ceo_assignment") {
@@ -75,7 +86,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Thiếu assignment_id." }, { status: 400 });
       }
       const cascaded = await ceoCascadeAssignmentToAgents(String(body.assignment_id));
-      return NextResponse.json({ ok: true, ...cascaded });
+      const primary = cascaded.tasks_created?.[0];
+      if (primary) triggerTaskExecutionAsync(primary.task_id);
+      return NextResponse.json({ ok: true, ...cascaded, auto_execution_started: primary ? 1 : 0 });
     }
 
     return NextResponse.json({ ok: false, error: `Loại yêu cầu '${kind}' không hợp lệ.` }, { status: 400 });

@@ -1,0 +1,626 @@
+import fs from "fs";
+import path from "path";
+import { spawn } from "child_process";
+import {
+  appendActivityLog,
+  getCompanyConfig,
+  getExecutiveReport,
+  getGroupRoot,
+  readJsonSafe,
+  writeJsonSafe,
+} from "./corp-service";
+import { buildCompliantFileName, recordPostTaskCompliance } from "./rules-service";
+import { getModelRoutingConfig } from "./autonomy-service";
+import {
+  type AgentTask,
+  type CeoBoardStore,
+  type DeptTasksStore,
+  syncWorkTablesToMySql,
+} from "./work-service";
+
+const RUNNING_TASK_IDS = new Set<string>();
+
+function nowStr(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function readEnvLocalMap(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const candidates = [
+    path.join(process.cwd(), ".env.local"),
+    path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "web-portal", ".env.local"),
+  ];
+  for (const p of candidates) {
+    if (!fs.existsSync(p)) continue;
+    for (const line of fs.readFileSync(p, "utf-8").split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && m[2].trim()) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
+    }
+    break;
+  }
+  return out;
+}
+
+function getEnvVal(key: string, envMap: Record<string, string>): string {
+  return (process.env[key] || envMap[key] || "").trim();
+}
+
+function getCeoBoardPath(): string {
+  return path.join(getGroupRoot(), "TỔNG GIÁM ĐỐC (CEO)", "YEU-CAU", "ceo_work_board.json");
+}
+
+function getDeptTasksPath(deptRelPath: string): string {
+  return path.join(getGroupRoot(), deptRelPath, "YEU-CAU", "agent_tasks.json");
+}
+
+function findTaskLocation(taskId: string): {
+  dept: any;
+  tasksPath: string;
+  store: DeptTasksStore;
+  index: number;
+} | null {
+  const cfg = getCompanyConfig();
+  for (const d of cfg.departments_registry || []) {
+    const p = getDeptTasksPath(d.path);
+    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.1.0", department_id: d.id, tasks: [] });
+    const idx = (s.tasks || []).findIndex((t) => t.task_id === taskId);
+    if (idx !== -1) {
+      return { dept: d, tasksPath: p, store: s, index: idx };
+    }
+  }
+  return null;
+}
+
+function syncParentProgress(ceoAssignmentId: string | null, noteOverride?: string) {
+  if (!ceoAssignmentId) return;
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.1.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const asgIdx = board.ceo_assignments.findIndex((a) => a.assignment_id === ceoAssignmentId);
+  if (asgIdx === -1) return;
+
+  const cfg = getCompanyConfig();
+  const linkedTasks: AgentTask[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const s = readJsonSafe<DeptTasksStore>(getDeptTasksPath(d.path), { schema_version: "1.1.0", department_id: d.id, tasks: [] });
+    for (const t of s.tasks || []) {
+      if (t.ceo_assignment_id === ceoAssignmentId) linkedTasks.push(t);
+    }
+  }
+  if (linkedTasks.length === 0) return;
+
+  const avgPct = Math.round(linkedTasks.reduce((acc, t) => acc + (t.progress_pct || 0), 0) / linkedTasks.length);
+  const asg = { ...board.ceo_assignments[asgIdx] };
+  asg.progress_pct = avgPct;
+  asg.updated_at = nowStr();
+
+  if (linkedTasks.every((t) => t.status === "COMPLETED" || t.status === "DIRECTOR_RESOLVED")) {
+    asg.status = "COMPLETED";
+    asg.progress_pct = 100;
+  } else if (linkedTasks.some((t) => t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE")) {
+    asg.status = "BLOCKED_ISSUE";
+    asg.escalation_note =
+      linkedTasks.find((t) => t.issue_reason)?.issue_reason || "Có Agent báo lỗi khi thực thi.";
+  } else {
+    asg.status = "IN_PROGRESS";
+  }
+
+  if (noteOverride) {
+    const baseDesc = (asg.description || "").replace(/\n?\[Hàng đợi QUEUED[\s\S]*?\]/g, "").replace(/\n?\[Đang chạy RUNNING[\s\S]*?\]/g, "").replace(/\n?\[HOÀN THÀNH[\s\S]*?\]/g, "").trim();
+    asg.description = `${baseDesc}\n${noteOverride}`.trim();
+  }
+  board.ceo_assignments[asgIdx] = asg;
+
+  if (asg.chairman_request_id) {
+    const reqIdx = board.chairman_requests.findIndex((r) => r.request_id === asg.chairman_request_id);
+    if (reqIdx !== -1) {
+      const siblingAsgs = board.ceo_assignments.filter((a) => a.chairman_request_id === asg.chairman_request_id);
+      const reqAvg = Math.round(siblingAsgs.reduce((acc, a) => acc + (a.progress_pct || 0), 0) / siblingAsgs.length);
+      board.chairman_requests[reqIdx].progress_pct = reqAvg;
+      if (reqAvg >= 100) board.chairman_requests[reqIdx].status = "COMPLETED";
+      else if (siblingAsgs.some((a) => a.status === "BLOCKED_ISSUE" || a.status === "DELAYED")) {
+        board.chairman_requests[reqIdx].status = "DELAYED";
+      } else {
+        board.chairman_requests[reqIdx].status = "IN_PROGRESS";
+      }
+    }
+  }
+  writeJsonSafe(ceoPath, board);
+}
+
+/**
+ * Pull LIVE Meta Graph API insights for this_month if Meta token & ad accounts are configured
+ * and the task relates to advertising / revenue / profit.
+ */
+async function fetchLiveMetaAdsContext(envMap: Record<string, string>): Promise<string> {
+  const token = getEnvVal("META_ADS_ACCESS_TOKEN", envMap) || getEnvVal("FACEBOOK_PAGE_ACCESS_TOKEN", envMap);
+  const rawAccounts = getEnvVal("META_AD_ACCOUNT_IDS", envMap) || getEnvVal("META_AD_ACCOUNT_ID", envMap);
+  if (!token || !rawAccounts) return "";
+
+  const accountIds = rawAccounts
+    .split(/[,\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => (x.startsWith("act_") ? x : `act_${x}`));
+
+  const apiVer = getEnvVal("META_API_VERSION", envMap) || "v21.0";
+  const blocks: string[] = [];
+
+  for (const actId of accountIds.slice(0, 3)) {
+    try {
+      const fields = "campaign_name,spend,impressions,reach,clicks,ctr,cpm,actions,action_values";
+      const url = `https://graph.facebook.com/${apiVer}/${encodeURIComponent(actId)}/insights?level=campaign&date_preset=this_month&limit=25&fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(token)}`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      const resp = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+      const json: any = await resp.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      if (rows.length === 0) continue;
+
+      let totalSpend = 0;
+      let totalMsgs = 0;
+      let totalPurchases = 0;
+      let totalRev = 0;
+      const topLines: string[] = [];
+
+      rows.sort((a: any, b: any) => Number(b.spend || 0) - Number(a.spend || 0));
+      for (const r of rows) {
+        const sp = Number(r.spend || 0);
+        totalSpend += sp;
+        const acts = Array.isArray(r.actions) ? r.actions : [];
+        const vals = Array.isArray(r.action_values) ? r.action_values : [];
+        const msg = Number(acts.find((a: any) => a.action_type === "onsite_conversion.messaging_conversation_started_7d")?.value || 0);
+        const pur = Number(acts.find((a: any) => a.action_type === "omni_purchase" || a.action_type === "purchase")?.value || 0);
+        const rev = Number(vals.find((a: any) => a.action_type === "omni_purchase" || a.action_type === "purchase")?.value || 0);
+        totalMsgs += msg;
+        totalPurchases += pur;
+        totalRev += rev;
+        if (topLines.length < 12 && sp > 0) {
+          const roas = sp > 0 && rev > 0 ? (rev / sp).toFixed(2) + "x" : "0.00x";
+          topLines.push(`  - ${r.campaign_name}: Spend=${Math.round(sp).toLocaleString("en-US")} VND | Tin nhắn=${msg} | Đơn=${pur} | DT=${Math.round(rev).toLocaleString("en-US")} VND | ROAS=${roas}`);
+        }
+      }
+
+      blocks.push(
+        `### LIVE Meta Graph API (${actId} — this_month)\n` +
+          `- Tổng Spend gốc: ${Math.round(totalSpend).toLocaleString("en-US")} VND | Tin nhắn: ${totalMsgs} | Đơn (omni_purchase): ${totalPurchases} | DT Meta: ${Math.round(totalRev).toLocaleString("en-US")} VND | ROAS: ${totalSpend > 0 ? (totalRev / totalSpend).toFixed(2) : "0.00"}x\n` +
+          topLines.join("\n")
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+  return blocks.join("\n\n");
+}
+
+function collectCorporateContext(task: AgentTask, dept: any): string {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const execRep = getExecutiveReport();
+  const parts: string[] = [
+    `Công ty: ${cfg.legal_display_name || cfg.company_name || "Doanh nghiệp"}`,
+    `Phòng ban thực thi: ${dept.name} (Mã: PHONG-${dept.code})`,
+    `Nhân sự AI phụ trách: ${task.agent_display_name} (${task.employee_code})`,
+    `KPI Tập đoàn hiện tại: ${execRep?.executive_kpis?.group_kpi_avg_pct ?? "N/A"}%`,
+  ];
+
+  // Include Minh Chau fashion data if present
+  const scPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "fashion_supply_chain.json");
+  if (fs.existsSync(scPath)) {
+    const sc = readJsonSafe<any>(scPath, null);
+    if (sc) {
+      parts.push(
+        `Chuỗi cung ứng Thời Trang: ${sc.fabrics?.length || 0} vải, ${sc.accessories?.length || 0} phụ kiện, ${sc.designs?.length || 0} mẫu, ${sc.partners?.length || 0} xưởng SX, ${sc.production_orders?.length || 0} lệnh SX.`
+      );
+    }
+  }
+
+  // Include recent BUSINESS DATA/OUT markdown executive summaries (first 2500 chars each, max 2 files)
+  const outDir = path.join(root, "BUSINESS DATA", "OUT");
+  if (fs.existsSync(outDir)) {
+    const mdFiles = fs
+      .readdirSync(outDir)
+      .filter((f) => f.endsWith(".md"))
+      .sort()
+      .slice(-2);
+    for (const f of mdFiles) {
+      try {
+        const txt = fs.readFileSync(path.join(outDir, f), "utf-8").slice(0, 2600);
+        parts.push(`--- Tài liệu nội bộ tham chiếu (${f}) ---\n${txt}`);
+      } catch {}
+    }
+  }
+
+  return parts.join("\n\n");
+}
+
+function runCliWithStdin(cmd: string, args: string[], stdinText: string, timeoutMs = 95000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: process.platform === "win32",
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let finished = false;
+
+    const timer = setTimeout(() => {
+      if (!finished) {
+        finished = true;
+        try { child.kill("SIGKILL"); } catch {}
+        resolve({ ok: false, stdout, stderr: `${stderr}\n[TIMEOUT ${Math.round(timeoutMs / 1000)}s]` });
+      }
+    }, timeoutMs);
+
+    child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
+    child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
+    child.on("error", (err) => {
+      if (!finished) {
+        finished = true;
+        clearTimeout(timer);
+        resolve({ ok: false, stdout, stderr: err.message });
+      }
+    });
+    child.on("close", (code) => {
+      if (!finished) {
+        finished = true;
+        clearTimeout(timer);
+        resolve({ ok: code === 0, stdout: stdout.trim(), stderr: stderr.trim() });
+      }
+    });
+
+    try {
+      child.stdin?.write(stdinText, "utf-8");
+      child.stdin?.end();
+    } catch {}
+  });
+}
+
+async function callGeminiApi(model: string, prompt: string, apiKey: string): Promise<{ ok: boolean; text: string; error?: string }> {
+  try {
+    const safeModel = model.includes("veo") || model.includes("imagen") ? "gemini-2.5-flash" : model;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+    });
+    const j: any = await resp.json();
+    if (!resp.ok) return { ok: false, text: "", error: j?.error?.message || `HTTP ${resp.status}` };
+    const txt = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("\n").trim() || "";
+    return txt ? { ok: true, text: txt } : { ok: false, text: "", error: "Gemini API trả về nội dung rỗng" };
+  } catch (e: any) {
+    return { ok: false, text: "", error: e?.message || "Gemini API error" };
+  }
+}
+
+async function callAnthropicApi(model: string, prompt: string, apiKey: string): Promise<{ ok: boolean; text: string; error?: string }> {
+  try {
+    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 3500,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+    const j: any = await resp.json();
+    if (!resp.ok) return { ok: false, text: "", error: j?.error?.message || `HTTP ${resp.status}` };
+    const txt = (j?.content || []).map((c: any) => c.text || "").join("\n").trim();
+    return txt ? { ok: true, text: txt } : { ok: false, text: "", error: "Anthropic API trả về rỗng" };
+  } catch (e: any) {
+    return { ok: false, text: "", error: e?.message || "Anthropic API error" };
+  }
+}
+
+async function callOpenAiApi(model: string, prompt: string, apiKey: string): Promise<{ ok: boolean; text: string; error?: string }> {
+  try {
+    const safeModel = model.includes("codex") ? "gpt-4.1-mini" : model;
+    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model: safeModel, messages: [{ role: "user", content: prompt }] }),
+    });
+    const j: any = await resp.json();
+    if (!resp.ok) return { ok: false, text: "", error: j?.error?.message || `HTTP ${resp.status}` };
+    const txt = j?.choices?.[0]?.message?.content?.trim() || "";
+    return txt ? { ok: true, text: txt } : { ok: false, text: "", error: "OpenAI API trả về rỗng" };
+  } catch (e: any) {
+    return { ok: false, text: "", error: e?.message || "OpenAI API error" };
+  }
+}
+
+async function runLiveModelWithFailover(
+  preferredProvider: string,
+  preferredModel: string,
+  prompt: string,
+  envMap: Record<string, string>
+): Promise<{ ok: boolean; content: string; executedModel: string; notes: string }> {
+  const errors: string[] = [];
+  const tried = new Set<string>();
+
+  const attempts: Array<{ id: string; label: string; run: () => Promise<{ ok: boolean; text: string; error?: string }> }> = [];
+
+  const geminiKey = getEnvVal("GEMINI_API_KEY", envMap);
+  const anthropicKey = getEnvVal("ANTHROPIC_API_KEY", envMap);
+  const openaiKey = getEnvVal("OPENAI_API_KEY", envMap);
+
+  const pushProviderAttempts = (prov: string, mod: string) => {
+    if (prov === "google" && geminiKey && !tried.has("google-api")) {
+      tried.add("google-api");
+      attempts.push({ id: "google-api", label: `google/${mod}`, run: () => callGeminiApi(mod, prompt, geminiKey) });
+    }
+    if (prov === "anthropic" && anthropicKey && !tried.has("anthropic-api")) {
+      tried.add("anthropic-api");
+      attempts.push({ id: "anthropic-api", label: `anthropic/${mod}`, run: () => callAnthropicApi(mod, prompt, anthropicKey) });
+    }
+    if (prov === "openai" && openaiKey && !tried.has("openai-api")) {
+      tried.add("openai-api");
+      attempts.push({ id: "openai-api", label: `openai/${mod}`, run: () => callOpenAiApi(mod, prompt, openaiKey) });
+    }
+    if (prov === "openai" && !tried.has("codex-cli")) {
+      tried.add("codex-cli");
+      attempts.push({
+        id: "codex-cli",
+        label: "openai/codex-cli (OAuth LIVE)",
+        run: async () => {
+          const r = await runCliWithStdin("codex", ["exec", "--skip-git-repo-check", "-"], prompt, 110000);
+          return r.ok && r.stdout.length > 40
+            ? { ok: true, text: r.stdout }
+            : { ok: false, text: "", error: (r.stderr || r.stdout || "Codex CLI exit non-zero").slice(0, 220) };
+        },
+      });
+    }
+    if (prov === "anthropic" && !tried.has("claude-cli")) {
+      tried.add("claude-cli");
+      attempts.push({
+        id: "claude-cli",
+        label: `anthropic/claude-cli (${mod})`,
+        run: async () => {
+          const r = await runCliWithStdin("claude", ["-p", "--output-format", "text"], prompt, 90000);
+          const badAuth = /invalid api key|login|unauthorized/i.test(`${r.stdout} ${r.stderr}`);
+          return r.ok && !badAuth && r.stdout.length > 40
+            ? { ok: true, text: r.stdout }
+            : { ok: false, text: "", error: (r.stdout || r.stderr || "Claude CLI failed").slice(0, 220) };
+        },
+      });
+    }
+  };
+
+  // 1. Try preferred provider first
+  pushProviderAttempts(preferredProvider, preferredModel);
+  // 2. Smart auto-failover order (prioritize working API keys, then live verified OAuth Codex CLI, then Claude CLI)
+  pushProviderAttempts("google", "gemini-3.1-pro-preview");
+  pushProviderAttempts("openai", "gpt-5-codex");
+  pushProviderAttempts("anthropic", "claude-sonnet-4-6");
+
+  for (const att of attempts) {
+    const res = await att.run();
+    if (res.ok && res.text.trim()) {
+      const failoverNote = errors.length > 0 ? ` (tự chuyển dự phòng sau khi: ${errors.join("; ")})` : "";
+      return {
+        ok: true,
+        content: res.text.trim(),
+        executedModel: att.label,
+        notes: `Thực thi AI LIVE bằng ${att.label}${failoverNote}`,
+      };
+    }
+    errors.push(`${att.label}: ${res.error || "failed"}`);
+  }
+
+  return {
+    ok: false,
+    content: "",
+    executedModel: "",
+    notes: `Tất cả model/CLI đều không phản hồi (${errors.join(" | ")})`,
+  };
+}
+
+export async function executeAgentTaskNow(taskId: string): Promise<{
+  ok: boolean;
+  task: AgentTask;
+  output_file?: string;
+  executed_model?: string;
+  error?: string;
+}> {
+  if (RUNNING_TASK_IDS.has(taskId)) {
+    const loc0 = findTaskLocation(taskId);
+    if (!loc0) throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+    return { ok: true, task: loc0.store.tasks[loc0.index] };
+  }
+
+  const loc = findTaskLocation(taskId);
+  if (!loc) throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+
+  RUNNING_TASK_IDS.add(taskId);
+  try {
+    const { dept, tasksPath, store, index } = loc;
+    const task = { ...store.tasks[index] };
+    const envMap = readEnvLocalMap();
+    const routing = await getModelRoutingConfig();
+    const deptProf = routing.department_model_profiles[dept.id];
+    const prefProvider = deptProf?.resolution?.effective_provider || routing.effective_ceo_brain.provider || "openai";
+    const prefModel = deptProf?.resolution?.effective_model || routing.effective_ceo_brain.model || "gpt-5-codex";
+
+    // Mark RUNNING immediately on disk so live UI sees spinner & active progress
+    task.status = "IN_PROGRESS";
+    task.execution_stage = "RUNNING";
+    task.progress_pct = Math.max(25, task.progress_pct || 0);
+    task.planned_model = `${prefProvider}/${prefModel}`;
+    task.updated_at = nowStr();
+    store.tasks[index] = task;
+    writeJsonSafe(tasksPath, store);
+    syncParentProgress(
+      task.ceo_assignment_id,
+      `[Đang chạy RUNNING · Đang gọi Agent thực thi (${prefProvider}/${prefModel}) lúc ${task.updated_at}]`
+    );
+
+    // Gather grounded company context + LIVE Meta Ads if task relates to ads/revenue/profit
+    const corpContext = collectCorporateContext(task, dept);
+    const wantsAds = /quảng cáo|ads|doanh thu|lợi nhuận|roas|pancake|marketing|bán hàng/i.test(
+      `${task.title} ${task.description}`
+    );
+    const liveMetaBlock = wantsAds ? await fetchLiveMetaAdsContext(envMap) : "";
+
+    // Advance progress to 55% while model generates deliverable
+    const freshLocMid = findTaskLocation(taskId);
+    if (freshLocMid) {
+      freshLocMid.store.tasks[freshLocMid.index].progress_pct = 55;
+      freshLocMid.store.tasks[freshLocMid.index].updated_at = nowStr();
+      writeJsonSafe(freshLocMid.tasksPath, freshLocMid.store);
+    }
+
+    const prompt = [
+      `Bạn là AI Agent chính thức của doanh nghiệp, tuân thủ tuyệt đối luật không báo cáo ảo (ERR-003): chỉ dùng số liệu có thật trong ngữ cảnh dưới đây; nếu khoản nào chưa có chứng từ hãy ghi rõ "cần đối chiếu thêm".`,
+      `Nhiệm vụ cần hoàn thành:`,
+      `- Mã việc: ${task.task_id}`,
+      `- Tiêu đề: ${task.title}`,
+      `- Yêu cầu chi tiết: ${task.description}`,
+      `- Phòng ban: ${dept.name} (PHONG-${dept.code})`,
+      `- Nhân sự phụ trách: ${task.agent_display_name} (${task.employee_code})`,
+      `- Ngày thực hiện: ${nowStr()}`,
+      ``,
+      `=== NGỮ CẢNH & DỮ LIỆU THẬT CỦA DOANH NGHIỆP ===`,
+      corpContext,
+      liveMetaBlock ? `\n=== DỮ LIỆU META ADS LIVE VỪA KÉO TRỰC TIẾP TỪ GRAPH API ===\n${liveMetaBlock}` : "",
+      ``,
+      `Hãy xuất BÁO CÁO HOÀN CHỈNH bằng tiếng Việt (Markdown rõ ràng có bảng số liệu, nhận định điều hành, cảnh báo rủi ro và 3-5 hành động đề xuất cụ thể cho Chủ tịch). Chỉ trả về nội dung báo cáo Markdown, không giải thích thừa.`,
+    ].join("\n");
+
+    const aiRes = await runLiveModelWithFailover(prefProvider, prefModel, prompt, envMap);
+
+    const finalLoc = findTaskLocation(taskId);
+    if (!finalLoc) throw new Error(`Đầu việc '${taskId}' bị thay đổi trong lúc chạy.`);
+    const finalTask = { ...finalLoc.store.tasks[finalLoc.index] };
+
+    if (!aiRes.ok) {
+      finalTask.status = "AGENT_ERROR";
+      finalTask.execution_stage = "FAILED";
+      finalTask.reported_to_director = true;
+      finalTask.escalated_level = "DIRECTOR";
+      finalTask.issue_reason = aiRes.notes;
+      finalTask.updated_at = nowStr();
+      finalLoc.store.tasks[finalLoc.index] = finalTask;
+      writeJsonSafe(finalLoc.tasksPath, finalLoc.store);
+      syncParentProgress(finalTask.ceo_assignment_id);
+      return { ok: false, task: finalTask, error: aiRes.notes };
+    }
+
+    // Build rule-compliant filename & save report into BOTH department BAO-CAO and BUSINESS DATA/OUT
+    const cleanTitle = task.title
+      .replace(/^\[.*?\]\s*/g, "")
+      .replace(/^Điều phối:\s*/i, "")
+      .replace(/^Thực thi & kiểm chứng:\s*/i, "")
+      .trim() || "BaoCaoThucThi";
+    const fileName = buildCompliantFileName({
+      title: cleanTitle,
+      agent: task.agent_display_name || "Agent",
+      dept_code: dept.code,
+      ext: "md",
+    });
+    const root = getGroupRoot();
+    const deptReportPath = path.join(root, dept.path, "BAO-CAO", fileName);
+    const bizOutPath = path.join(root, "BUSINESS DATA", "OUT", fileName);
+
+    const reportHeader =
+      `<!-- Generated LIVE by ${aiRes.executedModel} | Task: ${task.task_id} | At: ${nowStr()} -->\n\n`;
+    fs.mkdirSync(path.dirname(deptReportPath), { recursive: true });
+    fs.mkdirSync(path.dirname(bizOutPath), { recursive: true });
+    fs.writeFileSync(deptReportPath, reportHeader + aiRes.content + "\n", "utf-8");
+    fs.writeFileSync(bizOutPath, reportHeader + aiRes.content + "\n", "utf-8");
+
+    const relBizOut = `BUSINESS DATA/OUT/${fileName}`;
+    finalTask.status = "COMPLETED";
+    finalTask.execution_stage = "SUCCEEDED";
+    finalTask.progress_pct = 100;
+    finalTask.executed_model = aiRes.executedModel;
+    finalTask.output_artifact_path = relBizOut;
+    finalTask.output_summary = `${aiRes.notes}. Đã xuất báo cáo chuẩn luật cứng tại ${relBizOut}.`;
+    finalTask.issue_reason = "";
+    finalTask.data_origin = "LIVE";
+    finalTask.updated_at = nowStr();
+    finalLoc.store.tasks[finalLoc.index] = finalTask;
+    writeJsonSafe(finalLoc.tasksPath, finalLoc.store);
+
+    syncParentProgress(
+      finalTask.ceo_assignment_id,
+      `[HOÀN THÀNH 100% · Thực thi bởi ${aiRes.executedModel} · Báo cáo: ${relBizOut}]`
+    );
+
+    await appendActivityLog({
+      agent_id: finalTask.agent_id,
+      employee_code: finalTask.employee_code,
+      display_name: finalTask.agent_display_name,
+      department_id: dept.id,
+      department_name: dept.name,
+      previous_status: "IN_PROGRESS",
+      new_status: "COMPLETED",
+      action_note: `[${finalTask.task_id}] Hoàn thành thực thi AI (${aiRes.executedModel}) -> ${fileName}`,
+      actor: `${finalTask.agent_display_name} (${aiRes.executedModel})`,
+    });
+
+    // Mandatory 6-item Post-Task Compliance Record
+    try {
+      recordPostTaskCompliance({
+        department_id: dept.id,
+        agent: `${finalTask.employee_code}-${finalTask.agent_display_name}`,
+        task_id: finalTask.task_id,
+        status: "COMPLETED",
+        summary: `Hoàn tất tự động đầu việc '${finalTask.title}' bằng ${aiRes.executedModel}.`,
+        memory: `Đã tổng hợp dữ liệu thật${liveMetaBlock ? " + Meta Graph API LIVE" : ""} và xuất báo cáo ${fileName} vào BAO-CAO & BUSINESS DATA/OUT.`,
+        error: "NONE",
+        lesson_learned: `Động cơ tự thực thi & auto-failover model đảm bảo đầu việc không bị treo ở trạng thái QUEUED.`,
+        model_used: aiRes.executedModel,
+        output_file: relBizOut,
+      });
+    } catch {
+      // non-fatal
+    }
+
+    await syncWorkTablesToMySql();
+    return {
+      ok: true,
+      task: finalTask,
+      output_file: relBizOut,
+      executed_model: aiRes.executedModel,
+    };
+  } finally {
+    RUNNING_TASK_IDS.delete(taskId);
+  }
+}
+
+export function triggerTaskExecutionAsync(taskId: string): void {
+  if (RUNNING_TASK_IDS.has(taskId)) return;
+  setTimeout(() => {
+    executeAgentTaskNow(taskId).catch(() => {
+      // Error already recorded on task record inside executeAgentTaskNow
+    });
+  }, 50);
+}
+
+export function getQueuedOrPendingTasksForAssignment(assignmentId: string): AgentTask[] {
+  const cfg = getCompanyConfig();
+  const out: AgentTask[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const s = readJsonSafe<DeptTasksStore>(getDeptTasksPath(d.path), { schema_version: "1.1.0", department_id: d.id, tasks: [] });
+    for (const t of s.tasks || []) {
+      if (t.ceo_assignment_id === assignmentId && t.status !== "COMPLETED" && t.status !== "DIRECTOR_RESOLVED") {
+        out.push(t);
+      }
+    }
+  }
+  return out;
+}

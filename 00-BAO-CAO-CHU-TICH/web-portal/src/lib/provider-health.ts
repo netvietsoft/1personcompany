@@ -189,6 +189,8 @@ function detectLocalOAuthSession(providerId: string): { detected: boolean; sourc
       { parts: [".gemini", "oauth_creds.json"], label: "~/.gemini/oauth_creds.json (Gemini OAuth)" },
       { parts: [".gemini", "google_accounts.json"], label: "~/.gemini/google_accounts.json (Google Account)" },
       { parts: [".gemini", "antigravity-cli", "oauth_creds.json"], label: "~/.gemini/antigravity-cli (Antigravity OAuth)" },
+      { parts: [".gemini", "antigravity-cli", "jetski_state.pbtxt"], label: "~/.gemini/antigravity-cli (Google Antigravity LIVE Session)" },
+      { parts: [".gemini", "settings.json"], label: "~/.gemini/settings.json (Gemini / Antigravity Config)" },
     ],
     qwen: [
       { parts: [".qwen", "oauth_creds.json"], label: "~/.qwen/oauth_creds.json (Qwen OAuth)" },

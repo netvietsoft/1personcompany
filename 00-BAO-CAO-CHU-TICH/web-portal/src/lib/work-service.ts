@@ -107,13 +107,13 @@ export interface AgentTask {
   updated_at: string;
 }
 
-interface CeoBoardStore {
+export interface CeoBoardStore {
   schema_version: string;
   chairman_requests: ChairmanRequest[];
   ceo_assignments: CeoAssignment[];
 }
 
-interface DeptTasksStore {
+export interface DeptTasksStore {
   schema_version: string;
   department_id: string;
   tasks: AgentTask[];
