@@ -584,14 +584,16 @@ export default function WorkDelegationPanel({
                 </div>
                 <div className="btn-row">
                   <button
-                    className={`btn btn-sm ${ceoPolicy.mode === "SINGLE_CEO_HUB" ? "btn-primary" : "btn-secondary"}`}
+                    className={`btn btn-sm ${ceoPolicy.mode === "SINGLE_CEO_HUB" ? "btn-active-blue" : "btn-secondary"}`}
+                    aria-pressed={ceoPolicy.mode === "SINGLE_CEO_HUB"}
                     disabled={busy}
                     onClick={() => handleToggleCeoMode("SINGLE_CEO_HUB")}
                   >
                     Chỉ dùng 1 CEO phân công
                   </button>
                   <button
-                    className={`btn btn-sm ${ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "btn-primary" : "btn-secondary"}`}
+                    className={`btn btn-sm ${ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "btn-active-blue" : "btn-secondary"}`}
+                    aria-pressed={ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK"}
                     disabled={busy}
                     onClick={() => handleToggleCeoMode("MULTI_MODEL_AUTO_FALLBACK")}
                   >
@@ -794,7 +796,7 @@ export default function WorkDelegationPanel({
                         <SlidersHorizontal size={13} /> Cập nhật
                       </button>
                       <button
-                        className={`btn btn-sm ${deptIssues > 0 ? "btn-danger-soft" : "btn-ghost"}`}
+                        className="btn btn-sm btn-secondary"
                         onClick={() => jumpToDeptBoard(a.department_id, deptIssues > 0)}
                       >
                         {deptIssues > 0 ? `Xử lý ${deptIssues} sự cố` : "Xem phòng"} <ArrowUpRight size={13} />
@@ -832,7 +834,7 @@ export default function WorkDelegationPanel({
                     </div>
                     {t.issue_reason && <div style={{ fontSize: "0.82rem", color: "var(--signal-danger)" }}>{t.issue_reason}</div>}
                     <div className="btn-row">
-                      <button className="btn btn-danger-soft btn-sm" onClick={() => jumpToDeptBoard(t.department_id, true)}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(t.department_id, true)}>
                         <Wrench size={13} /> Vào phòng ban để Giám đốc xử lý
                       </button>
                     </div>
@@ -938,13 +940,13 @@ export default function WorkDelegationPanel({
                     {t.director_action_note && <div className="director-note-box">{t.director_action_note}</div>}
 
                     <div className="btn-row">
-                      <button className="btn btn-ok-soft btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
                         <Check size={13} /> Giám đốc xử lý xong
                       </button>
                       <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "REASSIGN_AGENT")}>
                         <UserCheck size={13} /> Giao lại Agent khác
                       </button>
-                      <button className="btn btn-danger-soft btn-sm" onClick={() => openDirectorModal(t, "ESCALATE_UP")}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "ESCALATE_UP")}>
                         <ArrowUpRight size={13} /> Đẩy lên CEO / Chủ tịch
                       </button>
                     </div>
@@ -1050,7 +1052,7 @@ export default function WorkDelegationPanel({
                                   Cập nhật / Báo lỗi
                                 </button>
                                 {(issue || t.status === "ESCALATED_TO_CEO") && (
-                                  <button className="btn btn-danger-soft btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
+                                  <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
                                     Giám đốc xử lý
                                   </button>
                                 )}
@@ -1131,7 +1133,7 @@ export default function WorkDelegationPanel({
                             Cập nhật / Báo lỗi
                           </button>
                           {(issue || t.status === "ESCALATED_TO_CEO") && (
-                            <button className="btn btn-danger-soft btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
+                            <button className="btn btn-secondary btn-sm" onClick={() => openDirectorModal(t, "DIRECTOR_RESOLVE")}>
                               <Wrench size={13} /> Giám đốc xử lý
                             </button>
                           )}

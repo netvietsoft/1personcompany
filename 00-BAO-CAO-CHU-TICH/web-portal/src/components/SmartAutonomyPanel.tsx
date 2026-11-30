@@ -1005,7 +1005,8 @@ export default function SmartAutonomyPanel({
                       </td>
                       <td>
                         <button
-                          className={`btn btn-sm ${p.can_search_install_skills ? "btn-ok-soft" : "btn-secondary"}`}
+                          className={`btn btn-sm ${p.can_search_install_skills ? "btn-active-ok" : "btn-secondary"}`}
+                          aria-pressed={p.can_search_install_skills}
                           disabled={busy}
                           onClick={() => handleTogglePerm(p, "can_search_install_skills")}
                         >
@@ -1014,7 +1015,8 @@ export default function SmartAutonomyPanel({
                       </td>
                       <td>
                         <button
-                          className={`btn btn-sm ${p.can_search_clone_github ? "btn-ok-soft" : "btn-secondary"}`}
+                          className={`btn btn-sm ${p.can_search_clone_github ? "btn-active-ok" : "btn-secondary"}`}
+                          aria-pressed={p.can_search_clone_github}
                           disabled={busy}
                           onClick={() => handleTogglePerm(p, "can_search_clone_github")}
                         >
@@ -1023,7 +1025,8 @@ export default function SmartAutonomyPanel({
                       </td>
                       <td>
                         <button
-                          className={`btn btn-sm ${p.can_connect_external_mcp_api ? "btn-ok-soft" : "btn-secondary"}`}
+                          className={`btn btn-sm ${p.can_connect_external_mcp_api ? "btn-active-ok" : "btn-secondary"}`}
+                          aria-pressed={p.can_connect_external_mcp_api}
                           disabled={busy}
                           onClick={() => handleTogglePerm(p, "can_connect_external_mcp_api")}
                         >
@@ -1032,7 +1035,8 @@ export default function SmartAutonomyPanel({
                       </td>
                       <td>
                         <button
-                          className={`btn btn-sm ${p.can_pull_external_data ? "btn-ok-soft" : "btn-secondary"}`}
+                          className={`btn btn-sm ${p.can_pull_external_data ? "btn-active-ok" : "btn-secondary"}`}
+                          aria-pressed={p.can_pull_external_data}
                           disabled={busy}
                           onClick={() => handleTogglePerm(p, "can_pull_external_data")}
                         >
@@ -1057,28 +1061,32 @@ export default function SmartAutonomyPanel({
                   </div>
                   <div className="btn-row">
                     <button
-                      className={`btn btn-sm ${p.can_search_install_skills ? "btn-ok-soft" : "btn-secondary"}`}
+                      className={`btn btn-sm ${p.can_search_install_skills ? "btn-active-ok" : "btn-secondary"}`}
+                      aria-pressed={p.can_search_install_skills}
                       disabled={busy}
                       onClick={() => handleTogglePerm(p, "can_search_install_skills")}
                     >
                       Skills: {p.can_search_install_skills ? "Bật" : "Tắt"}
                     </button>
                     <button
-                      className={`btn btn-sm ${p.can_search_clone_github ? "btn-ok-soft" : "btn-secondary"}`}
+                      className={`btn btn-sm ${p.can_search_clone_github ? "btn-active-ok" : "btn-secondary"}`}
+                      aria-pressed={p.can_search_clone_github}
                       disabled={busy}
                       onClick={() => handleTogglePerm(p, "can_search_clone_github")}
                     >
                       GitHub: {p.can_search_clone_github ? "Bật" : "Tắt"}
                     </button>
                     <button
-                      className={`btn btn-sm ${p.can_connect_external_mcp_api ? "btn-ok-soft" : "btn-secondary"}`}
+                      className={`btn btn-sm ${p.can_connect_external_mcp_api ? "btn-active-ok" : "btn-secondary"}`}
+                      aria-pressed={p.can_connect_external_mcp_api}
                       disabled={busy}
                       onClick={() => handleTogglePerm(p, "can_connect_external_mcp_api")}
                     >
                       MCP/API: {p.can_connect_external_mcp_api ? "Bật" : "Tắt"}
                     </button>
                     <button
-                      className={`btn btn-sm ${p.can_pull_external_data ? "btn-ok-soft" : "btn-secondary"}`}
+                      className={`btn btn-sm ${p.can_pull_external_data ? "btn-active-ok" : "btn-secondary"}`}
+                      aria-pressed={p.can_pull_external_data}
                       disabled={busy}
                       onClick={() => handleTogglePerm(p, "can_pull_external_data")}
                     >

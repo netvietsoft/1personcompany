@@ -713,7 +713,7 @@ export default function ChairmanPortalApp() {
 
       <button className={`nav-btn ${tab === "work" ? "active" : ""}`} onClick={() => selectTab("work")}>
         <span className="nav-btn-left">
-          <ClipboardList size={17} color={workIssuesCount > 0 ? "#d93025" : undefined} /> Giao việc &amp; Tiến độ
+          <ClipboardList size={17} /> Giao việc &amp; Tiến độ
         </span>
         {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
       </button>
@@ -739,7 +739,7 @@ export default function ChairmanPortalApp() {
 
       <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => selectTab("keys")}>
         <span className="nav-btn-left">
-          <KeyRound size={17} color={criticalProviders.length > 0 ? "#d93025" : undefined} /> AI Keys &amp; Sự cố
+          <KeyRound size={17} /> AI Keys &amp; Sự cố
         </span>
         {criticalProviders.length > 0 ? (
           <span className="nav-badge nav-badge-danger">{criticalProviders.length} lỗi</span>
@@ -947,7 +947,8 @@ export default function ChairmanPortalApp() {
           </div>
           <div className="topbar-actions">
             <button
-              className={`btn btn-sm ${sysControl.emergency_stop ? "btn-danger" : "btn-danger-soft"}`}
+              className={`btn btn-sm ${sysControl.emergency_stop ? "btn-active-danger" : "btn-secondary"}`}
+              aria-pressed={sysControl.emergency_stop}
               disabled={busy}
               onClick={handleToggleEmergencyStop}
               title="Dừng khẩn toàn bộ phân công & nhân bản hệ thống"
@@ -1019,7 +1020,7 @@ export default function ChairmanPortalApp() {
                     <AlertTriangle size={18} color="#d93025" />
                     <b style={{ fontSize: "0.95rem" }}>Sự cố / Chậm tiến độ Agent đang chờ Giám đốc phòng &amp; CEO xử lý ({workIssuesCount})</b>
                   </div>
-                  <button className="btn btn-danger-soft btn-sm" onClick={() => jumpToWork("ceo")}>
+                  <button className="btn btn-secondary btn-sm" onClick={() => jumpToWork("ceo")}>
                     Mở Bảng Giao việc CEO <ArrowUpRight size={13} />
                   </button>
                 </div>
@@ -1228,7 +1229,7 @@ export default function ChairmanPortalApp() {
                           </button>
                         )}
                         {p.severity === "CRITICAL" && (
-                          <button className="btn btn-ok-soft btn-sm" onClick={() => handleMarkProviderHealthy(p.provider_id)}>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleMarkProviderHealthy(p.provider_id)}>
                             <Check size={13} /> Đã khắc phục
                           </button>
                         )}
@@ -1342,13 +1343,25 @@ export default function ChairmanPortalApp() {
                           </button>
                         ) : (
                           <>
-                            <button className="btn btn-ok-soft btn-sm" onClick={() => handleChangeWorkStatus(a.id, "WORKING")}>
+                            <button
+                              className={`btn btn-sm ${a.work_status === "WORKING" ? "btn-active-ok" : "btn-secondary"}`}
+                              aria-pressed={a.work_status === "WORKING"}
+                              onClick={() => handleChangeWorkStatus(a.id, "WORKING")}
+                            >
                               <Play size={12} /> Làm việc
                             </button>
-                            <button className="btn btn-secondary btn-sm" onClick={() => handleChangeWorkStatus(a.id, "ON_BREAK")}>
+                            <button
+                              className={`btn btn-sm ${a.work_status === "ON_BREAK" ? "btn-active-warn" : "btn-secondary"}`}
+                              aria-pressed={a.work_status === "ON_BREAK"}
+                              onClick={() => handleChangeWorkStatus(a.id, "ON_BREAK")}
+                            >
                               <Coffee size={12} /> Nghỉ
                             </button>
-                            <button className="btn btn-danger-soft btn-sm" onClick={() => handleChangeWorkStatus(a.id, "PAUSED")}>
+                            <button
+                              className={`btn btn-sm ${a.work_status === "PAUSED" || a.work_status === "OFFLINE" ? "btn-active-danger" : "btn-secondary"}`}
+                              aria-pressed={a.work_status === "PAUSED" || a.work_status === "OFFLINE"}
+                              onClick={() => handleChangeWorkStatus(a.id, "PAUSED")}
+                            >
                               <Pause size={12} /> Dừng
                             </button>
                           </>

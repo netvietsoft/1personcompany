@@ -164,16 +164,16 @@ a:focus-visible {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: #1e293b;
+  color: #18181b;
   padding: 9px 11px;
   border-radius: 10px;
   cursor: pointer;
   font-weight: 600;
   font-size: 0.89rem;
   text-align: left;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .nav-btn-left {
@@ -184,14 +184,15 @@ a:focus-visible {
 }
 
 .nav-btn:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--text-primary);
+  background: #f4f4f5;
+  color: #09090b;
 }
 
 .nav-btn.active {
   background: var(--accent-blue-soft);
+  border-color: rgba(0, 102, 204, 0.2);
   color: var(--accent-blue);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .nav-badge {
@@ -199,10 +200,16 @@ a:focus-visible {
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--text-secondary);
+  background: #e4e4e7;
+  color: #18181b;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.nav-btn:not(.active) .nav-badge-danger,
+.nav-btn:not(.active) .nav-badge-warn {
+  background: #e4e4e7;
+  color: #09090b;
 }
 
 .nav-badge-danger {
@@ -474,55 +481,115 @@ a:focus-visible {
 }
 
 .btn-secondary {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-color: var(--border-strong);
+  background: #ffffff;
+  color: #09090b;
+  border-color: #d4d4d8;
 }
 .btn-secondary:hover {
-  background: var(--bg-subtle);
+  background: #f4f4f5;
+  border-color: #a1a1aa;
+  color: #09090b;
 }
 
 .btn-ghost {
   background: transparent;
-  color: var(--text-secondary);
+  color: #18181b;
+  border-color: transparent;
 }
 .btn-ghost:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--text-primary);
+  background: #f4f4f5;
+  color: #09090b;
 }
 
+/* Semantic Active Button States — Color ONLY when Active */
+.btn-active-ok {
+  background: var(--signal-ok);
+  color: #ffffff;
+  border-color: var(--signal-ok);
+}
+.btn-active-ok:hover {
+  background: #166534;
+  border-color: #166534;
+}
+
+.btn-active-warn {
+  background: var(--signal-warn);
+  color: #ffffff;
+  border-color: var(--signal-warn);
+}
+.btn-active-warn:hover {
+  background: #854d0e;
+  border-color: #854d0e;
+}
+
+.btn-active-danger,
 .btn-danger {
   background: var(--signal-danger);
   color: #ffffff;
+  border-color: var(--signal-danger);
 }
+.btn-active-danger:hover,
 .btn-danger:hover {
   background: var(--signal-danger-hover);
+  border-color: var(--signal-danger-hover);
 }
 
+.btn-active-blue {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-color: var(--accent-blue);
+}
+.btn-active-blue:hover {
+  background: var(--accent-blue-hover);
+  border-color: var(--accent-blue-hover);
+}
+
+/* Soft variants default to crisp monochrome when inactive; reveal semantic color only on active/hover */
 .btn-danger-soft {
-  background: var(--signal-danger-soft);
-  color: var(--signal-danger);
+  background: #ffffff;
+  color: #09090b;
+  border-color: #d4d4d8;
 }
 .btn-danger-soft:hover {
+  background: #f4f4f5;
+  border-color: #a1a1aa;
+  color: #09090b;
+}
+.btn-danger-soft.active {
   background: var(--signal-danger);
+  border-color: var(--signal-danger);
   color: #ffffff;
 }
 
 .btn-ok-soft {
-  background: var(--signal-ok-soft);
-  color: var(--signal-ok);
+  background: #ffffff;
+  color: #09090b;
+  border-color: #d4d4d8;
 }
 .btn-ok-soft:hover {
+  background: #f4f4f5;
+  border-color: #a1a1aa;
+  color: #09090b;
+}
+.btn-ok-soft.active {
   background: var(--signal-ok);
+  border-color: var(--signal-ok);
   color: #ffffff;
 }
 
 .btn-warn-soft {
-  background: var(--signal-warn-soft);
-  color: var(--signal-warn);
+  background: #ffffff;
+  color: #09090b;
+  border-color: #d4d4d8;
 }
 .btn-warn-soft:hover {
+  background: #f4f4f5;
+  border-color: #a1a1aa;
+  color: #09090b;
+}
+.btn-warn-soft.active {
   background: var(--signal-warn);
+  border-color: var(--signal-warn);
   color: #ffffff;
 }
 
@@ -807,71 +874,88 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* Segmented Control (Crisp Bright Light Style) */
+/* Segmented Control (No Scroll — Wraps Cleanly, Monochrome Inactive / Colored Active) */
 .segmented-wrap {
   max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 2px;
+  overflow: visible;
 }
 
 .segmented {
-  display: inline-flex;
-  background: #eef2f7;
-  border: 1px solid #d8e0eb;
-  padding: 3px;
-  border-radius: 10px;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  background: #f4f4f5;
+  border: 1px solid #d4d4d8;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+  width: fit-content;
   max-width: 100%;
 }
 
+.segmented-btn svg {
+  flex-shrink: 0;
+}
+
 .segmented-btn {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: #27303f;
-  padding: 6px 13px;
-  border-radius: 8px;
+  color: #18181b;
+  padding: 7px 13px;
+  border-radius: 9px;
   font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.segmented-btn:hover:not(.active) {
+  background: #e4e4e7;
+  color: #09090b;
+}
+
+.segmented-btn:not(.active) .nav-badge,
+.segmented-btn:not(.active) .nav-badge-danger,
+.segmented-btn:not(.active) .nav-badge-warn {
+  background: #27272a;
+  color: #ffffff;
 }
 
 .segmented-btn.active {
-  background: #ffffff;
-  color: #09090b;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 102, 204, 0.25);
 }
 
-/* Department chip strip (wraps cleanly on desktop, swipes smoothly on mobile) */
+.segmented-btn.active .nav-badge,
+.segmented-btn.active .nav-badge-danger,
+.segmented-btn.active .nav-badge-warn {
+  background: #ffffff;
+  color: var(--accent-blue);
+}
+
+/* Department chip strip (Zero Horizontal Scroll — Always Wraps Cleanly on Desktop & Mobile) */
 .dept-chip-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 14px;
-}
-
-@media (max-width: 900px) {
-  .dept-chip-strip {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 4px;
-  }
-  .dept-chip-strip::-webkit-scrollbar {
-    display: none;
-  }
+  overflow: visible;
 }
 
 .dept-chip {
-  flex: 0 0 auto;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--text-primary);
+  flex: 0 1 auto;
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  color: #09090b;
   border-radius: 999px;
   padding: 7px 13px;
   font-size: 0.81rem;
@@ -880,7 +964,14 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: left;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.dept-chip:hover:not(.active) {
+  background: #f4f4f5;
+  border-color: #a1a1aa;
 }
 
 .dept-chip.active {
@@ -890,7 +981,7 @@ code {
 }
 
 .dept-chip .chip-alert {
-  background: var(--signal-danger);
+  background: #18181b;
   color: #ffffff;
   font-size: 0.7rem;
   padding: 0 6px;
@@ -1349,7 +1440,7 @@ textarea:focus {
     position: relative;
     border: none;
     background: transparent;
-    color: var(--text-secondary);
+    color: #18181b;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1370,7 +1461,7 @@ textarea:focus {
     position: absolute;
     top: 2px;
     right: calc(50% - 18px);
-    background: var(--signal-danger);
+    background: #18181b;
     color: #ffffff;
     font-size: 0.62rem;
     font-weight: 700;
@@ -1380,6 +1471,10 @@ textarea:focus {
     line-height: 16px;
     border-radius: 999px;
     text-align: center;
+  }
+
+  .bottom-tab.active .bottom-tab-count {
+    background: var(--signal-danger);
   }
 
   .main-area {
@@ -1433,6 +1528,17 @@ textarea:focus {
 
   .topbar h1 {
     font-size: 1.25rem;
+  }
+
+  .segmented-wrap,
+  .segmented {
+    width: 100%;
+  }
+
+  .segmented-btn {
+    flex: 1 1 calc(50% - 4px);
+    padding: 8px 10px;
+    font-size: 0.8rem;
   }
 
   .topbar-actions {

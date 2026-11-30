@@ -446,16 +446,16 @@ export default function VirtualOffice3D({
   return (
     <div className="office-3d-wrap">
       <div className="office-3d-hud">
-        <button className={`btn btn-sm ${camPreset === "HQ" ? "btn-primary" : "btn-ghost"}`} onClick={() => setCamPreset("HQ")}>
+        <button className={`btn btn-sm ${camPreset === "HQ" ? "btn-active-blue" : "btn-secondary"}`} aria-pressed={camPreset === "HQ"} onClick={() => setCamPreset("HQ")}>
           <Eye size={14} /> Toàn cảnh
         </button>
-        <button className={`btn btn-sm ${camPreset === "LOUNGE" ? "btn-primary" : "btn-ghost"}`} onClick={() => setCamPreset("LOUNGE")}>
+        <button className={`btn btn-sm ${camPreset === "LOUNGE" ? "btn-active-blue" : "btn-secondary"}`} aria-pressed={camPreset === "LOUNGE"} onClick={() => setCamPreset("LOUNGE")}>
           <Coffee size={14} /> Khu nghỉ / Hết token
         </button>
-        <button className={`btn btn-sm ${camPreset === "MKT" ? "btn-primary" : "btn-ghost"}`} onClick={() => setCamPreset("MKT")}>
+        <button className={`btn btn-sm ${camPreset === "MKT" ? "btn-active-blue" : "btn-secondary"}`} aria-pressed={camPreset === "MKT"} onClick={() => setCamPreset("MKT")}>
           Marketing (34+)
         </button>
-        <button className={`btn btn-sm ${camPreset === "TECH" ? "btn-primary" : "btn-ghost"}`} onClick={() => setCamPreset("TECH")}>
+        <button className={`btn btn-sm ${camPreset === "TECH" ? "btn-active-blue" : "btn-secondary"}`} aria-pressed={camPreset === "TECH"} onClick={() => setCamPreset("TECH")}>
           SP &amp; Công nghệ
         </button>
         <a
@@ -508,13 +508,25 @@ export default function VirtualOffice3D({
             </button>
           )}
           <div className="btn-row">
-            <button className="btn btn-ok-soft btn-sm" onClick={() => onChangeWorkStatus(selectedAgent.id, "WORKING")}>
+            <button
+              className={`btn btn-sm ${selectedAgent.work_status === "WORKING" ? "btn-active-ok" : "btn-secondary"}`}
+              aria-pressed={selectedAgent.work_status === "WORKING"}
+              onClick={() => onChangeWorkStatus(selectedAgent.id, "WORKING")}
+            >
               <Play size={13} /> Làm việc
             </button>
-            <button className="btn btn-secondary btn-sm" onClick={() => onChangeWorkStatus(selectedAgent.id, "ON_BREAK")}>
+            <button
+              className={`btn btn-sm ${selectedAgent.work_status === "ON_BREAK" ? "btn-active-warn" : "btn-secondary"}`}
+              aria-pressed={selectedAgent.work_status === "ON_BREAK"}
+              onClick={() => onChangeWorkStatus(selectedAgent.id, "ON_BREAK")}
+            >
               <Coffee size={13} /> Cho nghỉ
             </button>
-            <button className="btn btn-danger-soft btn-sm" onClick={() => onChangeWorkStatus(selectedAgent.id, "PAUSED")}>
+            <button
+              className={`btn btn-sm ${selectedAgent.work_status === "PAUSED" || selectedAgent.work_status === "OFFLINE" ? "btn-active-danger" : "btn-secondary"}`}
+              aria-pressed={selectedAgent.work_status === "PAUSED" || selectedAgent.work_status === "OFFLINE"}
+              onClick={() => onChangeWorkStatus(selectedAgent.id, "PAUSED")}
+            >
               <Pause size={13} /> Dừng
             </button>
           </div>
