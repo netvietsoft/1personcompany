@@ -1,0 +1,973 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  BookOpen,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Eye,
+  Factory,
+  FileSpreadsheet,
+  FolderOpen,
+  RefreshCw,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+} from "lucide-react";
+
+export type ChairmanReportLeafKey =
+  | "ho-so-trinh-duyet"
+  | "doanh-thu-hang-ngay"
+  | "chi-phi-hang-ngay"
+  | "kinh-doanh-nhan-vien"
+  | "san-xuat-kho-xuong";
+
+const CATEGORY_TABS: Array<{ key: ChairmanReportLeafKey; label: string; slug: string }> = [
+  { key: "ho-so-trinh-duyet", label: "Hồ sơ & Báo cáo gửi lên", slug: "ho-so-trinh-duyet" },
+  { key: "doanh-thu-hang-ngay", label: "Doanh thu hàng ngày", slug: "doanh-thu-hang-ngay" },
+  { key: "chi-phi-hang-ngay", label: "Chi phí hàng ngày & Lãi/Lỗ", slug: "chi-phi-hang-ngay" },
+  { key: "kinh-doanh-nhan-vien", label: "Kinh doanh & Nhân viên", slug: "kinh-doanh-nhan-vien" },
+  { key: "san-xuat-kho-xuong", label: "Sản xuất · Xưởng · Kho", slug: "san-xuat-kho-xuong" },
+];
+
+function fmtVnd(val: number): string {
+  const n = Number(val) || 0;
+  const abs = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2)} tỷ`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)} tr`;
+  return `${sign}${Math.round(abs).toLocaleString("vi-VN")} đ`;
+}
+
+function fmtExactVnd(val: number): string {
+  return `${Math.round(Number(val) || 0).toLocaleString("vi-VN")} đ`;
+}
+
+interface ChairmanReportsPanelProps {
+  initialLeaf?: string;
+  initialReportSlug?: string;
+  onNavigatePath: (href: string) => void;
+  onEscalationDecision: (escId: string, decision: "APPROVED" | "REJECTED") => Promise<void>;
+  onNotify: (msg: string, err?: boolean) => void;
+  onDataChanged: () => Promise<void>;
+}
+
+export default function ChairmanReportsPanel({
+  initialLeaf,
+  initialReportSlug,
+  onNavigatePath,
+  onEscalationDecision,
+  onNotify,
+  onDataChanged,
+}: ChairmanReportsPanelProps) {
+  const validLeaf = (val?: string): ChairmanReportLeafKey => {
+    if (
+      val === "doanh-thu-hang-ngay" ||
+      val === "chi-phi-hang-ngay" ||
+      val === "kinh-doanh-nhan-vien" ||
+      val === "san-xuat-kho-xuong" ||
+      val === "ho-so-trinh-duyet"
+    ) {
+      return val;
+    }
+    return "ho-so-trinh-duyet";
+  };
+
+  const [activeLeaf, setActiveLeaf] = useState<ChairmanReportLeafKey>(validLeaf(initialLeaf));
+  const [hub, setHub] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [deptFilter, setDeptFilter] = useState("ALL");
+  const [readFilter, setReadFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
+  const [docSearch, setDocSearch] = useState("");
+  const [pnlFilter, setPnlFilter] = useState<"ALL" | "WIN" | "LOSS">("ALL");
+  const [busyEsc, setBusyEsc] = useState("");
+
+  // 1-Click Office Docs Viewer Modal
+  const [viewingDoc, setViewingDoc] = useState<any>(null);
+  const [viewerLoading, setViewerLoading] = useState(false);
+
+  useEffect(() => {
+    setActiveLeaf(validLeaf(initialLeaf));
+  }, [initialLeaf]);
+
+  const loadHub = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chairman/reports", { cache: "no-store" }).then((r) => r.json());
+      if (res.ok) setHub(res.data);
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHub();
+  }, [loadHub]);
+
+  const openReportDoc = useCallback(
+    async (doc: any, syncUrl = true) => {
+      setViewerLoading(true);
+      setViewingDoc({ ...doc, loading: true, docs_html: "", content: "" });
+      if (syncUrl && doc.seo_slug) {
+        onNavigatePath(`/ban-chu-tich/bao-cao/xem/${doc.seo_slug}`);
+      }
+      try {
+        const res = await fetch(
+          `/api/deliverables?path=${encodeURIComponent(doc.relative_path)}`,
+          { cache: "no-store" }
+        ).then((r) => r.json());
+        if (!res.ok) throw new Error(res.error);
+        setViewingDoc({
+          ...doc,
+          ...res.file,
+          loading: false,
+        });
+        await loadHub();
+        await onDataChanged();
+      } catch (err: any) {
+        onNotify(err?.message || "Không mở được nội dung báo cáo", true);
+        setViewingDoc(null);
+      } finally {
+        setViewerLoading(false);
+      }
+    },
+    [loadHub, onDataChanged, onNavigatePath, onNotify]
+  );
+
+  // Auto-open specific report if user visits /ban-chu-tich/bao-cao/xem/[reportSlug]
+  useEffect(() => {
+    if (!initialReportSlug || !hub?.submitted_reports?.length) return;
+    if (viewingDoc?.seo_slug === initialReportSlug) return;
+    const found = hub.submitted_reports.find((r: any) => r.seo_slug === initialReportSlug);
+    if (found) {
+      openReportDoc(found, false);
+    }
+  }, [initialReportSlug, hub, viewingDoc?.seo_slug, openReportDoc]);
+
+  const switchLeaf = (next: ChairmanReportLeafKey) => {
+    setActiveLeaf(next);
+    setViewingDoc(null);
+    onNavigatePath(`/ban-chu-tich/bao-cao/${next}`);
+  };
+
+  const handleDecision = async (escId: string, decision: "APPROVED" | "REJECTED") => {
+    setBusyEsc(escId);
+    try {
+      await onEscalationDecision(escId, decision);
+      await loadHub();
+    } finally {
+      setBusyEsc("");
+    }
+  };
+
+  const filteredDocs = useMemo(() => {
+    const list = hub?.submitted_reports || [];
+    return list.filter((d: any) => {
+      if (deptFilter !== "ALL" && d.department_id !== deptFilter) return false;
+      if (readFilter === "UNREAD" && d.is_read) return false;
+      if (readFilter === "READ" && !d.is_read) return false;
+      if (docSearch.trim()) {
+        const q = docSearch.toLowerCase();
+        if (!`${d.title} ${d.filename} ${d.department_name} ${d.author_label} ${d.category_label}`.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [hub, deptFilter, readFilter, docSearch]);
+
+  const filteredPnl = useMemo(() => {
+    const rows = hub?.product_pnl || [];
+    if (pnlFilter === "WIN") return rows.filter((r: any) => r.net_profit_vnd > 0);
+    if (pnlFilter === "LOSS") return rows.filter((r: any) => r.net_profit_vnd < 0);
+    return rows;
+  }, [hub, pnlFilter]);
+
+  const activeTabMeta = CATEGORY_TABS.find((t) => t.key === activeLeaf) || CATEGORY_TABS[0];
+
+  if (loading && !hub) {
+    return (
+      <div className="card">
+        <p className="muted">Đang tổng hợp Báo cáo trình Chủ tịch (Doanh thu · Chi phí · Kinh doanh · 12 Phòng ban)...</p>
+      </div>
+    );
+  }
+
+  const totals = hub?.period_totals || {};
+  const latestDay = hub?.latest_day || null;
+  const dailyMetrics = hub?.daily_metrics || [];
+  const maxDailyRev = Math.max(1, ...dailyMetrics.map((d: any) => d.revenue_vnd || 0));
+  const pendingDecisions = hub?.pending_decisions || [];
+  const deptRollup = hub?.department_rollup || [];
+  const pancake7d = hub?.pancake_7d || null;
+  const sc = hub?.supply_chain_summary || {};
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      {/* CHA -> CON -> LÁ BREADCRUMB */}
+      <div className="slug-breadcrumb-bar">
+        <div className="slug-breadcrumb-trail">
+          <Link href="/ban-chu-tich" onClick={(e) => { e.preventDefault(); onNavigatePath("/ban-chu-tich"); }}>
+            Bàn Chủ Tịch
+          </Link>
+          <ChevronRight size={13} />
+          <Link href="/ban-chu-tich/bao-cao" onClick={(e) => { e.preventDefault(); switchLeaf("ho-so-trinh-duyet"); }}>
+            Báo cáo trình Chủ tịch
+          </Link>
+          <ChevronRight size={13} />
+          <strong>{activeTabMeta.label}</strong>
+          {viewingDoc && (
+            <>
+              <ChevronRight size={13} />
+              <span className="pill pill-blue">{viewingDoc.filename}</span>
+            </>
+          )}
+        </div>
+        <div className="btn-row">
+          <code style={{ fontSize: "0.74rem" }}>
+            /ban-chu-tich/bao-cao/{viewingDoc?.seo_slug ? `xem/${viewingDoc.seo_slug}` : activeTabMeta.slug}
+          </code>
+          <button className="btn btn-secondary btn-sm" onClick={() => loadHub()}>
+            <RefreshCw size={13} /> Làm mới số liệu
+          </button>
+        </div>
+      </div>
+
+      {/* TOP 4 EXECUTIVE KPI CARDS */}
+      <div className="metric-grid">
+        <div className="metric-card" style={{ cursor: "pointer" }} onClick={() => switchLeaf("doanh-thu-hang-ngay")}>
+          <div className="metric-label">Doanh thu ghi nhận ({totals.days_count || 0} ngày gần nhất)</div>
+          <div className="metric-value" style={{ color: "var(--accent-blue)" }}>
+            {hub?.has_real_daily_financials ? fmtVnd(totals.revenue_vnd) : `${hub?.submitted_reports?.length || 0} báo cáo`}
+          </div>
+          <div className="metric-sub">
+            {latestDay
+              ? `Ngày ${latestDay.date}: ${fmtVnd(latestDay.revenue_vnd)} (${latestDay.orders} đơn)`
+              : "Bấm xem chi tiết báo cáo kinh doanh"}
+          </div>
+        </div>
+
+        <div className="metric-card" style={{ cursor: "pointer" }} onClick={() => switchLeaf("chi-phi-hang-ngay")}>
+          <div className="metric-label">Tổng chi phí (Ads + GV 30% + Ship)</div>
+          <div className="metric-value" style={{ color: "#b45309" }}>
+            {hub?.has_real_daily_financials ? fmtVnd(totals.total_cost_vnd) : "Theo phòng"}
+          </div>
+          <div className="metric-sub">
+            {hub?.has_real_daily_financials
+              ? `Riêng Ads: ${fmtVnd(totals.ads_spend_vnd)} (${totals.avg_ads_to_rev_pct}% DT · ROAS ${totals.avg_roas}x)`
+              : "Xem báo cáo tài chính chi tiết"}
+          </div>
+        </div>
+
+        <div className="metric-card" style={{ cursor: "pointer" }} onClick={() => switchLeaf("chi-phi-hang-ngay")}>
+          <div className="metric-label">Lợi nhuận ròng ước tính</div>
+          <div
+            className="metric-value"
+            style={{ color: (totals.est_net_profit_vnd || 0) >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}
+          >
+            {hub?.has_real_daily_financials ? fmtVnd(totals.est_net_profit_vnd) : "LIVE"}
+          </div>
+          <div className="metric-sub">
+            {hub?.has_real_daily_financials
+              ? `Biên ròng ước tính: ${totals.profit_margin_pct}% · ${totals.orders} đơn`
+              : "Cập nhật tự động từ TCKT & MKT"}
+          </div>
+        </div>
+
+        <div className="metric-card" style={{ cursor: "pointer" }} onClick={() => switchLeaf("ho-so-trinh-duyet")}>
+          <div className="metric-label">Trình Chủ tịch xem &amp; duyệt</div>
+          <div
+            className="metric-value"
+            style={{ color: pendingDecisions.length > 0 ? "var(--signal-danger)" : "var(--signal-ok)" }}
+          >
+            {pendingDecisions.length} chờ duyệt
+          </div>
+          <div className="metric-sub">
+            {hub?.unread_submitted_count || 0} văn bản chưa xem / {(hub?.submitted_reports || []).length} tổng hồ sơ
+          </div>
+        </div>
+      </div>
+
+      {/* CHILD SLUG NAVIGATION STRIP (CON -> LÁ) */}
+      <div className="segmented-wrap">
+        <div className="segmented">
+          {CATEGORY_TABS.map((t) => (
+            <button
+              key={t.key}
+              className={`segmented-btn ${activeLeaf === t.key ? "active" : ""}`}
+              onClick={() => switchLeaf(t.key)}
+            >
+              {t.key === "ho-so-trinh-duyet" && <BookOpen size={14} />}
+              {t.key === "doanh-thu-hang-ngay" && <TrendingUp size={14} />}
+              {t.key === "chi-phi-hang-ngay" && <Wallet size={14} />}
+              {t.key === "kinh-doanh-nhan-vien" && <Users size={14} />}
+              {t.key === "san-xuat-kho-xuong" && <Factory size={14} />}
+              {t.label}
+              {t.key === "ho-so-trinh-duyet" && (hub?.unread_submitted_count || 0) > 0 && (
+                <span className="nav-badge">{hub.unread_submitted_count}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ====================================================================
+          LEAF 1: HỒ SƠ & BÁO CÁO GỬI LÊN CHỦ TỊCH (CHỦ TỊCH CHỈ BẤM XEM & DUYỆT)
+          ==================================================================== */}
+      {activeLeaf === "ho-so-trinh-duyet" && (
+        <>
+          {/* Pending Chairman Decisions (100% Unified with Realtime 5 Channels!) */}
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Quyết định &amp; Tờ trình chờ Chủ tịch phê duyệt</h2>
+                <div className="muted">Đồng bộ 2 chiều tức thời với Bàn Chủ Tịch &amp; Realtime 5 Kênh — duyệt 1 nơi tự cập nhật cả hai.</div>
+              </div>
+              <span className={`pill ${pendingDecisions.length > 0 ? "pill-warn" : "pill-ok"}`}>
+                {pendingDecisions.length > 0 ? `${pendingDecisions.length} chờ Chủ tịch duyệt` : "Đã duyệt sạch"}
+              </span>
+            </div>
+
+            {pendingDecisions.length === 0 ? (
+              <div className="muted" style={{ padding: "8px 0", display: "flex", alignItems: "center", gap: 8 }}>
+                <CheckCircle2 size={16} color="#15803d" /> Không còn quyết định nào tồn đọng. Mọi đề xuất đã được Chủ tịch phê duyệt và đồng bộ.
+              </div>
+            ) : (
+              <div className="list-stack">
+                {pendingDecisions.map((e: any) => (
+                  <div className="list-row" key={e.escalation_id}>
+                    <div className="row-head">
+                      <div>
+                        <code>{e.escalation_id}</code>{" "}
+                        {e.linked_event_id && <span className="pill pill-blue" style={{ marginRight: 6 }}>Realtime · {e.linked_event_id}</span>}
+                        <b>{e.title}</b>
+                      </div>
+                      <span className={`pill ${e.priority === "HIGH" ? "pill-danger" : "pill-warn"}`}>{e.priority}</span>
+                    </div>
+                    <div className="muted">{e.question}</div>
+                    <div className="btn-row" style={{ marginTop: 6 }}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={busyEsc === e.escalation_id}
+                        onClick={() => handleDecision(e.escalation_id, "APPROVED")}
+                      >
+                        <Check size={13} /> Phê duyệt &amp; Thực thi ngay
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={busyEsc === e.escalation_id}
+                        onClick={() => handleDecision(e.escalation_id, "REJECTED")}
+                      >
+                        Từ chối
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* All Reports Submitted Up to Chairman — 1-Click View */}
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Báo cáo từ các phòng ban trình Chủ tịch ({filteredDocs.length})</h2>
+                <div className="muted">Chủ tịch chỉ cần bấm <b>Xem báo cáo</b> để đọc chuẩn văn phòng Docs, tải Word/Excel hoặc ra quyết định.</div>
+              </div>
+              <div className="filter-bar">
+                <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
+                  <option value="ALL">Tất cả phòng ban</option>
+                  {deptRollup.map((d: any) => (
+                    <option key={d.department_id} value={d.department_id}>
+                      {d.department_name} ({d.submitted_docs_count})
+                    </option>
+                  ))}
+                </select>
+                <select value={readFilter} onChange={(e) => setReadFilter(e.target.value as any)}>
+                  <option value="ALL">Tất cả trạng thái</option>
+                  <option value="UNREAD">Chưa xem ({hub?.unread_submitted_count || 0})</option>
+                  <option value="READ">Đã xem</option>
+                </select>
+                <input
+                  placeholder="Tìm tên báo cáo, người lập..."
+                  value={docSearch}
+                  onChange={(e) => setDocSearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {filteredDocs.length === 0 ? (
+              <p className="muted">Không có báo cáo nào khớp bộ lọc hiện tại.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Trạng thái</th>
+                      <th>Tiêu đề báo cáo &amp; Tệp gốc</th>
+                      <th>Phòng trình &amp; Nhân sự lập</th>
+                      <th>Nhóm báo cáo</th>
+                      <th>Cập nhật</th>
+                      <th>Thao tác 1-Click</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredDocs.map((d: any) => (
+                      <tr key={d.id} className={!d.is_read ? "report-row-unread" : ""}>
+                        <td>
+                          {d.is_read ? (
+                            <span className="pill pill-ok">Đã xem</span>
+                          ) : (
+                            <span className="pill pill-blue"><span className="unread-dot" /> Mới gửi</span>
+                          )}
+                        </td>
+                        <td>
+                          <b>{d.title}</b>
+                          <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>
+                            <code>{d.filename}</code>
+                          </div>
+                        </td>
+                        <td>
+                          <b>{d.department_name}</b>
+                          <div className="muted" style={{ fontSize: "0.76rem" }}>Lập bởi: {d.author_label}</div>
+                        </td>
+                        <td><span className="pill">{d.category_label}</span></td>
+                        <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{d.updated_at}</td>
+                        <td>
+                          <div className="btn-row">
+                            <button className="btn btn-primary btn-sm" onClick={() => openReportDoc(d)}>
+                              <Eye size={13} /> Xem báo cáo
+                            </button>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docx`}
+                            >
+                              <Download size={12} /> Word
+                            </a>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=xlsx`}
+                            >
+                              <FileSpreadsheet size={12} /> Excel
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Per-Department Quick Report Directory (Click straight into Dept Employee Reports Leaf!) */}
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Báo cáo nhân viên theo từng phòng ban ({deptRollup.length} phòng)</h2>
+                <div className="muted">Bấm vào bất kỳ phòng nào để xem toàn bộ báo cáo nhân viên AI trong phòng gửi lên Giám đốc &amp; Chủ tịch.</div>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 10 }}>
+              {deptRollup.map((d: any) => (
+                <div
+                  key={d.department_id}
+                  style={{
+                    border: "1px solid var(--border-hairline)",
+                    borderRadius: 12,
+                    padding: 13,
+                    background: "#fff",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <div className="row-head">
+                      <b style={{ fontSize: "0.88rem" }}>{d.department_name}</b>
+                      {d.unread_count > 0 ? (
+                        <span className="pill pill-blue">{d.unread_count} mới</span>
+                      ) : (
+                        <span className="pill">{d.submitted_docs_count} tệp</span>
+                      )}
+                    </div>
+                    <div className="muted" style={{ fontSize: "0.76rem", marginTop: 4 }}>
+                      {d.submitted_docs_count} văn bản báo cáo · {d.completed_tasks_count} nhiệm vụ xong
+                    </div>
+                    {d.latest_doc && (
+                      <div className="muted" style={{ fontSize: "0.74rem", marginTop: 4 }}>
+                        Mới nhất: <b>{d.latest_doc.title}</b>
+                      </div>
+                    )}
+                  </div>
+                  <div className="btn-row">
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onNavigatePath(`/giao-viec-tien-do/phong-ban/${d.department_slug}/bao-cao`)}
+                    >
+                      <FolderOpen size={12} /> Xem báo cáo nhân viên <ArrowUpRight size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ====================================================================
+          LEAF 2: BÁO CÁO DOANH THU HÀNG NGÀY (REAL DAILY DATA)
+          ==================================================================== */}
+      {activeLeaf === "doanh-thu-hang-ngay" && (
+        <>
+          {pancake7d && (
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Đối soát Doanh thu thực Pancake POS 7 ngày gần nhất (Snapshot {pancake7d.snapshot_date})</h2>
+                  <div className="muted">Số liệu khớp trực tiếp giữa Meta Ads và Đơn hàng thật trên Pancake POS.</div>
+                </div>
+                <span className="pill pill-ok">LIVE · ROAS thực ước tính {pancake7d.est_real_roas}x</span>
+              </div>
+              <div className="metric-grid" style={{ marginBottom: 0 }}>
+                <div className="metric-card">
+                  <div className="metric-label">Doanh thu đơn xác nhận (7 ngày)</div>
+                  <div className="metric-value" style={{ color: "var(--accent-blue)" }}>{fmtVnd(pancake7d.rev_totals?.confirmed || 0)}</div>
+                  <div className="metric-sub">{pancake7d.totals?.confirmed || 0} đơn xác nhận / {pancake7d.totals?.real_orders || 0} đơn tạo</div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Doanh thu ước giao thành công</div>
+                  <div className="metric-value" style={{ color: "var(--signal-ok)" }}>{fmtVnd(pancake7d.est_delivered_rev || 0)}</div>
+                  <div className="metric-sub">Đã giao: {fmtVnd(pancake7d.rev_totals?.delivered || 0)} · Đang giao: {fmtVnd(pancake7d.rev_totals?.in_transit || 0)}</div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Tỷ lệ hoàn toàn hệ thống (7 ngày)</div>
+                  <div className="metric-value" style={{ color: (pancake7d.global_return_rate_pct || 0) > 20 ? "var(--signal-danger)" : "var(--signal-ok)" }}>
+                    {pancake7d.global_return_rate_pct}%
+                  </div>
+                  <div className="metric-sub">Đơn hoàn: {pancake7d.totals?.returned || 0} ({fmtVnd(pancake7d.rev_totals?.returned || 0)})</div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Lead SĐT chưa chốt (Cơ hội 0đ Ads)</div>
+                  <div className="metric-value">{pancake7d.unclosed_unique_lead_phones || 0} SĐT</div>
+                  <div className="metric-sub">Trên tổng {pancake7d.lead_phones_unique || 0} khách để lại SĐT 7 ngày qua</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Bảng Doanh thu hàng ngày ({dailyMetrics.length} ngày thật)</h2>
+                <div className="muted">Dữ liệu thực trích từ lịch sử vận hành doanh nghiệp (`daily_account_history.csv`) — Chủ tịch theo dõi biến động theo từng ngày.</div>
+              </div>
+            </div>
+            {dailyMetrics.length === 0 ? (
+              <p className="muted">Chưa có dữ liệu doanh thu hàng ngày trong BUSINESS DATA/IN. Khi import dữ liệu bán hàng/POS, bảng doanh thu hàng ngày sẽ tự hiển thị tại đây.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th style={{ minWidth: 190 }}>Doanh thu ghi nhận</th>
+                      <th>Số đơn</th>
+                      <th>Tin nhắn (Inbox)</th>
+                      <th>Chi phí Ads</th>
+                      <th>ROAS</th>
+                      <th>Chi phí / Đơn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dailyMetrics.map((d: any) => {
+                      const barPct = Math.round(((d.revenue_vnd || 0) / maxDailyRev) * 100);
+                      return (
+                        <tr key={d.date}>
+                          <td style={{ whiteSpace: "nowrap" }}>
+                            <Calendar size={12} style={{ display: "inline", marginRight: 5 }} />
+                            <b>{d.date}</b>
+                          </td>
+                          <td>
+                            <b>{fmtExactVnd(d.revenue_vnd)}</b>
+                            <div className="progress-track" style={{ marginTop: 4, height: 6 }}>
+                              <div className="progress-fill" style={{ width: `${barPct}%`, background: "var(--accent-blue)" }} />
+                            </div>
+                          </td>
+                          <td><b>{d.orders}</b> đơn</td>
+                          <td>{d.messages.toLocaleString("vi-VN")} msg</td>
+                          <td>{fmtVnd(d.ads_spend_vnd)}</td>
+                          <td>
+                            <span className={`pill ${d.roas >= 3.0 ? "pill-ok" : d.roas >= 2.2 ? "pill-warn" : "pill-danger"}`}>
+                              {d.roas}x
+                            </span>
+                          </td>
+                          <td>{fmtExactVnd(d.cost_per_order_vnd)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ====================================================================
+          LEAF 3: BÁO CÁO CHI PHÍ HÀNG NGÀY & LÃI/LỖ THEO MÃ SẢN PHẨM
+          ==================================================================== */}
+      {activeLeaf === "chi-phi-hang-ngay" && (
+        <>
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Báo cáo Chi phí hàng ngày &amp; Lợi nhuận ước tính ({dailyMetrics.length} ngày)</h2>
+                <div className="muted">Tách rõ Chi phí Ads thực chi, Giá vốn ước tính (30% DT), Phí ship dự kiến (25k/đơn) và Lãi ròng từng ngày.</div>
+              </div>
+            </div>
+            {dailyMetrics.length === 0 ? (
+              <p className="muted">Chưa có bảng chi phí hàng ngày trong BUSINESS DATA/IN.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th>Doanh thu</th>
+                      <th>Chi phí Ads</th>
+                      <th>% Ads / DT</th>
+                      <th>Giá vốn (30%)</th>
+                      <th>Phí Ship (~25k/đơn)</th>
+                      <th>Tổng Chi Phí</th>
+                      <th>Lãi Ròng Ước Tính</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dailyMetrics.map((d: any) => (
+                      <tr key={d.date}>
+                        <td style={{ whiteSpace: "nowrap" }}><b>{d.date}</b></td>
+                        <td>{fmtVnd(d.revenue_vnd)}</td>
+                        <td><b>{fmtVnd(d.ads_spend_vnd)}</b></td>
+                        <td>
+                          <span className={`pill ${d.ads_to_rev_pct <= 33 ? "pill-ok" : d.ads_to_rev_pct <= 45 ? "pill-warn" : "pill-danger"}`}>
+                            {d.ads_to_rev_pct}%
+                          </span>
+                        </td>
+                        <td>{fmtVnd(d.est_cogs_vnd)}</td>
+                        <td>{fmtVnd(d.est_ship_vnd)}</td>
+                        <td><b>{fmtVnd(d.total_cost_vnd)}</b></td>
+                        <td>
+                          <b style={{ color: d.est_net_profit_vnd >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}>
+                            {d.est_net_profit_vnd >= 0 ? "+" : ""}{fmtVnd(d.est_net_profit_vnd)}
+                          </b>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {(hub?.product_pnl || []).length > 0 && (
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Phân tích Lãi / Lỗ theo từng Mã Sản Phẩm (T11 · {filteredPnl.length} mã)</h2>
+                  <div className="muted">Giúp Chủ tịch nhìn rõ ngay mã nào đang gánh lãi (Scale mạnh) và mã nào đốt Ads lỗ (Cắt ngay).</div>
+                </div>
+                <div className="btn-row">
+                  <button className={`btn btn-sm ${pnlFilter === "ALL" ? "btn-active-blue" : "btn-secondary"}`} onClick={() => setPnlFilter("ALL")}>
+                    Tất cả ({hub.product_pnl.length})
+                  </button>
+                  <button className={`btn btn-sm ${pnlFilter === "WIN" ? "btn-active-blue" : "btn-secondary"}`} onClick={() => setPnlFilter("WIN")}>
+                    <TrendingUp size={13} /> Đang có lãi ({hub.product_pnl.filter((r: any) => r.net_profit_vnd > 0).length})
+                  </button>
+                  <button className={`btn btn-sm ${pnlFilter === "LOSS" ? "btn-active-danger" : "btn-secondary"}`} onClick={() => setPnlFilter("LOSS")}>
+                    <TrendingDown size={13} /> Đang lỗ ({hub.product_pnl.filter((r: any) => r.net_profit_vnd < 0).length})
+                  </button>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã Sản Phẩm</th>
+                      <th>Chi Ads</th>
+                      <th>Chốt / Giao / Hoàn</th>
+                      <th>% Hoàn</th>
+                      <th>DT ước giao</th>
+                      <th>ROAS thực</th>
+                      <th>Lãi Ròng (GV 30%)</th>
+                      <th>Khuyến nghị</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPnl.map((p: any, idx: number) => (
+                      <tr key={`${p.product}-${idx}`}>
+                        <td><b>{p.product}</b></td>
+                        <td>{fmtVnd(p.spend_vnd)}</td>
+                        <td>{p.confirmed} / {p.delivered} / {p.returned}</td>
+                        <td>
+                          <span className={`pill ${p.return_rate_pct <= 20 ? "pill-ok" : p.return_rate_pct <= 35 ? "pill-warn" : "pill-danger"}`}>
+                            {p.return_rate_pct}%
+                          </span>
+                        </td>
+                        <td>{fmtVnd(p.rev_est_delivered_vnd)}</td>
+                        <td><b>{p.est_real_roas}x</b></td>
+                        <td>
+                          <b style={{ color: p.net_profit_vnd >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}>
+                            {p.net_profit_vnd >= 0 ? "+" : ""}{fmtVnd(p.net_profit_vnd)}
+                          </b>
+                        </td>
+                        <td>
+                          <span className={`pill ${p.verdict.includes("SCALE") ? "pill-ok" : p.verdict.includes("LỖ") ? "pill-danger" : "pill-warn"}`}>
+                            {p.verdict}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ====================================================================
+          LEAF 4: BÁO CÁO KINH DOANH & HIỆU SUẤT NHÂN VIÊN CHỐT ĐƠN
+          ==================================================================== */}
+      {activeLeaf === "kinh-doanh-nhan-vien" && (
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h2>Hiệu suất Kinh doanh &amp; Chốt đơn theo từng Nhân sự Sale (T11)</h2>
+              <div className="muted">Dữ liệu đối soát từ hệ thống Pancake POS — tỷ trọng chốt, tỷ lệ giao thành công ròng và doanh thu thực tế.</div>
+            </div>
+          </div>
+          {(hub?.seller_performance || []).length === 0 ? (
+            <p className="muted">Chưa có bảng hiệu suất nhân viên trong BUSINESS DATA/IN.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nhân sự Sale</th>
+                    <th>Đơn tạo / Xác nhận</th>
+                    <th>Tỷ trọng</th>
+                    <th>Giao TC / Hoàn</th>
+                    <th>% Hoàn</th>
+                    <th>% Thành công ròng</th>
+                    <th>AOV</th>
+                    <th>Doanh thu đã giao</th>
+                    <th>DT ước thành công</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hub.seller_performance.map((s: any) => (
+                    <tr key={s.seller}>
+                      <td><b>{s.seller}</b></td>
+                      <td>{s.total_created} / <b>{s.confirmed}</b></td>
+                      <td><span className="pill">{s.share_pct}%</span></td>
+                      <td>{s.delivered} / {s.returned}</td>
+                      <td>
+                        <span className={`pill ${s.return_rate_pct <= 24 ? "pill-ok" : "pill-warn"}`}>
+                          {s.return_rate_pct}%
+                        </span>
+                      </td>
+                      <td><b style={{ color: "var(--signal-ok)" }}>{s.net_success_pct}%</b></td>
+                      <td>{fmtExactVnd(s.aov_vnd)}</td>
+                      <td><b>{fmtVnd(s.rev_delivered_vnd)}</b></td>
+                      <td><b style={{ color: "var(--accent-blue)" }}>{fmtVnd(s.rev_est_delivered_vnd)}</b></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ====================================================================
+          LEAF 5: BÁO CÁO SẢN XUẤT · 6 XƯỞNG · VẢI · KHO & VIETTEL POST
+          ==================================================================== */}
+      {activeLeaf === "san-xuat-kho-xuong" && (
+        <>
+          {!sc.has_fashion_data ? (
+            <div className="card">
+              <p className="muted">Công ty hiện tại chưa bật phân hệ Chuỗi Sản xuất Thời trang. Xem báo cáo các phòng tại tab &ldquo;Hồ sơ &amp; Báo cáo gửi lên&rdquo;.</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid-2">
+                <div className="card">
+                  <div className="card-head">
+                    <h2>Cảnh báo Tồn Vải &amp; Vật tư Nhập khẩu ({sc.fabrics_total})</h2>
+                    <span className={`pill ${sc.fabrics_low_stock > 0 ? "pill-danger" : "pill-ok"}`}>
+                      {sc.fabrics_low_stock} dưới ngưỡng
+                    </span>
+                  </div>
+                  <div className="list-stack">
+                    {(sc.fabrics || []).map((f: any) => (
+                      <div className="list-row" key={f.fabric_id}>
+                        <div className="row-head">
+                          <div><code>{f.fabric_id}</code> <b>{f.name}</b></div>
+                          <span className={`pill ${f.stock_qty <= f.min_threshold ? "pill-danger" : "pill-ok"}`}>
+                            {f.stock_qty}/{f.min_threshold} {f.unit}
+                          </span>
+                        </div>
+                        <div className="muted">NCC: {f.supplier} · Màu: {f.color}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h2>Tiến độ Lệnh SX tại 6 Xưởng Đối Tác ({sc.production_orders_total})</h2>
+                    <button className="btn btn-secondary btn-sm" onClick={() => onNavigatePath("/cong-doi-tac-san-xuat")}>
+                      Cổng Đối Tác <ArrowUpRight size={13} />
+                    </button>
+                  </div>
+                  <div className="list-stack">
+                    {(sc.production_orders || []).map((po: any) => (
+                      <div className="list-row" key={po.po_id}>
+                        <div className="row-head">
+                          <div><code>{po.po_id}</code> <b>{po.design_name}</b></div>
+                          <span className="pill pill-blue">{po.stage}</span>
+                        </div>
+                        <div className="muted">
+                          {po.partner_name} · Hoàn thành: <b>{po.completed_qty}/{po.total_qty} sp</b> · Hạn: {po.due_date}
+                        </div>
+                        {po.issue_flag && (
+                          <div className="issue-note-box" style={{ marginTop: 4 }}>{po.issue_flag}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-head">
+                  <h2>Vận đơn Viettel Post cần lưu ý &amp; Tồn kho SKU ({(sc.shipments_vtp || []).length} vận đơn)</h2>
+                  <button className="btn btn-secondary btn-sm" onClick={() => onNavigatePath("/van-hanh-thoi-trang")}>
+                    Mở Chuỗi Thời Trang <ArrowUpRight size={13} />
+                  </button>
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Mã vận đơn VTP</th>
+                        <th>Kênh &amp; Khách</th>
+                        <th>Mã hàng</th>
+                        <th>COD</th>
+                        <th>Trạng thái VTP</th>
+                        <th>Trạng thái cứu đơn</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(sc.shipments_vtp || []).map((s: any) => (
+                        <tr key={s.tracking_code}>
+                          <td><code>{s.tracking_code}</code></td>
+                          <td><b>{s.customer}</b> <span className="muted">({s.channel})</span></td>
+                          <td>{s.sku_summary}</td>
+                          <td><b>{fmtExactVnd(s.cod_amount)}</b></td>
+                          <td>
+                            <span className={`pill ${s.vtp_status === "THANH_CONG" ? "pill-ok" : s.vtp_status === "GIAO_THAT_BAI" || s.vtp_status === "NGUY_CO_HOAN" ? "pill-danger" : "pill-warn"}`}>
+                              {s.vtp_status}
+                            </span>
+                          </td>
+                          <td><span className="pill">{s.rescue_status}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {/* ====================================================================
+          1-CLICK OFFICE DOCS REPORT VIEWER MODAL (CHỦ TỊCH CHỈ BẤM XEM)
+          ==================================================================== */}
+      {viewingDoc && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setViewingDoc(null);
+            onNavigatePath(`/ban-chu-tich/bao-cao/${activeLeaf}`);
+          }}
+        >
+          <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 style={{ margin: 0 }}>{viewingDoc.title || viewingDoc.filename}</h2>
+                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                  {viewingDoc.department_name} · <code>{viewingDoc.relative_path}</code>
+                </div>
+              </div>
+              <div className="btn-row">
+                <a
+                  className="btn btn-secondary btn-sm"
+                  href={`/api/deliverables/export?path=${encodeURIComponent(viewingDoc.relative_path)}&format=docx`}
+                >
+                  <Download size={13} /> Word (.docx)
+                </a>
+                <a
+                  className="btn btn-secondary btn-sm"
+                  href={`/api/deliverables/export?path=${encodeURIComponent(viewingDoc.relative_path)}&format=xlsx`}
+                >
+                  <FileSpreadsheet size={13} /> Excel (.xlsx)
+                </a>
+                {viewingDoc.seo_url && viewingDoc.seo_url.startsWith("/bao-cao/") && (
+                  <a className="btn btn-secondary btn-sm" href={viewingDoc.seo_url} target="_blank" rel="noreferrer">
+                    <ExternalLink size={13} /> Trang SEO
+                  </a>
+                )}
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setViewingDoc(null);
+                    onNavigatePath(`/ban-chu-tich/bao-cao/${activeLeaf}`);
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="modal-body" style={{ maxHeight: "74vh", overflowY: "auto" }}>
+              {viewerLoading || viewingDoc.loading ? (
+                <p className="muted">Đang mở văn bản báo cáo chuẩn Office Docs...</p>
+              ) : viewingDoc.docs_html ? (
+                <div
+                  className="office-docs-paper"
+                  dangerouslySetInnerHTML={{ __html: viewingDoc.docs_html }}
+                />
+              ) : (
+                <pre style={{ whiteSpace: "pre-wrap", fontSize: "0.84rem" }}>
+                  {viewingDoc.content || "Không có nội dung hiển thị."}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

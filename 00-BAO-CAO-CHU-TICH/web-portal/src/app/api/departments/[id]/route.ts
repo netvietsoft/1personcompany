@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
 import { getCompanyConfig, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
+import { getDepartmentEmployeeReports } from "@/lib/chairman-reports-service";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,10 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
         handoffs.push(readJsonSafe(path.join(handoffsDir, f), {}));
       }
     }
+    let employee_reports: any = null;
+    try {
+      employee_reports = getDepartmentEmployeeReports(id);
+    } catch {}
 
     return NextResponse.json({
       ok: true,
@@ -45,6 +50,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
         ),
         incoming_handoffs: handoffs.filter((h) => h.to_department === id),
         outgoing_handoffs: handoffs.filter((h) => h.from_department === id),
+        employee_reports,
       },
     });
   } catch (err) {

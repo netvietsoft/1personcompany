@@ -110,12 +110,67 @@ export function getCompanyConfig() {
   );
 }
 
+export function getLiveEscalations(): any[] {
+  const root = getGroupRoot();
+  const escPath = path.join(root, "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json");
+  const list = readJsonSafe<any[]>(escPath, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function resolveChairmanEscalationDirect(
+  escalationId: string,
+  decision: "APPROVED" | "REJECTED",
+  note = "",
+  actor = "Chủ tịch Tony Phạm"
+): any {
+  const root = getGroupRoot();
+  const escPath = path.join(root, "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json");
+  const list = getLiveEscalations();
+  const idx = list.findIndex((e) => e.escalation_id === escalationId);
+  if (idx === -1) {
+    throw new Error(`Không tìm thấy quyết định '${escalationId}' trong ESCALATIONS_CHU_TICH.json`);
+  }
+  const ts = nowStr();
+  const item = {
+    ...list[idx],
+    status: decision,
+    resolved_at: ts,
+    resolved_by: actor,
+    chairman_decision_note: note.trim() || list[idx].chairman_decision_note || (decision === "APPROVED" ? `Đã phê duyệt bởi ${actor}` : `Đã từ chối bởi ${actor}`),
+  };
+  list[idx] = item;
+  writeJsonSafe(escPath, list);
+
+  // Immediately keep EXECUTIVE_REPORT_CHAIRMAN.json synchronized as well
+  const execPath = path.join(root, "00-BAO-CAO-CHU-TICH", "EXECUTIVE_REPORT_CHAIRMAN.json");
+  if (fs.existsSync(execPath)) {
+    const execRep = readJsonSafe<Record<string, any>>(execPath, {});
+    execRep.escalations = list;
+    execRep.kpis = {
+      ...(execRep.kpis || {}),
+      pending_escalations: list.filter((e) => e.status === "PENDING").length,
+    };
+    writeJsonSafe(execPath, execRep);
+  }
+  return item;
+}
+
 export function getExecutiveReport() {
   const root = getGroupRoot();
-  return readJsonSafe<Record<string, any>>(
+  const rep = readJsonSafe<Record<string, any>>(
     path.join(root, "00-BAO-CAO-CHU-TICH", "EXECUTIVE_REPORT_CHAIRMAN.json"),
     {}
   );
+  // Always merge live ESCALATIONS_CHU_TICH.json so Realtime / Chairman decisions are 100% instant & unified!
+  const liveEsc = getLiveEscalations();
+  if (liveEsc.length > 0 || Array.isArray(rep.escalations)) {
+    rep.escalations = liveEsc;
+    rep.kpis = {
+      ...(rep.kpis || {}),
+      pending_escalations: liveEsc.filter((e) => e.status === "PENDING").length,
+    };
+  }
+  return rep;
 }
 
 export function getAllAgentsMaster(): AgentRecord[] {

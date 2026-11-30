@@ -2090,3 +2090,72 @@ textarea:focus {
     transition: none !important;
   }
 }
+
+
+/* =========================================================
+   CHA -> CON -> LÁ HIERARCHICAL SLUG BREADCRUMB & LEAF CARDS
+   ========================================================= */
+.slug-breadcrumb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-size: 0.83rem;
+}
+
+.slug-breadcrumb-trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.slug-breadcrumb-trail a {
+  color: var(--accent-blue);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.slug-breadcrumb-trail a:hover {
+  text-decoration: underline;
+}
+
+.slug-breadcrumb-trail strong {
+  color: var(--text-primary);
+}
+
+.leaf-detail-card {
+  background: #ffffff;
+  border: 1.5px solid rgba(0, 113, 227, 0.28);
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 4px 18px rgba(0, 113, 227, 0.06);
+  display: grid;
+  gap: 12px;
+}
+
+.bulletin-link-title {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.45);
+  text-underline-offset: 3px;
+}
+
+.bulletin-link-title:hover {
+  text-decoration-color: #ffffff;
+}

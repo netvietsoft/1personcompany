@@ -1,6 +1,14 @@
 import type { MetadataRoute } from "next";
-import { PORTAL_ROUTES } from "@/lib/seo-routes";
+import {
+  PORTAL_ROUTES,
+  buildWorkCeoAsgPath,
+  buildWorkChairmanReqPath,
+  buildWorkDeptPath,
+  buildWorkTaskLeafPath,
+} from "@/lib/seo-routes";
 import { getCompletedDeliverablesOverview } from "@/lib/deliverables-service";
+import { getCompanyConfig } from "@/lib/corp-service";
+import { getCeoWorkBoard, getDepartmentTasks } from "@/lib/work-service";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +24,40 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "daily" as const,
       priority: 0.9,
     })),
+    ...[
+      "/ban-chu-tich/bao-cao/ho-so-trinh-duyet",
+      "/ban-chu-tich/bao-cao/doanh-thu-hang-ngay",
+      "/ban-chu-tich/bao-cao/chi-phi-hang-ngay",
+      "/ban-chu-tich/bao-cao/kinh-doanh-nhan-vien",
+      "/giao-viec-tien-do/phong-ceo",
+      "/giao-viec-tien-do/phong-ban",
+    ].map((p) => ({
+      url: `${baseUrl}${p}`,
+      lastModified: now,
+      changeFrequency: "daily" as const,
+      priority: 0.85,
+    })),
   ];
+
+  const hierarchyEntries: MetadataRoute.Sitemap = [];
+  try {
+    const ceo = getCeoWorkBoard();
+    for (const r of ceo.chairman_requests) {
+      hierarchyEntries.push({ url: `${baseUrl}${buildWorkChairmanReqPath(r.request_id, r.title)}`, lastModified: now, changeFrequency: "daily", priority: 0.8 });
+    }
+    for (const a of ceo.ceo_assignments) {
+      hierarchyEntries.push({ url: `${baseUrl}${buildWorkCeoAsgPath(a.assignment_id, a.title)}`, lastModified: now, changeFrequency: "daily", priority: 0.8 });
+    }
+    const cfg = getCompanyConfig();
+    for (const d of cfg.departments_registry || []) {
+      hierarchyEntries.push({ url: `${baseUrl}${buildWorkDeptPath(d.name, "tasks")}`, lastModified: now, changeFrequency: "daily", priority: 0.82 });
+      hierarchyEntries.push({ url: `${baseUrl}${buildWorkDeptPath(d.name, "reports")}`, lastModified: now, changeFrequency: "daily", priority: 0.82 });
+      const dt = getDepartmentTasks(d.id);
+      for (const t of dt.tasks) {
+        hierarchyEntries.push({ url: `${baseUrl}${buildWorkTaskLeafPath(d.name, t.task_id, t.title)}`, lastModified: now, changeFrequency: "daily", priority: 0.72 });
+      }
+    }
+  } catch {}
 
   let reportEntries: MetadataRoute.Sitemap = [];
   try {
@@ -29,5 +70,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     }));
   } catch {}
 
-  return [...menuEntries, ...reportEntries];
+  return [...menuEntries, ...hierarchyEntries, ...reportEntries];
 }

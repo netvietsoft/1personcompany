@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin } from "@/lib/corp-service";
 import { createDepartmentAgentTask, getDepartmentTasks } from "@/lib/work-service";
+import { triggerTaskExecutionAsync } from "@/lib/agent-runner-service";
+import { getDepartmentEmployeeReports } from "@/lib/chairman-reports-service";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +10,11 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   try {
     const { id } = await context.params;
     const data = getDepartmentTasks(id);
-    return NextResponse.json({ ok: true, ...data });
+    let employee_reports: any = null;
+    try {
+      employee_reports = getDepartmentEmployeeReports(id);
+    } catch {}
+    return NextResponse.json({ ok: true, ...data, employee_reports });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 404 });
   }
@@ -35,7 +41,10 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       priority: body.priority,
       deadline: body.deadline,
     });
-    return NextResponse.json({ ok: true, task });
+    if (body.auto_run !== false) {
+      triggerTaskExecutionAsync(task.task_id);
+    }
+    return NextResponse.json({ ok: true, task, auto_execution_started: body.auto_run !== false });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }

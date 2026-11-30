@@ -1,5 +1,6 @@
 export type PortalTabKey =
   | "overview"
+  | "chairman_reports"
   | "work"
   | "deliverables"
   | "businessdata"
@@ -22,26 +23,55 @@ export interface PortalRouteMeta {
   seoDescription: string;
 }
 
+export interface ParsedPortalRoute {
+  valid: boolean;
+  tab: PortalTabKey;
+  segments: string[];
+  canonicalHref: string;
+  chairmanReportCategory?: string;
+  chairmanReportDocSlug?: string;
+  workSubView?: "ceo" | "dept";
+  workDeptSlug?: string;
+  workDeptView?: "tasks" | "reports";
+  workChairmanReqSlug?: string;
+  workCeoAsgSlug?: string;
+  workTaskSlug?: string;
+  workAgentSlug?: string;
+  deptSubtab?: "detail" | "intervene" | "handoffs";
+  deptSlug?: string;
+  deptView?: "overview" | "reports";
+}
+
 export const PORTAL_ROUTES: PortalRouteMeta[] = [
   {
     tab: "overview",
-    slug: "tong-quan-tap-doan",
-    href: "/tong-quan-tap-doan",
-    navLabel: "Tổng quan",
-    pageTitle: "Tổng quan Tập đoàn",
-    seoTitle: "Tổng Quan Tập Đoàn — NextAI 1-Person Company OS",
+    slug: "ban-chu-tich",
+    href: "/ban-chu-tich",
+    navLabel: "Bàn Chủ Tịch",
+    pageTitle: "Bàn Chủ Tịch — Điều hành Tập đoàn",
+    seoTitle: "Bàn Chủ Tịch — NextAI 1-Person Company OS",
     seoDescription:
-      "Báo cáo điều hành cấp Chủ tịch Tập đoàn NextAI: KPI toàn tập đoàn, kiểm toán độc lập Ban Giám sát, phê duyệt Escalation và trạng thái nhân sự AI.",
+      "Bàn điều hành cấp Chủ tịch Tập đoàn NextAI: xem nhanh báo cáo gửi lên, KPI toàn tập đoàn, kiểm toán độc lập Ban Giám sát và phê duyệt Escalation.",
+  },
+  {
+    tab: "chairman_reports",
+    slug: "ban-chu-tich/bao-cao",
+    href: "/ban-chu-tich/bao-cao",
+    navLabel: "Báo cáo trình Chủ tịch",
+    pageTitle: "Báo cáo Trình Chủ Tịch — Kinh doanh · Doanh thu · Chi phí · Hồ sơ duyệt",
+    seoTitle: "Báo Cáo Trình Chủ Tịch (Doanh Thu · Chi Phí · Hồ Sơ 10 Phòng) — NextAI",
+    seoDescription:
+      "Trung tâm Báo cáo trình Chủ tịch: doanh thu hàng ngày, chi phí hàng ngày, báo cáo kinh doanh và toàn bộ hồ sơ các phòng ban gửi lên chờ xem & phê duyệt.",
   },
   {
     tab: "work",
     slug: "giao-viec-tien-do",
     href: "/giao-viec-tien-do",
     navLabel: "Giao việc & Tiến độ",
-    pageTitle: "Giao việc & Tiến độ",
-    seoTitle: "Giao Việc & Tiến Độ 3 Tầng (Chủ Tịch ➔ CEO ➔ Phòng Ban) — NextAI",
+    pageTitle: "Giao việc & Tiến độ 3 Tầng (Cha · Con · Lá)",
+    seoTitle: "Giao Việc & Tiến Độ 3 Tầng (Slug Cha · Con · Lá) — NextAI",
     seoDescription:
-      "Điều phối giao việc 3 tầng từ Chủ tịch tới Phòng CEO và từng AI Agent (việc 1 lần, việc lặp lại hằng ngày) kèm cảnh báo sự cố trực tiếp lên Giám đốc phòng.",
+      "Điều phối giao việc 3 tầng từ Chủ tịch tới Phòng CEO, từng phòng ban, từng AI Agent và báo cáo nhân viên phòng theo URL SEO Cha → Con → Lá.",
   },
   {
     tab: "deliverables",
@@ -61,7 +91,7 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     pageTitle: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)",
     seoTitle: "Dữ Liệu Doanh Nghiệp (BUSINESS DATA · IN / OUT) — NextAI Group OS",
     seoDescription:
-      "Kết nối tập trung BUSINESS DATA: import dữ liệu đầu vào hiện có (IN) để 10 phòng ban phân tích và quản lý báo cáo sức khỏe doanh nghiệp, dữ liệu làm sạch, sản phẩm và thành phẩm đầu ra (OUT).",
+      "Kết nối tập trung BUSINESS DATA: import dữ liệu đầu vào hiện có (IN) để 10 phòng ban phân tích và quản lý báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm đầu ra (OUT).",
   },
   {
     tab: "resources",
@@ -128,10 +158,10 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     slug: "phong-ban-can-thiep",
     href: "/phong-ban-can-thiep",
     navLabel: "Phòng ban & Can thiệp",
-    pageTitle: "Phòng ban & Can thiệp",
-    seoTitle: "10 Orchestrators Phòng Ban, Liên Thông & Can Thiệp Đa Kênh — NextAI",
+    pageTitle: "Phòng ban, Báo cáo Phòng & Can thiệp",
+    seoTitle: "10 Orchestrators Phòng Ban, Báo Cáo Nhân Viên & Can Thiệp — NextAI",
     seoDescription:
-      "Quản trị 10 Orchestrators độc lập, hợp đồng liên thông CT-01 đến CT-08 và gửi lệnh can thiệp trực tiếp từ Chủ tịch tới từng phòng.",
+      "Quản trị 10 Orchestrators độc lập, xem báo cáo nhân viên từng phòng gửi lên và gửi lệnh can thiệp trực tiếp từ Chủ tịch tới từng phòng.",
   },
   {
     tab: "knowledge",
@@ -149,15 +179,10 @@ export const ROUTE_BY_TAB: Record<PortalTabKey, PortalRouteMeta> = Object.fromEn
   PORTAL_ROUTES.map((r) => [r.tab, r])
 ) as Record<PortalTabKey, PortalRouteMeta>;
 
-export const ROUTE_BY_SLUG: Record<string, PortalRouteMeta> = Object.fromEntries(
-  PORTAL_ROUTES.map((r) => [r.slug, r])
-);
-
-export function getTabFromPathname(pathname: string | null | undefined): PortalTabKey {
-  if (!pathname || pathname === "/") return "overview";
-  const seg = pathname.replace(/^\/+|\/+$/g, "").split("/")[0] || "";
-  return ROUTE_BY_SLUG[seg]?.tab || "overview";
-}
+export const ROUTE_BY_SLUG: Record<string, PortalRouteMeta> = {
+  ...Object.fromEntries(PORTAL_ROUTES.map((r) => [r.slug, r])),
+  "tong-quan-tap-doan": ROUTE_BY_TAB.overview,
+};
 
 export function slugifyVietnamese(input: string): string {
   return (input || "")
@@ -176,4 +201,156 @@ export function buildReportSeoSlug(deptCode: string, folderKind: string, filenam
   const baseNoExt = filename.replace(/\.[^.]+$/, "");
   const raw = `${deptCode}-${folderKind}-${baseNoExt}`;
   return slugifyVietnamese(raw).slice(0, 110) || "bao-cao-nextai";
+}
+
+export function buildDeptSeoSlug(deptNameOrId: string): string {
+  return slugifyVietnamese(deptNameOrId) || "phong-ban";
+}
+
+export function buildEntityLeafSlug(id: string, title: string): string {
+  const idPart = slugifyVietnamese(id);
+  const titlePart = slugifyVietnamese(title).slice(0, 72);
+  return titlePart ? `${idPart}-${titlePart}` : idPart;
+}
+
+export function buildWorkCeoPath(): string {
+  return "/giao-viec-tien-do/phong-ceo";
+}
+
+export function buildWorkChairmanReqPath(requestId: string, title: string): string {
+  return `/giao-viec-tien-do/phong-ceo/yeu-cau-chu-tich/${buildEntityLeafSlug(requestId, title)}`;
+}
+
+export function buildWorkCeoAsgPath(assignmentId: string, title: string): string {
+  return `/giao-viec-tien-do/phong-ceo/phan-cong/${buildEntityLeafSlug(assignmentId, title)}`;
+}
+
+export function buildWorkDeptPath(deptName: string, view: "tasks" | "reports" = "tasks"): string {
+  const ds = buildDeptSeoSlug(deptName);
+  return view === "reports"
+    ? `/giao-viec-tien-do/phong-ban/${ds}/bao-cao`
+    : `/giao-viec-tien-do/phong-ban/${ds}`;
+}
+
+export function buildWorkTaskLeafPath(deptName: string, taskId: string, title: string): string {
+  return `/giao-viec-tien-do/phong-ban/${buildDeptSeoSlug(deptName)}/nhiem-vu/${buildEntityLeafSlug(taskId, title)}`;
+}
+
+export function buildWorkAgentLeafPath(deptName: string, employeeCode: string, displayName: string): string {
+  return `/giao-viec-tien-do/phong-ban/${buildDeptSeoSlug(deptName)}/nhan-su/${buildEntityLeafSlug(employeeCode, displayName)}`;
+}
+
+export function parsePortalSlugPath(segmentsInput: string[] | string | null | undefined): ParsedPortalRoute {
+  const segments = Array.isArray(segmentsInput)
+    ? segmentsInput.map((s) => decodeURIComponent(s).trim()).filter(Boolean)
+    : (segmentsInput || "")
+        .replace(/^\/+|\/+$/g, "")
+        .split("/")
+        .map((s) => decodeURIComponent(s).trim())
+        .filter(Boolean);
+
+  if (segments.length === 0) {
+    return { valid: true, tab: "overview", segments: [], canonicalHref: "/ban-chu-tich" };
+  }
+
+  const [s0, s1, s2, s3, s4] = segments;
+
+  if (s0 === "ban-chu-tich" || s0 === "tong-quan-tap-doan") {
+    if (s1 === "bao-cao") {
+      if (s2 === "xem" && s3) {
+        return {
+          valid: true,
+          tab: "chairman_reports",
+          segments,
+          canonicalHref: `/ban-chu-tich/bao-cao/xem/${s3}`,
+          chairmanReportCategory: "ho-so-trinh-duyet",
+          chairmanReportDocSlug: s3,
+        };
+      }
+      return {
+        valid: true,
+        tab: "chairman_reports",
+        segments,
+        canonicalHref: s2 ? `/ban-chu-tich/bao-cao/${s2}` : "/ban-chu-tich/bao-cao",
+        chairmanReportCategory: s2 || "ho-so-trinh-duyet",
+      };
+    }
+    return { valid: true, tab: "overview", segments, canonicalHref: "/ban-chu-tich" };
+  }
+
+  if (s0 === "giao-viec-tien-do") {
+    if (!s1 || s1 === "phong-ceo") {
+      if (s2 === "yeu-cau-chu-tich" && s3) {
+        return {
+          valid: true,
+          tab: "work",
+          segments,
+          canonicalHref: `/giao-viec-tien-do/phong-ceo/yeu-cau-chu-tich/${s3}`,
+          workSubView: "ceo",
+          workChairmanReqSlug: s3,
+        };
+      }
+      if (s2 === "phan-cong" && s3) {
+        return {
+          valid: true,
+          tab: "work",
+          segments,
+          canonicalHref: `/giao-viec-tien-do/phong-ceo/phan-cong/${s3}`,
+          workSubView: "ceo",
+          workCeoAsgSlug: s3,
+        };
+      }
+      return {
+        valid: true,
+        tab: "work",
+        segments,
+        canonicalHref: s1 ? "/giao-viec-tien-do/phong-ceo" : "/giao-viec-tien-do",
+        workSubView: "ceo",
+      };
+    }
+
+    if (s1 === "phong-ban") {
+      if (!s2) {
+        return { valid: true, tab: "work", segments, canonicalHref: "/giao-viec-tien-do/phong-ban", workSubView: "dept", workDeptView: "tasks" };
+      }
+      if (s3 === "bao-cao") {
+        return { valid: true, tab: "work", segments, canonicalHref: `/giao-viec-tien-do/phong-ban/${s2}/bao-cao`, workSubView: "dept", workDeptSlug: s2, workDeptView: "reports" };
+      }
+      if (s3 === "nhiem-vu" && s4) {
+        return { valid: true, tab: "work", segments, canonicalHref: `/giao-viec-tien-do/phong-ban/${s2}/nhiem-vu/${s4}`, workSubView: "dept", workDeptSlug: s2, workDeptView: "tasks", workTaskSlug: s4 };
+      }
+      if (s3 === "nhan-su" && s4) {
+        return { valid: true, tab: "work", segments, canonicalHref: `/giao-viec-tien-do/phong-ban/${s2}/nhan-su/${s4}`, workSubView: "dept", workDeptSlug: s2, workDeptView: "tasks", workAgentSlug: s4 };
+      }
+      return { valid: true, tab: "work", segments, canonicalHref: `/giao-viec-tien-do/phong-ban/${s2}`, workSubView: "dept", workDeptSlug: s2, workDeptView: "tasks" };
+    }
+    return { valid: true, tab: "work", segments, canonicalHref: "/giao-viec-tien-do", workSubView: "ceo" };
+  }
+
+  if (s0 === "phong-ban-can-thiep") {
+    if (s1 === "can-thiep") return { valid: true, tab: "departments", segments, canonicalHref: "/phong-ban-can-thiep/can-thiep", deptSubtab: "intervene" };
+    if (s1 === "lien-thong") return { valid: true, tab: "departments", segments, canonicalHref: "/phong-ban-can-thiep/lien-thong", deptSubtab: "handoffs" };
+    if (s1) {
+      return {
+        valid: true,
+        tab: "departments",
+        segments,
+        canonicalHref: s2 === "bao-cao" ? `/phong-ban-can-thiep/${s1}/bao-cao` : `/phong-ban-can-thiep/${s1}`,
+        deptSubtab: "detail",
+        deptSlug: s1,
+        deptView: s2 === "bao-cao" ? "reports" : "overview",
+      };
+    }
+    return { valid: true, tab: "departments", segments, canonicalHref: "/phong-ban-can-thiep", deptSubtab: "detail" };
+  }
+
+  const matched = ROUTE_BY_SLUG[s0];
+  if (matched) {
+    return { valid: true, tab: matched.tab, segments, canonicalHref: `/${segments.join("/")}` };
+  }
+  return { valid: false, tab: "overview", segments, canonicalHref: "/ban-chu-tich" };
+}
+
+export function getTabFromPathname(pathname: string | null | undefined): PortalTabKey {
+  return parsePortalSlugPath(pathname).tab;
 }

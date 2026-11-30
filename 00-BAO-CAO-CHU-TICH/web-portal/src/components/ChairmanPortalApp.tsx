@@ -3,12 +3,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ROUTE_BY_TAB, getTabFromPathname, type PortalTabKey } from "@/lib/seo-routes";
+import {
+  ROUTE_BY_TAB,
+  buildDeptSeoSlug,
+  buildWorkDeptPath,
+  parsePortalSlugPath,
+  type ParsedPortalRoute,
+  type PortalTabKey,
+} from "@/lib/seo-routes";
 import {
   Activity,
   AlertTriangle,
   ArrowRightLeft,
   ArrowUpRight,
+  BarChart3,
   BookOpen,
   Box,
   Building2,
@@ -18,9 +26,13 @@ import {
   Coffee,
   Cpu,
   Database,
+  Download,
   ExternalLink,
+  Eye,
   FileCheck2,
+  FileSpreadsheet,
   FolderArchive,
+  FolderOpen,
   HardDrive,
   KeyRound,
   LayoutDashboard,
@@ -34,8 +46,10 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  TrendingUp,
   UserCog,
   Users,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -46,6 +60,7 @@ import RuleHubPanel from "./RuleHubPanel";
 import ResourcesPanel from "./ResourcesPanel";
 import DeliverablesPanel from "./DeliverablesPanel";
 import BusinessDataPanel from "./BusinessDataPanel";
+import ChairmanReportsPanel from "./ChairmanReportsPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -81,10 +96,20 @@ const PROVIDER_STATE_META: Record<string, { label: string; cls: string }> = {
   ERROR: { label: "Lỗi kết nối", cls: "pill-danger" },
 };
 
-export default function ChairmanPortalApp({ initialTab = "overview" }: { initialTab?: TabKey } = {}) {
+export default function ChairmanPortalApp({
+  initialTab = "overview",
+  initialRoute,
+}: {
+  initialTab?: TabKey;
+  initialRoute?: ParsedPortalRoute;
+} = {}) {
   const router = useRouter();
   const pathname = usePathname();
-  const [tab, setTab] = useState<TabKey>(initialTab);
+  const parsedRoute = useMemo<ParsedPortalRoute>(() => {
+    if (pathname && pathname !== "/") return parsePortalSlugPath(pathname);
+    return initialRoute || parsePortalSlugPath("/");
+  }, [pathname, initialRoute]);
+  const [tab, setTab] = useState<TabKey>(initialRoute?.tab || initialTab);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -96,6 +121,8 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
   });
   const [pendingResReqs, setPendingResReqs] = useState(0);
   const [unreadReportsCount, setUnreadReportsCount] = useState(0);
+  const [chairmanReportsQuick, setChairmanReportsQuick] = useState<any>(null);
+  const [deptReportPreview, setDeptReportPreview] = useState<any>(null);
   const [bizDataCounts, setBizDataCounts] = useState({ in_count: 0, out_count: 0 });
 
   useEffect(() => {
@@ -104,9 +131,12 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
 
   useEffect(() => {
     if (pathname) {
-      const fromPath = getTabFromPathname(pathname);
-      if (pathname !== "/" || fromPath === "overview") {
-        setTab(fromPath);
+      const parsed = parsePortalSlugPath(pathname);
+      if (pathname !== "/" || parsed.tab === "overview") {
+        setTab(parsed.tab);
+      }
+      if (parsed.tab === "departments" && parsed.deptSubtab) {
+        setDeptSubtab(parsed.deptSubtab);
       }
     }
   }, [pathname]);
@@ -252,14 +282,15 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes, provRes, reqRes, resRes, delivRes, bizRes] = await Promise.all([
-        fetch("/api/overview").then((r) => r.json()),
-        fetch("/api/action").then((r) => r.json()),
-        fetch("/api/providers").then((r) => r.json()),
-        fetch("/api/hr/requisitions").then((r) => r.json()),
-        fetch("/api/resources").then((r) => r.json()),
-        fetch("/api/deliverables").then((r) => r.json()),
-        fetch("/api/business-data").then((r) => r.json()),
+      const [ovRes, actRes, provRes, reqRes, resRes, delivRes, bizRes, chRptRes] = await Promise.all([
+        fetch("/api/overview", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/action", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/providers", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/hr/requisitions", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/resources", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/deliverables", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/business-data", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/chairman/reports", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ ok: false })),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
@@ -280,6 +311,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
       if (resRes.ok) setPendingResReqs(resRes.summary?.pending_requests_count ?? 0);
       if (delivRes.ok) setUnreadReportsCount(delivRes.summary?.unread_count ?? 0);
       if (bizRes.ok) setBizDataCounts({ in_count: bizRes.summary?.in_count ?? 0, out_count: bizRes.summary?.out_count ?? 0 });
+      if (chRptRes.ok) setChairmanReportsQuick(chRptRes.data || null);
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -288,10 +320,27 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
   const loadDepartmentDetail = useCallback(async (deptId: string) => {
     setSelectedDeptId(deptId);
     try {
-      const res = await fetch(`/api/departments/${encodeURIComponent(deptId)}`).then((r) => r.json());
+      const res = await fetch(`/api/departments/${encodeURIComponent(deptId)}`, { cache: "no-store" }).then((r) => r.json());
       if (res.ok) setDeptDetail(res.department);
     } catch {}
   }, []);
+
+  const openDeptReportQuickView = useCallback(
+    async (relativePath: string, title = "") => {
+      setDeptReportPreview({ loading: true, title: title || relativePath, relative_path: relativePath });
+      try {
+        const res = await fetch(`/api/deliverables?path=${encodeURIComponent(relativePath)}`, { cache: "no-store" }).then((r) => r.json());
+        if (!res.ok) throw new Error(res.error);
+        setDeptReportPreview({ ...res.file, title: title || res.file.filename, loading: false });
+        await loadAll();
+        await loadDepartmentDetail(selectedDeptId);
+      } catch (err: any) {
+        notify(err?.message || "Không mở được báo cáo phòng", true);
+        setDeptReportPreview(null);
+      }
+    },
+    [loadAll, loadDepartmentDetail, notify, selectedDeptId]
+  );
 
   const loadHandoffs = useCallback(async () => {
     const res = await fetch("/api/handoffs").then((r) => r.json());
@@ -327,7 +376,21 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
     [criticalProviders]
   );
 
-  const departments: DepartmentSummary[] = execRep?.department_reports_summary || [];
+  const departments: DepartmentSummary[] = useMemo(
+    () => execRep?.department_reports_summary || [],
+    [execRep]
+  );
+
+  useEffect(() => {
+    if (parsedRoute.tab !== "departments" || !parsedRoute.deptSlug || departments.length === 0) return;
+    const slug = parsedRoute.deptSlug.toLowerCase();
+    const matched = departments.find(
+      (d) => buildDeptSeoSlug(d.department_name) === slug || d.department_id.toLowerCase() === slug
+    );
+    if (matched && matched.department_id !== selectedDeptId) {
+      loadDepartmentDetail(matched.department_id);
+    }
+  }, [parsedRoute, departments, selectedDeptId, loadDepartmentDetail]);
   const k = execRep?.executive_kpis || {};
   const pendingReqs = requisitions.filter((r) => r.status === "PENDING");
   const pendingEscalations = (execRep?.escalations || []).filter((e: any) => e.status === "PENDING");
@@ -698,6 +761,18 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
     }
   };
 
+  const navigatePath = useCallback(
+    (href: string) => {
+      const parsed = parsePortalSlugPath(href);
+      setTab(parsed.tab);
+      setMobileDrawerOpen(false);
+      if (href && pathname !== href) {
+        router.push(href);
+      }
+    },
+    [pathname, router]
+  );
+
   const selectTab = (next: TabKey) => {
     setTab(next);
     setMobileDrawerOpen(false);
@@ -711,13 +786,18 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
     setIvDept(deptId);
     setIvAgent(agentId);
     setDeptSubtab("intervene");
-    selectTab("departments");
+    navigatePath("/phong-ban-can-thiep/can-thiep");
   };
 
-  const jumpToWork = (subView: "ceo" | "dept" = "ceo", deptId = "orch-marketing") => {
+  const jumpToWork = (subView: "ceo" | "dept" = "ceo", deptId = "orch-marketing", view: "tasks" | "reports" = "tasks") => {
     setWorkInitialSubView(subView);
     setWorkInitialDept(deptId);
-    selectTab("work");
+    if (subView === "dept") {
+      const d = departments.find((x) => x.department_id === deptId);
+      navigatePath(buildWorkDeptPath(d?.department_name || deptId, view));
+    } else {
+      navigatePath("/giao-viec-tien-do/phong-ceo");
+    }
   };
 
   const jumpToAutonomy = (subView: "routing" | "connectors" | "discovery" = "routing") => {
@@ -756,8 +836,9 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
   });
 
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
-    overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
-    work: { title: "Giao việc & Tiến độ", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent (1 lần & hằng ngày) & báo sự cố lên Giám đốc" },
+    overview: { title: "Bàn Chủ Tịch — Điều hành Tập đoàn", sub: `Trung tâm ra quyết định dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
+    chairman_reports: { title: "Báo cáo Trình Chủ Tịch", sub: "Doanh thu hàng ngày · Chi phí hàng ngày · Báo cáo kinh doanh · Toàn bộ hồ sơ các phòng gửi lên Chủ tịch" },
+    work: { title: "Giao việc & Tiến độ (Cha · Con · Lá)", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent & Báo cáo nhân viên phòng theo URL SEO chi tiết" },
     deliverables: { title: "Công việc hoàn thành & Kết quả", sub: "Xem các đầu việc phòng ban đã hoàn thành, biên bản 6 hạng mục và mở đọc trực tiếp tệp báo cáo/sản phẩm" },
     businessdata: { title: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)", sub: "IN: dữ liệu gốc đầu vào hiện có của doanh nghiệp (AI chỉ đọc) · OUT: dữ liệu sạch, báo cáo sức khỏe & sản phẩm/thành phẩm (CT-09)" },
     resources: { title: "Tài nguyên & Yêu cầu bổ sung", sub: "Theo dõi tài nguyên đang có, tài nguyên còn lại (RAM/Ổ đĩa/Ngân sách/Token/Proxy) và duyệt phiếu yêu cầu thêm tài nguyên" },
@@ -766,7 +847,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
     action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
     office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
     hr: { title: "Phòng Nhân sự", sub: "Tiếp nhận phiếu yêu cầu từ các phòng, cấp mã NV, đặt tên, bổ nhiệm chức vụ & điều chuyển" },
-    departments: { title: "Phòng ban & Can thiệp", sub: "10 Orchestrators độc lập, liên thông không dẫm chân và điều phối đa kênh" },
+    departments: { title: "Phòng ban, Báo cáo Phòng & Can thiệp", sub: "10 Orchestrators độc lập, báo cáo nhân viên từng phòng gửi lên và điều phối đa kênh" },
     knowledge: { title: "Luật Cứng, Tri Thức & Nhân Bản", sub: "Thư mục Rule_for_Agents, luật đặt tên file cứng, sổ Log/Memory/Kinh nghiệm, kho lỗi chưng cất & nhân bản công ty" },
   };
 
@@ -781,8 +862,22 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
         aria-current={tab === "overview" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><LayoutDashboard size={17} /> Tổng quan</span>
+        <span className="nav-btn-left"><LayoutDashboard size={17} /> Bàn Chủ Tịch</span>
         {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
+      </Link>
+
+      <Link
+        href={ROUTE_BY_TAB.chairman_reports.href}
+        className={`nav-btn ${tab === "chairman_reports" ? "active" : ""}`}
+        aria-current={tab === "chairman_reports" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
+        <span className="nav-btn-left"><BarChart3 size={17} /> Báo cáo trình Chủ tịch</span>
+        {(chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount) > 0 && (
+          <span className="nav-badge nav-badge-warn">
+            {chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount} mới
+          </span>
+        )}
       </Link>
 
       <Link
@@ -1182,6 +1277,59 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
               </div>
             )}
 
+            {/* CHAIRMAN QUICK REPORTS DESK — CHỦ TỊCH CHỈ BẤM XEM */}
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Báo cáo trình Chủ tịch — Bấm xem nhanh để ra quyết định</h2>
+                  <div className="muted">Doanh thu hàng ngày · Chi phí hàng ngày · Báo cáo kinh doanh · Toàn bộ hồ sơ các phòng ban gửi lên.</div>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={() => navigatePath("/ban-chu-tich/bao-cao")}>
+                  <BarChart3 size={14} /> Mở Trung tâm Báo cáo <ArrowUpRight size={13} />
+                </button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => navigatePath("/ban-chu-tich/bao-cao/doanh-thu-hang-ngay")}
+                  style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: "13px 14px", background: "#f8fafc", textAlign: "left", cursor: "pointer" }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                    <span className="pill pill-blue"><TrendingUp size={12} /> Doanh thu hàng ngày</span>
+                    <ArrowUpRight size={14} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.98rem", color: "var(--text-primary)" }}>Xem doanh thu từng ngày</div>
+                  <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>Tự động tổng hợp từ BUSINESS DATA &amp; POS</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigatePath("/ban-chu-tich/bao-cao/chi-phi-hang-ngay")}
+                  style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: "13px 14px", background: "#f8fafc", textAlign: "left", cursor: "pointer" }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                    <span className="pill pill-warn"><Wallet size={12} /> Chi phí &amp; Lãi/Lỗ</span>
+                    <ArrowUpRight size={14} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.98rem", color: "var(--text-primary)" }}>Chi phí hàng ngày &amp; Lợi nhuận</div>
+                  <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>Theo dõi chi phí Ads, vận hành &amp; biên ròng</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigatePath("/ban-chu-tich/bao-cao/ho-so-trinh-duyet")}
+                  style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: "13px 14px", background: "#f8fafc", textAlign: "left", cursor: "pointer" }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                    <span className="pill"><FolderOpen size={12} /> Hồ sơ các phòng gửi lên</span>
+                    <ArrowUpRight size={14} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: "0.98rem", color: "var(--text-primary)" }}>
+                    {(chairmanReportsQuick?.submitted_reports || []).length} báo cáo ({chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount} mới)
+                  </div>
+                  <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>Bấm xem Office Docs / tải Word · Excel</div>
+                </button>
+              </div>
+            </div>
+
             <div className="grid-2">
               <div className="card">
                 <div className="card-head">
@@ -1277,13 +1425,27 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
           </>
         )}
 
-        {/* TAB 1B: 3-TIER WORK DELEGATION (CHAIRMAN -> CEO -> DEPARTMENTS -> AGENTS) */}
+        {/* TAB 1A: BÁO CÁO TRÌNH CHỦ TỊCH */}
+        {tab === "chairman_reports" && (
+          <ChairmanReportsPanel
+            initialLeaf={parsedRoute.chairmanReportCategory}
+            initialReportSlug={parsedRoute.chairmanReportDocSlug}
+            onNavigatePath={navigatePath}
+            onEscalationDecision={handleEscalationDecision}
+            onNotify={notify}
+            onDataChanged={loadAll}
+          />
+        )}
+
+        {/* TAB 1B: 3-TIER WORK DELEGATION (CHAIRMAN -> CEO -> DEPARTMENTS -> AGENTS, CHA -> CON -> LÁ) */}
         {tab === "work" && (
           <WorkDelegationPanel
             departments={departments}
             allAgents={allAgents}
             initialDeptId={workInitialDept}
             initialSubView={workInitialSubView}
+            routeState={parsedRoute}
+            onNavigatePath={navigatePath}
             onNotify={notify}
             onDataChanged={loadAll}
           />
@@ -1980,10 +2142,97 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                             })}
                           </div>
                         </div>
+
+                        {/* PER-DEPARTMENT EMPLOYEE REPORTS CARD */}
+                        <div className="card">
+                          <div className="card-head">
+                            <div>
+                              <h2>Báo cáo nhân viên {deptDetail.manifest?.name} gửi lên ({(deptDetail.employee_reports?.submitted_docs || []).length})</h2>
+                              <div className="muted">Tổng hợp báo cáo, thành phẩm và biên bản hoàn thành nhân sự trong phòng đã nộp lên.</div>
+                            </div>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => jumpToWork("dept", deptDetail.manifest.id, "reports")}
+                            >
+                              Mở đầy đủ (SEO) <ArrowUpRight size={13} />
+                            </button>
+                          </div>
+
+                          {(deptDetail.employee_reports?.submitted_docs || []).length === 0 ? (
+                            <p className="muted">Phòng chưa có tệp báo cáo mới nộp. Khi nhân sự AI chạy xong nhiệm vụ, báo cáo sẽ tự động xuất hiện ngay tại đây.</p>
+                          ) : (
+                            <div className="list-stack">
+                              {(deptDetail.employee_reports?.submitted_docs || []).slice(0, 10).map((doc: any) => (
+                                <div className="list-row" key={doc.id}>
+                                  <div className="row-head">
+                                    <div>
+                                      {!doc.is_read && <span className="pill pill-blue" style={{ marginRight: 6 }}>Mới</span>}
+                                      <b>{doc.title}</b>
+                                      <div className="muted" style={{ fontSize: "0.76rem", marginTop: 2 }}>
+                                        Lập bởi: <b>{doc.author_label}</b> · <code>{doc.filename}</code> · {doc.updated_at}
+                                      </div>
+                                    </div>
+                                    <div className="btn-row">
+                                      <button
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => openDeptReportQuickView(doc.relative_path, doc.title)}
+                                      >
+                                        <Eye size={12} /> Xem báo cáo
+                                      </button>
+                                      <a
+                                        className="btn btn-secondary btn-sm"
+                                        href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docx`}
+                                      >
+                                        <Download size={12} /> Word
+                                      </a>
+                                      <a
+                                        className="btn btn-secondary btn-sm"
+                                        href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=xlsx`}
+                                      >
+                                        <FileSpreadsheet size={12} /> Excel
+                                      </a>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </>
                     )}
                   </div>
                 </div>
+
+                {deptReportPreview && (
+                  <div className="modal-backdrop" onClick={() => setDeptReportPreview(null)}>
+                    <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+                      <div className="modal-header">
+                        <div>
+                          <h2 style={{ margin: 0 }}>{deptReportPreview.title || deptReportPreview.filename}</h2>
+                          <div className="muted" style={{ fontSize: "0.78rem" }}><code>{deptReportPreview.relative_path}</code></div>
+                        </div>
+                        <div className="btn-row">
+                          <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(deptReportPreview.relative_path)}&format=docx`}>
+                            <Download size={12} /> Word
+                          </a>
+                          <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(deptReportPreview.relative_path)}&format=xlsx`}>
+                            <FileSpreadsheet size={12} /> Excel
+                          </a>
+                          <button className="btn btn-ghost btn-sm" onClick={() => setDeptReportPreview(null)}><X size={16} /></button>
+                        </div>
+                      </div>
+                      <div className="modal-body" style={{ maxHeight: "74vh", overflowY: "auto" }}>
+                        {deptReportPreview.loading ? (
+                          <p className="muted">Đang mở nội dung báo cáo...</p>
+                        ) : deptReportPreview.docs_html ? (
+                          <div className="office-docs-paper" dangerouslySetInnerHTML={{ __html: deptReportPreview.docs_html }} />
+                        ) : (
+                          <pre style={{ whiteSpace: "pre-wrap", fontSize: "0.84rem" }}>{deptReportPreview.content || ""}</pre>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

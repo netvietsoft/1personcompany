@@ -1,15 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUpRight,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
+  Copy,
+  Download,
+  Eye,
+  FileSpreadsheet,
   FileText,
+  FolderOpen,
   Pencil,
   Play,
   Plus,
@@ -30,12 +38,25 @@ import type {
   ChairmanRequest,
   TaskFrequency,
 } from "@/lib/work-service";
+import {
+  buildDeptSeoSlug,
+  buildWorkAgentLeafPath,
+  buildWorkCeoAsgPath,
+  buildWorkCeoPath,
+  buildWorkChairmanReqPath,
+  buildWorkDeptPath,
+  buildWorkTaskLeafPath,
+  slugifyVietnamese,
+  type ParsedPortalRoute,
+} from "@/lib/seo-routes";
 
 interface WorkDelegationPanelProps {
   departments: DepartmentSummary[];
   allAgents: AgentRecord[];
   initialDeptId?: string;
   initialSubView?: "ceo" | "dept";
+  routeState?: ParsedPortalRoute;
+  onNavigatePath?: (href: string) => void;
   onNotify: (msg: string, err?: boolean) => void;
   onDataChanged: () => Promise<void>;
 }
@@ -76,11 +97,18 @@ export default function WorkDelegationPanel({
   allAgents,
   initialDeptId = "orch-marketing",
   initialSubView = "ceo",
+  routeState,
+  onNavigatePath,
   onNotify,
   onDataChanged,
 }: WorkDelegationPanelProps) {
-  const [subView, setSubView] = useState<"ceo" | "dept">(initialSubView);
+  const [subView, setSubView] = useState<"ceo" | "dept">(routeState?.workSubView || initialSubView);
   const [selectedDeptId, setSelectedDeptId] = useState<string>(initialDeptId);
+  const [deptSubView, setDeptSubView] = useState<"tasks" | "reports">(routeState?.workDeptView || "tasks");
+  const [activeChairmanReqSlug, setActiveChairmanReqSlug] = useState<string>(routeState?.workChairmanReqSlug || "");
+  const [activeCeoAsgSlug, setActiveCeoAsgSlug] = useState<string>(routeState?.workCeoAsgSlug || "");
+  const [activeTaskSlug, setActiveTaskSlug] = useState<string>(routeState?.workTaskSlug || "");
+  const [activeAgentSlug, setActiveAgentSlug] = useState<string>(routeState?.workAgentSlug || "");
   const [busy, setBusy] = useState(false);
 
   // CEO Board state
@@ -92,11 +120,13 @@ export default function WorkDelegationPanel({
   const [ceoPolicy, setCeoPolicy] = useState<any>(null);
   const [effectiveCeoBrain, setEffectiveCeoBrain] = useState<{ provider: string; model: string } | null>(null);
 
-  // Department Agent Tasks state
+  // Department Agent Tasks & Employee Reports state
   const [deptTasks, setDeptTasks] = useState<AgentTask[]>([]);
   const [deptIssueTasks, setDeptIssueTasks] = useState<AgentTask[]>([]);
   const [deptSummary, setDeptSummary] = useState<any>(null);
   const [deptName, setDeptName] = useState("");
+  const [deptEmployeeReports, setDeptEmployeeReports] = useState<any>(null);
+  const [viewingArtifact, setViewingArtifact] = useState<any>(null);
   const [freqFilter, setFreqFilter] = useState<"ALL" | "ONE_TIME" | "DAILY_RECURRING" | "ISSUES">("ALL");
   const [taskSearch, setTaskSearch] = useState("");
 
@@ -153,17 +183,38 @@ export default function WorkDelegationPanel({
     note: "",
   });
 
+  // Sync hierarchical Cha -> Con -> Lá routeState into local panel state
   useEffect(() => {
-    setSelectedDeptId(initialDeptId);
-  }, [initialDeptId]);
+    if (!routeState || routeState.tab !== "work") return;
+    if (routeState.workSubView) setSubView(routeState.workSubView);
+    if (routeState.workDeptView) setDeptSubView(routeState.workDeptView);
+    setActiveChairmanReqSlug(routeState.workChairmanReqSlug || "");
+    setActiveCeoAsgSlug(routeState.workCeoAsgSlug || "");
+    setActiveTaskSlug(routeState.workTaskSlug || "");
+    setActiveAgentSlug(routeState.workAgentSlug || "");
+    if (routeState.workDeptSlug && departments.length > 0) {
+      const targetSlug = routeState.workDeptSlug.toLowerCase();
+      const matched = departments.find(
+        (d) =>
+          buildDeptSeoSlug(d.department_name) === targetSlug ||
+          slugifyVietnamese(d.department_id) === targetSlug ||
+          d.department_id.toLowerCase() === targetSlug
+      );
+      if (matched) setSelectedDeptId(matched.department_id);
+    }
+  }, [routeState, departments]);
 
   useEffect(() => {
-    setSubView(initialSubView);
-  }, [initialSubView]);
+    if (!routeState?.workDeptSlug) setSelectedDeptId(initialDeptId);
+  }, [initialDeptId, routeState?.workDeptSlug]);
+
+  useEffect(() => {
+    if (!routeState?.workSubView) setSubView(initialSubView);
+  }, [initialSubView, routeState?.workSubView]);
 
   const loadCeoBoard = useCallback(async () => {
     try {
-      const res = await fetch("/api/work/ceo").then((r) => r.json());
+      const res = await fetch("/api/work/ceo", { cache: "no-store" }).then((r) => r.json());
       if (res.ok) {
         setChairmanReqs(res.chairman_requests || []);
         setCeoAssignments(res.ceo_assignments || []);
@@ -178,15 +229,36 @@ export default function WorkDelegationPanel({
 
   const loadDeptBoard = useCallback(async (deptId: string) => {
     try {
-      const res = await fetch(`/api/work/department/${encodeURIComponent(deptId)}`).then((r) => r.json());
+      const res = await fetch(`/api/work/department/${encodeURIComponent(deptId)}`, { cache: "no-store" }).then((r) => r.json());
       if (res.ok) {
         setDeptTasks(res.tasks || []);
         setDeptIssueTasks(res.issue_tasks || []);
         setDeptSummary(res.summary || null);
         setDeptName(res.department_name || deptId);
+        setDeptEmployeeReports(res.employee_reports || null);
       }
     } catch {}
   }, []);
+
+  const openArtifactPreview = useCallback(
+    async (relativePath: string, titleHint = "") => {
+      if (!relativePath) return;
+      setViewingArtifact({ loading: true, title: titleHint || relativePath, relative_path: relativePath });
+      try {
+        const res = await fetch(`/api/deliverables?path=${encodeURIComponent(relativePath)}`, { cache: "no-store" }).then((r) =>
+          r.json()
+        );
+        if (!res.ok) throw new Error(res.error);
+        setViewingArtifact({ ...res.file, title: titleHint || res.file.filename, loading: false });
+        await loadDeptBoard(selectedDeptId);
+        await onDataChanged();
+      } catch (err: any) {
+        onNotify(err?.message || "Không mở được tệp báo cáo", true);
+        setViewingArtifact(null);
+      }
+    },
+    [loadDeptBoard, onDataChanged, onNotify, selectedDeptId]
+  );
 
   useEffect(() => {
     loadCeoBoard();
@@ -208,10 +280,18 @@ export default function WorkDelegationPanel({
       setEditingAgentTask(null);
       setStatusModalTask(null);
       setDirectorModalTask(null);
+      setViewingArtifact(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const selectedDeptObj = useMemo(
+    () => departments.find((d) => d.department_id === selectedDeptId) || departments[0],
+    [departments, selectedDeptId]
+  );
+
+  const selectedDeptDisplayName = deptName || selectedDeptObj?.department_name || selectedDeptId;
 
   const deptAgents = useMemo(
     () => allAgents.filter((a) => a.department_id === selectedDeptId),
@@ -223,8 +303,54 @@ export default function WorkDelegationPanel({
     [ceoAssignments, selectedDeptId]
   );
 
+  // Resolve Leaf Entities from Cha -> Con -> Lá slugs
+  const activeChairmanReq = useMemo(() => {
+    if (!activeChairmanReqSlug) return null;
+    const s = activeChairmanReqSlug.toLowerCase();
+    return (
+      chairmanReqs.find((r) => {
+        const idSlug = slugifyVietnamese(r.request_id);
+        return s === idSlug || s.startsWith(`${idSlug}-`) || slugifyVietnamese(`${r.request_id}-${r.title}`) === s;
+      }) || null
+    );
+  }, [chairmanReqs, activeChairmanReqSlug]);
+
+  const activeCeoAsg = useMemo(() => {
+    if (!activeCeoAsgSlug) return null;
+    const s = activeCeoAsgSlug.toLowerCase();
+    return (
+      ceoAssignments.find((a) => {
+        const idSlug = slugifyVietnamese(a.assignment_id);
+        return s === idSlug || s.startsWith(`${idSlug}-`) || slugifyVietnamese(`${a.assignment_id}-${a.title}`) === s;
+      }) || null
+    );
+  }, [ceoAssignments, activeCeoAsgSlug]);
+
+  const activeTaskLeaf = useMemo(() => {
+    if (!activeTaskSlug) return null;
+    const s = activeTaskSlug.toLowerCase();
+    return (
+      deptTasks.find((t) => {
+        const idSlug = slugifyVietnamese(t.task_id);
+        return s === idSlug || s.startsWith(`${idSlug}-`) || slugifyVietnamese(`${t.task_id}-${t.title}`) === s;
+      }) || null
+    );
+  }, [deptTasks, activeTaskSlug]);
+
+  const activeAgentLeaf = useMemo(() => {
+    if (!activeAgentSlug) return null;
+    const s = activeAgentSlug.toLowerCase();
+    return (
+      deptAgents.find((a) => {
+        const codeSlug = slugifyVietnamese(a.employee_code);
+        return s === codeSlug || s.startsWith(`${codeSlug}-`) || slugifyVietnamese(`${a.employee_code}-${a.display_name}`) === s;
+      }) || null
+    );
+  }, [deptAgents, activeAgentSlug]);
+
   const filteredDeptTasks = useMemo(() => {
     return deptTasks.filter((t) => {
+      if (activeAgentLeaf && t.agent_id !== activeAgentLeaf.id) return false;
       if (freqFilter === "ONE_TIME" && t.task_type !== "ONE_TIME") return false;
       if (freqFilter === "DAILY_RECURRING" && t.task_type !== "DAILY_RECURRING") return false;
       if (freqFilter === "ISSUES" && !isTaskIssue(t.status) && t.status !== "ESCALATED_TO_CEO") return false;
@@ -236,18 +362,84 @@ export default function WorkDelegationPanel({
       }
       return true;
     });
-  }, [deptTasks, freqFilter, taskSearch]);
+  }, [deptTasks, activeAgentLeaf, freqFilter, taskSearch]);
 
   const avgCeoProgress = useMemo(() => {
     if (ceoAssignments.length === 0) return 0;
     return Math.round(ceoAssignments.reduce((acc, x) => acc + (x.progress_pct || 0), 0) / ceoAssignments.length);
   }, [ceoAssignments]);
 
-  const jumpToDeptBoard = (deptId: string, onlyIssues = false) => {
+  // Hierarchical URL navigation helpers (Cha -> Con -> Lá)
+  const navWork = useCallback(
+    (href: string) => {
+      if (onNavigatePath) onNavigatePath(href);
+    },
+    [onNavigatePath]
+  );
+
+  const switchToCeoView = () => {
+    setSubView("ceo");
+    setActiveChairmanReqSlug("");
+    setActiveCeoAsgSlug("");
+    navWork(buildWorkCeoPath());
+  };
+
+  const openChairmanReqLeaf = (r: ChairmanRequest) => {
+    const href = buildWorkChairmanReqPath(r.request_id, r.title);
+    setSubView("ceo");
+    setActiveCeoAsgSlug("");
+    setActiveChairmanReqSlug(href.split("/").pop() || "");
+    navWork(href);
+  };
+
+  const openCeoAsgLeaf = (a: CeoAssignment) => {
+    const href = buildWorkCeoAsgPath(a.assignment_id, a.title);
+    setSubView("ceo");
+    setActiveChairmanReqSlug("");
+    setActiveCeoAsgSlug(href.split("/").pop() || "");
+    navWork(href);
+  };
+
+  const jumpToDeptBoard = (deptId: string, onlyIssues = false, view: "tasks" | "reports" = "tasks") => {
+    const targetDept = departments.find((d) => d.department_id === deptId);
     setSelectedDeptId(deptId);
     setFreqFilter(onlyIssues ? "ISSUES" : "ALL");
+    setDeptSubView(view);
+    setActiveTaskSlug("");
+    setActiveAgentSlug("");
     setSubView("dept");
+    navWork(buildWorkDeptPath(targetDept?.department_name || deptId, view));
   };
+
+  const openTaskLeaf = (t: AgentTask) => {
+    const href = buildWorkTaskLeafPath(selectedDeptDisplayName, t.task_id, t.title);
+    setSubView("dept");
+    setDeptSubView("tasks");
+    setActiveAgentSlug("");
+    setActiveTaskSlug(href.split("/").pop() || "");
+    navWork(href);
+  };
+
+  const openAgentLeaf = (employeeCode: string, displayName: string) => {
+    const href = buildWorkAgentLeafPath(selectedDeptDisplayName, employeeCode, displayName);
+    setSubView("dept");
+    setDeptSubView("tasks");
+    setActiveTaskSlug("");
+    setActiveAgentSlug(href.split("/").pop() || "");
+    navWork(href);
+  };
+
+  const currentCanonicalSlug = useMemo(() => {
+    if (subView === "ceo") {
+      if (activeChairmanReq) return buildWorkChairmanReqPath(activeChairmanReq.request_id, activeChairmanReq.title);
+      if (activeCeoAsg) return buildWorkCeoAsgPath(activeCeoAsg.assignment_id, activeCeoAsg.title);
+      return buildWorkCeoPath();
+    }
+    if (deptSubView === "reports") return buildWorkDeptPath(selectedDeptDisplayName, "reports");
+    if (activeTaskLeaf) return buildWorkTaskLeafPath(selectedDeptDisplayName, activeTaskLeaf.task_id, activeTaskLeaf.title);
+    if (activeAgentLeaf) return buildWorkAgentLeafPath(selectedDeptDisplayName, activeAgentLeaf.employee_code, activeAgentLeaf.display_name);
+    return buildWorkDeptPath(selectedDeptDisplayName, "tasks");
+  }, [subView, activeChairmanReq, activeCeoAsg, deptSubView, selectedDeptDisplayName, activeTaskLeaf, activeAgentLeaf]);
 
   // Handlers
   const handleCreateChairmanRequest = async (e: React.FormEvent) => {
@@ -700,15 +892,92 @@ export default function WorkDelegationPanel({
 
   return (
     <>
+      {/* CHA -> CON -> LÁ HIERARCHICAL SEO BREADCRUMB BAR */}
+      <div className="slug-breadcrumb-bar">
+        <div className="slug-breadcrumb-trail">
+          <Link href="/ban-chu-tich" onClick={(e) => { e.preventDefault(); navWork("/ban-chu-tich"); }}>
+            Bàn Chủ Tịch
+          </Link>
+          <ChevronRight size={13} />
+          <Link href="/giao-viec-tien-do" onClick={(e) => { e.preventDefault(); switchToCeoView(); }}>
+            Giao việc &amp; Tiến độ
+          </Link>
+          <ChevronRight size={13} />
+          {subView === "ceo" ? (
+            <>
+              <Link href="/giao-viec-tien-do/phong-ceo" onClick={(e) => { e.preventDefault(); switchToCeoView(); }}>
+                Phòng CEO
+              </Link>
+              {activeChairmanReq && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong>Yêu cầu {activeChairmanReq.request_id}</strong>
+                </>
+              )}
+              {activeCeoAsg && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong>Phân công {activeCeoAsg.assignment_id}</strong>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <Link
+                href={buildWorkDeptPath(selectedDeptDisplayName, "tasks")}
+                onClick={(e) => { e.preventDefault(); jumpToDeptBoard(selectedDeptId, false, "tasks"); }}
+              >
+                {selectedDeptDisplayName}
+              </Link>
+              {deptSubView === "reports" && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong>Báo cáo nhân viên gửi lên</strong>
+                </>
+              )}
+              {deptSubView === "tasks" && activeTaskLeaf && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong>Nhiệm vụ {activeTaskLeaf.task_id}</strong>
+                </>
+              )}
+              {deptSubView === "tasks" && activeAgentLeaf && (
+                <>
+                  <ChevronRight size={13} />
+                  <strong>Nhân sự {activeAgentLeaf.display_name} ({activeAgentLeaf.employee_code})</strong>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <div className="btn-row">
+          <code style={{ fontSize: "0.73rem" }}>{currentCanonicalSlug}</code>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              const full = typeof window !== "undefined" ? `${window.location.origin}${currentCanonicalSlug}` : currentCanonicalSlug;
+              navigator.clipboard?.writeText(full);
+              onNotify(`Đã sao chép đường dẫn SEO: ${currentCanonicalSlug}`);
+            }}
+          >
+            <Copy size={12} /> Copy URL
+          </button>
+        </div>
+      </div>
+
       {/* TOP SEGMENTED SWITCH: PHÒNG CEO <-> PHÒNG KHỐI / BAN */}
       <div className="row-head" style={{ marginBottom: 16, alignItems: "center" }}>
         <div className="segmented-wrap">
           <div className="segmented">
-            <button className={`segmented-btn ${subView === "ceo" ? "active" : ""}`} onClick={() => setSubView("ceo")}>
+            <button className={`segmented-btn ${subView === "ceo" ? "active" : ""}`} onClick={() => switchToCeoView()}>
               <ClipboardList size={14} /> Phòng CEO (Tổng công ty)
             </button>
-            <button className={`segmented-btn ${subView === "dept" ? "active" : ""}`} onClick={() => setSubView("dept")}>
-              <Users size={14} /> Phòng Khối / Ban (Từng Agent)
+            <button
+              className={`segmented-btn ${subView === "dept" ? "active" : ""}`}
+              onClick={() => jumpToDeptBoard(selectedDeptId, false, deptSubView)}
+            >
+              <Users size={14} /> Phòng Khối / Ban (Từng Agent &amp; Báo cáo)
               {totalIssues > 0 && <span className="nav-badge nav-badge-danger">{totalIssues}</span>}
             </button>
           </div>
@@ -747,6 +1016,129 @@ export default function WorkDelegationPanel({
           ================================================================ */}
       {subView === "ceo" && (
         <>
+          {/* LEAF DETAIL CARD: CHI TIẾT YÊU CẦU CHỦ TỊCH (/phong-ceo/yeu-cau-chu-tich/[slug]) */}
+          {activeChairmanReq && (
+            <div className="leaf-detail-card">
+              <div className="row-head" style={{ alignItems: "center" }}>
+                <div className="btn-row">
+                  <button className="btn btn-secondary btn-sm" onClick={() => switchToCeoView()}>
+                    <ArrowLeft size={13} /> Về Phòng CEO
+                  </button>
+                  <code>{activeChairmanReq.request_id}</code>
+                  <span className={`pill ${(PRIORITY_META[activeChairmanReq.priority] || PRIORITY_META.MEDIUM).cls}`}>
+                    {(PRIORITY_META[activeChairmanReq.priority] || PRIORITY_META.MEDIUM).label}
+                  </span>
+                </div>
+                <div className="btn-row">
+                  <button className="btn btn-secondary btn-sm" onClick={() => setEditingChairmanReq({ ...activeChairmanReq })}>
+                    <Pencil size={12} /> Sửa
+                  </button>
+                  <button
+                    className="btn btn-danger btn-sm"
+                    onClick={async () => {
+                      await handleDeleteChairmanReq(activeChairmanReq);
+                      switchToCeoView();
+                    }}
+                  >
+                    <Trash2 size={12} /> Xóa
+                  </button>
+                </div>
+              </div>
+              <h2 style={{ margin: 0 }}>{activeChairmanReq.title}</h2>
+              {activeChairmanReq.description && <p className="muted" style={{ margin: 0 }}>{activeChairmanReq.description}</p>}
+              <div className="progress-row">
+                <div className="progress-track">
+                  <div className={`progress-fill ${activeChairmanReq.progress_pct >= 100 ? "is-ok" : ""}`} style={{ width: `${activeChairmanReq.progress_pct}%` }} />
+                </div>
+                <span className="progress-pct">{activeChairmanReq.progress_pct}%</span>
+                <span className="muted">Hạn: <b>{activeChairmanReq.deadline}</b></span>
+              </div>
+              <div>
+                <b style={{ fontSize: "0.86rem" }}>Đầu việc CEO đã phân rã từ yêu cầu này:</b>
+                <div className="list-stack" style={{ marginTop: 6 }}>
+                  {ceoAssignments
+                    .filter((a) => a.chairman_request_id === activeChairmanReq.request_id)
+                    .map((a) => (
+                      <div className="list-row" key={a.assignment_id} style={{ padding: "8px 0" }}>
+                        <div className="row-head">
+                          <div>
+                            <code>{a.assignment_id}</code> <b>{a.department_name}</b> —{" "}
+                            <a
+                              href={buildWorkCeoAsgPath(a.assignment_id, a.title)}
+                              onClick={(e) => { e.preventDefault(); openCeoAsgLeaf(a); }}
+                              style={{ color: "var(--accent-blue)", fontWeight: 600 }}
+                            >
+                              {a.title}
+                            </a>
+                          </div>
+                          <div className="btn-row">
+                            <span className="pill">{a.progress_pct}%</span>
+                            <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(a.department_id, false, "reports")}>
+                              Báo cáo phòng <ArrowUpRight size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* LEAF DETAIL CARD: CHI TIẾT PHÂN CÔNG CEO (/phong-ceo/phan-cong/[slug]) */}
+          {activeCeoAsg && (
+            <div className="leaf-detail-card">
+              <div className="row-head" style={{ alignItems: "center" }}>
+                <div className="btn-row">
+                  <button className="btn btn-secondary btn-sm" onClick={() => switchToCeoView()}>
+                    <ArrowLeft size={13} /> Về Phòng CEO
+                  </button>
+                  <code>{activeCeoAsg.assignment_id}</code>
+                  <span className={`pill ${(CEO_STATUS_META[activeCeoAsg.status] || CEO_STATUS_META.IN_PROGRESS).cls}`}>
+                    {(CEO_STATUS_META[activeCeoAsg.status] || CEO_STATUS_META.IN_PROGRESS).label}
+                  </span>
+                </div>
+                <div className="btn-row">
+                  {activeCeoAsg.status !== "COMPLETED" && (
+                    <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunAssignmentNow(activeCeoAsg)}>
+                      <Play size={12} /> Chạy Agent ngay
+                    </button>
+                  )}
+                  <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...activeCeoAsg })}>
+                    <Pencil size={12} /> Sửa
+                  </button>
+                  <button
+                    className="btn btn-danger btn-sm"
+                    onClick={async () => {
+                      await handleDeleteCeoAsg(activeCeoAsg);
+                      switchToCeoView();
+                    }}
+                  >
+                    <Trash2 size={12} /> Xóa
+                  </button>
+                </div>
+              </div>
+              <h2 style={{ margin: 0 }}>{activeCeoAsg.title}</h2>
+              <div className="muted">
+                Đơn vị nhận việc: <b>{activeCeoAsg.department_name}</b> ({activeCeoAsg.director_name}) · Deadline: <b>{activeCeoAsg.deadline}</b>
+              </div>
+              {activeCeoAsg.description && <p style={{ margin: 0, whiteSpace: "pre-line", fontSize: "0.86rem" }}>{activeCeoAsg.description}</p>}
+              <div className="progress-row">
+                <div className="progress-track">
+                  <div className={`progress-fill ${activeCeoAsg.progress_pct >= 100 ? "is-ok" : ""}`} style={{ width: `${activeCeoAsg.progress_pct}%` }} />
+                </div>
+                <span className="progress-pct">{activeCeoAsg.progress_pct}%</span>
+              </div>
+              <div className="btn-row">
+                <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(activeCeoAsg.department_id, false, "tasks")}>
+                  Mở Bảng việc {activeCeoAsg.department_name} <ArrowUpRight size={13} />
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(activeCeoAsg.department_id, false, "reports")}>
+                  <FolderOpen size={13} /> Xem Báo cáo nhân viên phòng này
+                </button>
+              </div>
+            </div>
+          )}
           <div className="metric-grid">
             <div className="metric-card">
               <div className="metric-label">Yêu cầu từ Chủ tịch</div>
@@ -832,7 +1224,10 @@ export default function WorkDelegationPanel({
                   <div className="list-row" key={r.request_id}>
                     <div className="row-head">
                       <div>
-                        <code>{r.request_id}</code> <b>{r.title}</b>
+                        <code>{r.request_id}</code>{" "}
+                        <button type="button" className="bulletin-link-title" onClick={() => openChairmanReqLeaf(r)}>
+                          {r.title}
+                        </button>
                       </div>
                       <div className="btn-row">
                         <span className={`pill ${pr.cls}`}>{pr.label}</span>
@@ -929,7 +1324,9 @@ export default function WorkDelegationPanel({
                           )}
                         </td>
                         <td>
-                          <b>{a.title}</b>
+                          <button type="button" className="bulletin-link-title" onClick={() => openCeoAsgLeaf(a)}>
+                            {a.title}
+                          </button>
                           {a.description && <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>{a.description}</div>}
                           {a.escalation_note && (
                             <div className="issue-note-box" style={{ marginTop: 6 }}>
@@ -1110,7 +1507,7 @@ export default function WorkDelegationPanel({
                   role="tab"
                   aria-selected={selectedDeptId === d.department_id}
                   className={`dept-chip ${selectedDeptId === d.department_id ? "active" : ""}`}
-                  onClick={() => setSelectedDeptId(d.department_id)}
+                  onClick={() => jumpToDeptBoard(d.department_id, false, deptSubView)}
                 >
                   <span>{d.department_name}</span>
                   {cnt > 0 && <span className="chip-alert">{cnt}</span>}
@@ -1118,6 +1515,141 @@ export default function WorkDelegationPanel({
               );
             })}
           </div>
+
+          {/* DEPARTMENT CHILD VIEW SWITCH: NHIỆM VỤ AGENT <-> BÁO CÁO NHÂN VIÊN GỬI LÊN */}
+          <div className="row-head" style={{ marginBottom: 14, alignItems: "center" }}>
+            <div className="segmented-wrap">
+              <div className="segmented">
+                <button
+                  className={`segmented-btn ${deptSubView === "tasks" ? "active" : ""}`}
+                  onClick={() => jumpToDeptBoard(selectedDeptId, false, "tasks")}
+                >
+                  <ClipboardList size={14} /> Bảng tin nhiệm vụ ({deptSummary?.total ?? 0})
+                </button>
+                <button
+                  className={`segmented-btn ${deptSubView === "reports" ? "active" : ""}`}
+                  onClick={() => jumpToDeptBoard(selectedDeptId, false, "reports")}
+                >
+                  <FolderOpen size={14} /> Báo cáo nhân viên gửi lên ({deptEmployeeReports?.total_reports ?? 0})
+                  {(deptEmployeeReports?.unread_reports ?? 0) > 0 && (
+                    <span className="nav-badge">{deptEmployeeReports.unread_reports} mới</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* LEAF DETAIL CARD: CHI TIẾT 1 NHIỆM VỤ AGENT (/phong-ban/[dept]/nhiem-vu/[task]) */}
+          {deptSubView === "tasks" && activeTaskLeaf && (
+            <div className="leaf-detail-card">
+              <div className="row-head" style={{ alignItems: "center" }}>
+                <div className="btn-row">
+                  <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(selectedDeptId, false, "tasks")}>
+                    <ArrowLeft size={13} /> Về {selectedDeptDisplayName}
+                  </button>
+                  <code>{activeTaskLeaf.task_id}</code>
+                  <span className={`pill ${(TASK_STATUS_META[activeTaskLeaf.status] || TASK_STATUS_META.IN_PROGRESS).cls}`}>
+                    {(TASK_STATUS_META[activeTaskLeaf.status] || TASK_STATUS_META.IN_PROGRESS).label}
+                  </span>
+                </div>
+                <div className="btn-row">
+                  {activeTaskLeaf.status !== "COMPLETED" && activeTaskLeaf.status !== "DIRECTOR_RESOLVED" && (
+                    <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunTaskNow(activeTaskLeaf)}>
+                      <Play size={12} /> Chạy ngay
+                    </button>
+                  )}
+                  <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgentTask({ ...activeTaskLeaf })}>
+                    <Pencil size={12} /> Sửa
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => openStatusModal(activeTaskLeaf)}>
+                    Trạng thái / Báo lỗi
+                  </button>
+                  <button
+                    className="btn btn-danger btn-sm"
+                    onClick={async () => {
+                      await handleDeleteAgentTask(activeTaskLeaf);
+                      jumpToDeptBoard(selectedDeptId, false, "tasks");
+                    }}
+                  >
+                    <Trash2 size={12} /> Xóa
+                  </button>
+                </div>
+              </div>
+              <h2 style={{ margin: 0 }}>{activeTaskLeaf.title}</h2>
+              <div className="muted">
+                Agent phụ trách:{" "}
+                <a
+                  href={buildWorkAgentLeafPath(selectedDeptDisplayName, activeTaskLeaf.employee_code, activeTaskLeaf.agent_display_name)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openAgentLeaf(activeTaskLeaf.employee_code, activeTaskLeaf.agent_display_name);
+                  }}
+                  style={{ color: "var(--accent-blue)", fontWeight: 700 }}
+                >
+                  {activeTaskLeaf.agent_display_name} ({activeTaskLeaf.employee_code})
+                </a>{" "}
+                · Loại: <b>{activeTaskLeaf.schedule_label}</b> · Hạn: <b>{activeTaskLeaf.deadline}</b>
+                {activeTaskLeaf.executed_model ? ` · Model chạy: ${activeTaskLeaf.executed_model}` : ""}
+              </div>
+              {activeTaskLeaf.description && <p style={{ margin: 0, whiteSpace: "pre-line", fontSize: "0.86rem" }}>{activeTaskLeaf.description}</p>}
+              <div className="progress-row">
+                <div className="progress-track">
+                  <div className={`progress-fill ${activeTaskLeaf.progress_pct >= 100 ? "is-ok" : ""}`} style={{ width: `${activeTaskLeaf.progress_pct}%` }} />
+                </div>
+                <span className="progress-pct">{activeTaskLeaf.progress_pct}%</span>
+              </div>
+              {activeTaskLeaf.output_summary && (
+                <div className="director-note-box">
+                  <b>Tóm tắt báo cáo nhân viên nộp:</b> {activeTaskLeaf.output_summary}
+                </div>
+              )}
+              {activeTaskLeaf.output_artifact_path && (
+                <div className="btn-row">
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => openArtifactPreview(activeTaskLeaf.output_artifact_path || "", activeTaskLeaf.title)}
+                  >
+                    <Eye size={13} /> Xem văn bản báo cáo nhân viên nộp
+                  </button>
+                  <a
+                    className="btn btn-secondary btn-sm"
+                    href={`/api/deliverables/export?path=${encodeURIComponent(activeTaskLeaf.output_artifact_path)}&format=docx`}
+                  >
+                    <Download size={12} /> Word (.docx)
+                  </a>
+                  <a
+                    className="btn btn-secondary btn-sm"
+                    href={`/api/deliverables/export?path=${encodeURIComponent(activeTaskLeaf.output_artifact_path)}&format=xlsx`}
+                  >
+                    <FileSpreadsheet size={12} /> Excel (.xlsx)
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* LEAF BANNER: LỌC THEO RIÊNG 1 NHÂN SỰ AI (/phong-ban/[dept]/nhan-su/[agent]) */}
+          {deptSubView === "tasks" && activeAgentLeaf && (
+            <div className="leaf-detail-card">
+              <div className="row-head" style={{ alignItems: "center" }}>
+                <div>
+                  <code>{activeAgentLeaf.employee_code}</code>{" "}
+                  <b style={{ fontSize: "1.02rem" }}>{activeAgentLeaf.display_name}</b> — {activeAgentLeaf.job_title}
+                  <div className="muted" style={{ marginTop: 2 }}>
+                    Model AI: <code>{activeAgentLeaf.ai_provider}/{activeAgentLeaf.ai_model}</code> · Đang lọc toàn bộ nhiệm vụ &amp; báo cáo của nhân sự này.
+                  </div>
+                </div>
+                <div className="btn-row">
+                  <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(selectedDeptId, false, "reports")}>
+                    <FolderOpen size={12} /> Báo cáo phòng
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => jumpToDeptBoard(selectedDeptId, false, "tasks")}>
+                    <ArrowLeft size={12} /> Xem toàn phòng
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="metric-grid">
             <div className="metric-card">
@@ -1206,6 +1738,7 @@ export default function WorkDelegationPanel({
           )}
 
           {/* DEPARTMENT PER-AGENT BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
+          {deptSubView === "tasks" && (
           <div className="bulletin-board">
             <div className="card-head">
               <div>
@@ -1254,20 +1787,41 @@ export default function WorkDelegationPanel({
                           <tr key={t.task_id}>
                             <td><code>{t.task_id}</code></td>
                             <td>
-                              <b>{t.agent_display_name}</b>
+                              <button
+                                type="button"
+                                className="bulletin-link-title"
+                                onClick={() => openAgentLeaf(t.employee_code, t.agent_display_name)}
+                              >
+                                {t.agent_display_name}
+                              </button>
                               <div className="muted" style={{ fontSize: "0.75rem" }}>
                                 <code>{t.employee_code}</code>
                                 {t.ai_provider ? ` · ${t.ai_provider}` : ""}
                               </div>
                             </td>
                             <td>
-                              <b>{t.title}</b>
+                              <button
+                                type="button"
+                                className="bulletin-link-title"
+                                onClick={() => openTaskLeaf(t)}
+                              >
+                                {t.title}
+                              </button>
                               {t.description && <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>{t.description}</div>}
                               {t.output_artifact_path && (
-                                <div className="director-note-box" style={{ marginTop: 6 }}>
-                                  <FileText size={12} style={{ display: "inline", marginRight: 4 }} />
-                                  <b>Thành phẩm:</b> <code>{t.output_artifact_path}</code>
-                                  {t.executed_model ? ` · Model chạy: ${t.executed_model}` : ""}
+                                <div className="director-note-box" style={{ marginTop: 6, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                                  <span>
+                                    <FileText size={12} style={{ display: "inline", marginRight: 4 }} />
+                                    <b>Thành phẩm:</b> <code>{t.output_artifact_path}</code>
+                                    {t.executed_model ? ` · Model chạy: ${t.executed_model}` : ""}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => openArtifactPreview(t.output_artifact_path || "", t.title)}
+                                  >
+                                    <Eye size={12} /> Xem báo cáo
+                                  </button>
                                 </div>
                               )}
                               {t.issue_reason && (
@@ -1423,7 +1977,227 @@ export default function WorkDelegationPanel({
               </>
             )}
           </div>
+          )}
+
+          {/* DEPARTMENT CHILD TAB 2: BÁO CÁO NHÂN VIÊN PHÒNG GỬI LÊN (/phong-ban/[deptSlug]/bao-cao) */}
+          {deptSubView === "reports" && (
+            <div style={{ display: "grid", gap: 16 }}>
+              {/* Per-Agent Submitted Report Cards */}
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>Báo cáo theo từng nhân sự trong {selectedDeptDisplayName}</h2>
+                    <div className="muted">Giám đốc phòng &amp; Chủ tịch bấm trực tiếp vào nhân sự để xem việc và báo cáo nộp lên.</div>
+                  </div>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => navWork("/ban-chu-tich/bao-cao/ho-so-trinh-duyet")}
+                  >
+                    Lên Báo cáo trình Chủ tịch <ArrowUpRight size={13} />
+                  </button>
+                </div>
+
+                {(deptEmployeeReports?.agent_reports_summary || []).length === 0 ? (
+                  <p className="muted">Chưa có báo cáo giao việc nào từ nhân sự trong phòng này.</p>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+                    {(deptEmployeeReports?.agent_reports_summary || []).map((ag: any) => (
+                      <div
+                        key={ag.agent_id}
+                        style={{
+                          border: "1px solid var(--border-hairline)",
+                          borderRadius: 12,
+                          padding: 13,
+                          background: "#fff",
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div className="row-head">
+                            <div>
+                              <code>{ag.employee_code}</code> <b>{ag.display_name}</b>
+                            </div>
+                            <span className="pill pill-ok">{ag.completed_count} xong</span>
+                          </div>
+                          <div className="muted" style={{ fontSize: "0.77rem", marginTop: 4 }}>
+                            Đang làm: {ag.in_progress_count} · Sự cố: {ag.issue_count}
+                          </div>
+                          {ag.latest_report_summary && (
+                            <div style={{ fontSize: "0.8rem", marginTop: 6, lineHeight: 1.4 }}>
+                              {ag.latest_report_summary}
+                            </div>
+                          )}
+                        </div>
+                        <div className="btn-row">
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openAgentLeaf(ag.employee_code, ag.display_name)}
+                          >
+                            Xem việc nhân sự
+                          </button>
+                          {ag.latest_artifact_path && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => openArtifactPreview(ag.latest_artifact_path, `${ag.display_name} — Báo cáo`)}
+                            >
+                              <Eye size={12} /> Xem báo cáo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Submitted Report Documents from This Department */}
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>Văn bản &amp; Báo cáo nhân viên {selectedDeptDisplayName} đã nộp ({(deptEmployeeReports?.submitted_docs || []).length})</h2>
+                    <div className="muted">Tổng hợp từ thư mục <code>BAO-CAO/</code>, <code>SAN-PHAM/</code> và <code>BUSINESS DATA/OUT/</code> gắn mã phòng.</div>
+                  </div>
+                </div>
+                {(deptEmployeeReports?.submitted_docs || []).length === 0 ? (
+                  <p className="muted">Phòng chưa nộp văn bản báo cáo nào. Giao việc cho Agent chạy sẽ tự động xuất báo cáo chuẩn và hiển thị ngay tại đây.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Trạng thái</th>
+                          <th>Tiêu đề &amp; Tệp báo cáo</th>
+                          <th>Nhân sự lập</th>
+                          <th>Cập nhật</th>
+                          <th>Thao tác 1-Click</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(deptEmployeeReports?.submitted_docs || []).map((doc: any) => (
+                          <tr key={doc.id} className={!doc.is_read ? "report-row-unread" : ""}>
+                            <td>
+                              {doc.is_read ? (
+                                <span className="pill pill-ok">Đã xem</span>
+                              ) : (
+                                <span className="pill pill-blue"><span className="unread-dot" /> Mới nộp</span>
+                              )}
+                            </td>
+                            <td>
+                              <b>{doc.title}</b>
+                              <div className="muted" style={{ fontSize: "0.74rem", marginTop: 2 }}>
+                                <code>{doc.filename}</code>
+                              </div>
+                            </td>
+                            <td><b>{doc.author_label}</b></td>
+                            <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{doc.updated_at}</td>
+                            <td>
+                              <div className="btn-row">
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => openArtifactPreview(doc.relative_path, doc.title)}
+                                >
+                                  <Eye size={12} /> Xem báo cáo
+                                </button>
+                                <a
+                                  className="btn btn-secondary btn-sm"
+                                  href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docx`}
+                                >
+                                  <Download size={12} /> Word
+                                </a>
+                                <a
+                                  className="btn btn-secondary btn-sm"
+                                  href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=xlsx`}
+                                >
+                                  <FileSpreadsheet size={12} /> Excel
+                                </a>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Post-Task 6-Item Logs submitted by Employees */}
+              {(deptEmployeeReports?.post_task_logs || []).length > 0 && (
+                <div className="card">
+                  <div className="card-head">
+                    <h2>Biên bản Hậu kiểm 6 hạng mục nhân viên nộp lên ({deptEmployeeReports.post_task_logs.length})</h2>
+                  </div>
+                  <div className="list-stack">
+                    {deptEmployeeReports.post_task_logs.slice(0, 12).map((lg: any, idx: number) => (
+                      <div className="list-row" key={idx}>
+                        <div className="row-head">
+                          <div>
+                            <code>{lg.task_id || "LOG"}</code> <b>{lg.agent || "Agent"}</b> — {lg.summary}
+                          </div>
+                          <span className={`pill ${lg.error && lg.error !== "NONE" ? "pill-danger" : "pill-ok"}`}>
+                            {lg.status || "OK"}
+                          </span>
+                        </div>
+                        {lg.memory && <div className="muted" style={{ fontSize: "0.8rem" }}>Ký ức: {lg.memory}</div>}
+                        {lg.lesson_learned && <div className="muted" style={{ fontSize: "0.78rem" }}>Kinh nghiệm: {lg.lesson_learned}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {/* INLINE 1-CLICK OFFICE DOCS REPORT VIEWER MODAL */}
+      {viewingArtifact && (
+        <div className="modal-backdrop" onClick={() => setViewingArtifact(null)}>
+          <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 style={{ margin: 0 }}>{viewingArtifact.title || viewingArtifact.filename}</h2>
+                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                  <code>{viewingArtifact.relative_path}</code>
+                </div>
+              </div>
+              <div className="btn-row">
+                {viewingArtifact.relative_path && (
+                  <>
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={`/api/deliverables/export?path=${encodeURIComponent(viewingArtifact.relative_path)}&format=docx`}
+                    >
+                      <Download size={12} /> Word (.docx)
+                    </a>
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={`/api/deliverables/export?path=${encodeURIComponent(viewingArtifact.relative_path)}&format=xlsx`}
+                    >
+                      <FileSpreadsheet size={12} /> Excel (.xlsx)
+                    </a>
+                  </>
+                )}
+                <button className="btn btn-ghost btn-sm" onClick={() => setViewingArtifact(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="modal-body" style={{ maxHeight: "74vh", overflowY: "auto" }}>
+              {viewingArtifact.loading ? (
+                <p className="muted">Đang mở nội dung báo cáo...</p>
+              ) : viewingArtifact.docs_html ? (
+                <div className="office-docs-paper" dangerouslySetInnerHTML={{ __html: viewingArtifact.docs_html }} />
+              ) : (
+                <pre style={{ whiteSpace: "pre-wrap", fontSize: "0.84rem" }}>
+                  {viewingArtifact.content || "Không có nội dung hiển thị."}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ================================================================
