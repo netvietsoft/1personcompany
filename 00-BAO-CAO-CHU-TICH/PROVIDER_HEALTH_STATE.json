@@ -1,11 +1,5 @@
 {
-  "overrides": {
-    "google": {
-      "status": "TOKEN_EXHAUSTED",
-      "message": "API Key đã hết token / vượt hạn mức quota — nhân sự AI đang tạm ngưng.",
-      "updated_at": "2026-11-30 12:58:26"
-    }
-  },
+  "overrides": {},
   "incidents": [
     {
       "incident_id": "INC-0001",
@@ -14,10 +8,10 @@
       "status": "TOKEN_EXHAUSTED",
       "affected_agents_count": 10,
       "message": "API Key đã hết token / vượt hạn mức quota — nhân sự AI đang tạm ngưng.",
-      "resolved": false,
-      "resolution_note": "",
+      "resolved": true,
+      "resolution_note": "Đã đăng nhập lại / khôi phục token thành công.",
       "created_at": "2026-11-30 12:58:26",
-      "resolved_at": null
+      "resolved_at": "2026-11-30 15:40:36"
     }
   ]
 }

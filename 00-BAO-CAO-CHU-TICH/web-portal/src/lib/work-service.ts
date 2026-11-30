@@ -5,6 +5,8 @@ import {
   getAllAgentsMaster,
   getCompanyConfig,
   getGroupRoot,
+  getRuntimeMode,
+  getSystemControlState,
   readJsonSafe,
   runPythonCorporateSync,
   syncAllToMySql,
@@ -62,6 +64,14 @@ export interface CeoAssignment {
   updated_at: string;
 }
 
+export type ExecutionStage =
+  | "QUEUED"
+  | "RUNNING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "BLOCKED_CAPABILITY"
+  | "CANCELLED";
+
 export interface AgentTask {
   task_id: string;
   ceo_assignment_id: string | null;
@@ -81,6 +91,14 @@ export interface AgentTask {
   progress_pct: number;
   deadline: string;
   status: AgentTaskStatus;
+  execution_stage?: ExecutionStage;
+  run_id?: string;
+  requested_model?: string;
+  planned_model?: string;
+  executed_model?: string;
+  output_artifact_path?: string;
+  output_summary?: string;
+  data_origin?: "LIVE" | "DEMO_SEED";
   issue_reason: string;
   reported_to_director: boolean;
   director_action_note: string;
@@ -122,6 +140,19 @@ export function isIssueStatus(st: AgentTaskStatus): boolean {
 function seedDefaultWorkIfMissing(): void {
   const ceoPath = getCeoBoardPath();
   const cfg = getCompanyConfig();
+  // Finding #1 (Codex BGS P0): NEVER seed fake COMPLETED / 100% tasks in LIVE mode!
+  if (getRuntimeMode() === "LIVE") {
+    if (!readJsonSafe<CeoBoardStore | null>(ceoPath, null)) {
+      writeJsonSafe(ceoPath, { schema_version: "1.1.0", chairman_requests: [], ceo_assignments: [] });
+    }
+    for (const d of cfg.departments_registry || []) {
+      const tPath = getDeptTasksPath(d.path);
+      if (!readJsonSafe<DeptTasksStore | null>(tPath, null)) {
+        writeJsonSafe(tPath, { schema_version: "1.1.0", department_id: d.id, tasks: [] });
+      }
+    }
+    return;
+  }
   const allAgents = getAllAgentsMaster();
   const now = nowStr();
 
@@ -691,6 +722,10 @@ export async function createChairmanRequest(payload: {
   dispatch_summary: string;
 }> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const ceoPath = getCeoBoardPath();
   const board = readJsonSafe<CeoBoardStore>(ceoPath, {
     schema_version: "1.0.0",
@@ -735,9 +770,14 @@ export async function createChairmanRequest(payload: {
     const lead = deptAgents[0];
     const prof = routing.department_model_profiles[deptId];
     const res = prof?.resolution;
-    const runtimeTag = res
-      ? `[CEO phân công · Model thực chạy: ${res.effective_provider}/${res.effective_model} — ${res.runtime_note}]`
-      : `[CEO phân công qua ${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}]`;
+    const isBlockedCap = res?.runtime_mode === "BLOCKED_CAPABILITY";
+    const plannedModelStr =
+      res && res.effective_provider
+        ? `${res.effective_provider}/${res.effective_model}`
+        : `${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}`;
+    const runtimeTag = isBlockedCap
+      ? `[ĐANG CHỜ / BLOCKED_CAPABILITY: ${res?.runtime_note}]`
+      : `[Hàng đợi QUEUED · Model dự kiến: ${plannedModelStr} — ${res?.runtime_note || "chờ worker nhận việc"}]`;
 
     const asg: CeoAssignment = {
       assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
@@ -750,8 +790,8 @@ export async function createChairmanRequest(payload: {
       priority: reqObj.priority,
       progress_pct: 0,
       deadline: reqObj.deadline,
-      status: "IN_PROGRESS",
-      escalation_note: "",
+      status: isBlockedCap ? "BLOCKED_ISSUE" : "IN_PROGRESS",
+      escalation_note: isBlockedCap ? res?.runtime_note || "" : "",
       created_at: now,
       updated_at: now,
     };
@@ -763,6 +803,7 @@ export async function createChairmanRequest(payload: {
       const specialist = deptAgents[1] || deptAgents[0];
       const tPath = getDeptTasksPath(dept.path);
       const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+      const runId = `RUN-${Date.now().toString(36).toUpperCase()}-${dept.code}`;
       const task: AgentTask = {
         task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
         ceo_assignment_id: asg.assignment_id,
@@ -771,18 +812,26 @@ export async function createChairmanRequest(payload: {
         agent_id: specialist.id,
         employee_code: specialist.employee_code,
         agent_display_name: specialist.display_name,
-        title: `[CEO tự phân công] ${reqObj.title}`,
+        title: `[CEO phân công] ${reqObj.title}`,
         description: `${reqObj.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
         task_type: "ONE_TIME",
-        schedule_label: "Việc 1 lần · CEO gọi phân công",
+        schedule_label: "Việc 1 lần · Hàng đợi CEO",
         priority: reqObj.priority,
         progress_pct: 0,
         deadline: reqObj.deadline,
-        status: "IN_PROGRESS",
-        issue_reason: "",
-        reported_to_director: false,
+        status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
+        execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
+        run_id: runId,
+        requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
+        planned_model: isBlockedCap ? "" : plannedModelStr,
+        executed_model: "",
+        output_artifact_path: "",
+        output_summary: "",
+        data_origin: "LIVE",
+        issue_reason: isBlockedCap ? res?.runtime_note || "" : "",
+        reported_to_director: isBlockedCap,
         director_action_note: "",
-        escalated_level: "NONE",
+        escalated_level: isBlockedCap ? "DIRECTOR" : "NONE",
         created_at: now,
         updated_at: now,
       };
@@ -814,6 +863,10 @@ export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promis
   runtime_label: string;
 }> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const ceoPath = getCeoBoardPath();
   const board = readJsonSafe<CeoBoardStore>(ceoPath, {
     schema_version: "1.0.0",
@@ -931,6 +984,10 @@ export async function updateCeoAssignment(
   }
 ): Promise<CeoAssignment> {
   seedDefaultWorkIfMissing();
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
+  }
   const ceoPath = getCeoBoardPath();
   const board = readJsonSafe<CeoBoardStore>(ceoPath, {
     schema_version: "1.0.0",
@@ -1044,6 +1101,9 @@ export async function updateAgentTaskAction(
     director_action_note?: string;
     new_agent_id?: string;
     escalate_to?: "CEO" | "CHAIRMAN";
+    output_artifact_path?: string;
+    output_summary?: string;
+    executed_model?: string;
   }
 ): Promise<{ task: AgentTask; escalation_created?: any }> {
   seedDefaultWorkIfMissing();
@@ -1140,6 +1200,14 @@ export async function updateAgentTaskAction(
     if (payload.status) task.status = payload.status;
     if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
     if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
+    if (payload.output_artifact_path !== undefined) task.output_artifact_path = payload.output_artifact_path.trim();
+    if (payload.output_summary !== undefined) task.output_summary = payload.output_summary.trim();
+    if (payload.executed_model !== undefined) task.executed_model = payload.executed_model.trim();
+    task.data_origin = "LIVE";
+    if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
+    else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
+    else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
+    else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
     if (isIssueStatus(task.status)) {
       task.reported_to_director = true;
       task.escalated_level = "DIRECTOR";

@@ -19,6 +19,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ taskId: s
       director_action_note: body.director_action_note,
       new_agent_id: body.new_agent_id,
       escalate_to: body.escalate_to,
+      output_artifact_path: body.output_artifact_path,
+      output_summary: body.output_summary,
+      executed_model: body.executed_model,
     });
     return NextResponse.json({ ok: true, ...res });
   } catch (err) {

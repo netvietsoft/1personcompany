@@ -15,9 +15,12 @@ import {
   Coffee,
   Cpu,
   Database,
+  FileCheck2,
+  HardDrive,
   KeyRound,
   LayoutDashboard,
   Menu,
+  OctagonAlert,
   Pause,
   Play,
   Plug,
@@ -34,6 +37,8 @@ import VirtualOffice3D from "./VirtualOffice3D";
 import WorkDelegationPanel from "./WorkDelegationPanel";
 import SmartAutonomyPanel from "./SmartAutonomyPanel";
 import RuleHubPanel from "./RuleHubPanel";
+import ResourcesPanel from "./ResourcesPanel";
+import DeliverablesPanel from "./DeliverablesPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -46,7 +51,18 @@ import type {
 } from "@/lib/types";
 import type { ProviderHealthReport, ProviderIncident } from "@/lib/provider-health";
 
-type TabKey = "overview" | "work" | "autonomy" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
+type TabKey =
+  | "overview"
+  | "work"
+  | "deliverables"
+  | "resources"
+  | "autonomy"
+  | "keys"
+  | "action"
+  | "office3d"
+  | "hr"
+  | "departments"
+  | "knowledge";
 
 const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
   WORKING: { label: "Đang làm việc", cls: "pill-ok" },
@@ -57,6 +73,9 @@ const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
 };
 
 const PROVIDER_STATE_META: Record<string, { label: string; cls: string }> = {
+  AVAILABLE: { label: "Sẵn sàng (Đã kiểm tra)", cls: "pill-ok" },
+  CONFIGURED: { label: "Đã có Key (Chưa test gọi)", cls: "pill-blue" },
+  CLI_UNVERIFIED: { label: "Chỉ có CLI (Chưa xác minh phiên)", cls: "pill-warn" },
   HEALTHY: { label: "Ổn định", cls: "pill-ok" },
   KEY_MISSING: { label: "Chưa nhập Key", cls: "pill-warn" },
   RATE_LIMITED: { label: "Giới hạn tốc độ", cls: "pill-warn" },
@@ -71,6 +90,12 @@ export default function ChairmanPortalApp() {
   const [busy, setBusy] = useState(false);
 
   const [dbStatus, setDbStatus] = useState<DbStatus | null>(null);
+  const [runtimeMode, setRuntimeMode] = useState<"LIVE" | "DEMO">("DEMO");
+  const [sysControl, setSysControl] = useState<{ emergency_stop: boolean; reason: string }>({
+    emergency_stop: false,
+    reason: "",
+  });
+  const [pendingResReqs, setPendingResReqs] = useState(0);
   const [execRep, setExecRep] = useState<any>(null);
   const [presets, setPresets] = useState<Record<string, any>>({});
   const [allAgents, setAllAgents] = useState<AgentRecord[]>([]);
@@ -212,14 +237,17 @@ export default function ChairmanPortalApp() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes, provRes, reqRes] = await Promise.all([
+      const [ovRes, actRes, provRes, reqRes, resRes] = await Promise.all([
         fetch("/api/overview").then((r) => r.json()),
         fetch("/api/action").then((r) => r.json()),
         fetch("/api/providers").then((r) => r.json()),
         fetch("/api/hr/requisitions").then((r) => r.json()),
+        fetch("/api/resources").then((r) => r.json()),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
+        if (ovRes.runtime_mode) setRuntimeMode(ovRes.runtime_mode);
+        if (ovRes.system_control) setSysControl(ovRes.system_control);
         setExecRep(ovRes.executive_report);
         setPresets(ovRes.industry_presets || {});
         if (ovRes.provider_health) setProviderHealth(ovRes.provider_health);
@@ -232,6 +260,7 @@ export default function ChairmanPortalApp() {
       }
       if (provRes.ok) setProviders(provRes.providers || []);
       if (reqRes.ok) setRequisitions(reqRes.requisitions || []);
+      if (resRes.ok) setPendingResReqs(resRes.summary?.pending_requests_count ?? 0);
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -285,6 +314,28 @@ export default function ChairmanPortalApp() {
   const pendingEscalations = (execRep?.escalations || []).filter((e: any) => e.status === "PENDING");
 
   // Actions
+  const handleToggleEmergencyStop = async () => {
+    const nextStop = !sysControl.emergency_stop;
+    const reason = nextStop
+      ? window.prompt("Lý do kích hoạt Dừng khẩn toàn hệ thống (Kill-Switch):", "Chủ tịch tạm dừng để kiểm tra an toàn") || "Chủ tịch kích hoạt Dừng khẩn"
+      : "Chủ tịch mở hoạt động lại.";
+    setBusy(true);
+    try {
+      const res = await fetch("/api/system/killswitch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emergency_stop: nextStop, reason }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      setSysControl(res.control);
+      notify(nextStop ? "ĐÃ BẬT DỪNG KHẨN TOÀN HỆ THỐNG (chặn toàn bộ lệnh phân công mới)." : "Đã mở khóa hoạt động trở lại.", nextStop);
+    } catch (err: any) {
+      notify(err?.message || "Lỗi bật/tắt dừng khẩn", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSync = async (runMarketing = false, initSchema = false) => {
     setBusy(true);
     try {
@@ -639,6 +690,8 @@ export default function ChairmanPortalApp() {
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
     overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
     work: { title: "Giao việc & Tiến độ", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent (1 lần & hằng ngày) & báo sự cố lên Giám đốc" },
+    deliverables: { title: "Công việc hoàn thành & Kết quả", sub: "Xem các đầu việc phòng ban đã hoàn thành, biên bản 6 hạng mục và mở đọc trực tiếp tệp báo cáo/sản phẩm" },
+    resources: { title: "Tài nguyên & Yêu cầu bổ sung", sub: "Theo dõi tài nguyên đang có, tài nguyên còn lại (RAM/Ổ đĩa/Ngân sách/Token/Proxy) và duyệt phiếu yêu cầu thêm tài nguyên" },
     autonomy: { title: "Đa Model · MCP · Skills Tự chủ", sub: "Gán model riêng theo phòng/chức năng (Claude · Codex · Gemini Image · Veo 3), cắm MCP/API/Token ngoài và cấp quyền Do Smart Things" },
     keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
     action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
@@ -663,6 +716,19 @@ export default function ChairmanPortalApp() {
           <ClipboardList size={17} color={workIssuesCount > 0 ? "#d93025" : undefined} /> Giao việc &amp; Tiến độ
         </span>
         {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
+      </button>
+
+      <button className={`nav-btn ${tab === "deliverables" ? "active" : ""}`} onClick={() => selectTab("deliverables")}>
+        <span className="nav-btn-left">
+          <FileCheck2 size={17} /> Kết quả hoàn thành
+        </span>
+      </button>
+
+      <button className={`nav-btn ${tab === "resources" ? "active" : ""}`} onClick={() => selectTab("resources")}>
+        <span className="nav-btn-left">
+          <HardDrive size={17} /> Tài nguyên &amp; Yêu cầu
+        </span>
+        {pendingResReqs > 0 && <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>}
       </button>
 
       <button className={`nav-btn ${tab === "autonomy" ? "active" : ""}`} onClick={() => selectTab("autonomy")}>
@@ -804,6 +870,12 @@ export default function ChairmanPortalApp() {
             </span>
           </div>
           <div className="status-row">
+            <span>Chế độ dữ liệu</span>
+            <span className={`pill ${runtimeMode === "LIVE" ? "pill-ok" : "pill-warn"}`}>
+              {runtimeMode === "LIVE" ? "LIVE thật" : "DEMO mẫu"}
+            </span>
+          </div>
+          <div className="status-row">
             <span>Orchestrators</span>
             <b>{k.total_orchestrators ?? 10} phòng</b>
           </div>
@@ -811,6 +883,21 @@ export default function ChairmanPortalApp() {
       </aside>
 
       <main className="main-area">
+        {/* GLOBAL EMERGENCY KILL-SWITCH BANNER */}
+        {sysControl.emergency_stop && (
+          <div className="emergency-banner" role="alert">
+            <div className="emergency-left">
+              <OctagonAlert size={22} className="emergency-icon" />
+              <div>
+                <div className="emergency-title">HỆ THỐNG ĐANG BẬT DỪNG KHẨN (GLOBAL KILL-SWITCH)</div>
+                <div className="emergency-desc">{sysControl.reason} — Toàn bộ lệnh phân công mới và nhân bản công ty đang bị khóa an toàn.</div>
+              </div>
+            </div>
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={handleToggleEmergencyStop}>
+              <Play size={14} /> Mở khóa hoạt động lại
+            </button>
+          </div>
+        )}
         {/* GLOBAL EMERGENCY BANNER — ALWAYS VISIBLE WHEN ANY PROVIDER IS EXHAUSTED / LOGGED OUT / MISSING KEY */}
         {criticalProviders.length > 0 ? (
           <div className="emergency-banner" role="alert">
@@ -859,6 +946,14 @@ export default function ChairmanPortalApp() {
             <div className="topbar-sub">{pageMeta[tab].sub}</div>
           </div>
           <div className="topbar-actions">
+            <button
+              className={`btn btn-sm ${sysControl.emergency_stop ? "btn-danger" : "btn-danger-soft"}`}
+              disabled={busy}
+              onClick={handleToggleEmergencyStop}
+              title="Dừng khẩn toàn bộ phân công & nhân bản hệ thống"
+            >
+              <OctagonAlert size={14} /> {sysControl.emergency_stop ? "Đang Dừng khẩn" : "Dừng khẩn"}
+            </button>
             <button className="btn btn-secondary" disabled={busy} onClick={() => handleSync(false, false)}>
               <RefreshCw size={15} /> Đồng bộ dữ liệu
             </button>
@@ -1054,6 +1149,16 @@ export default function ChairmanPortalApp() {
             onNotify={notify}
             onDataChanged={loadAll}
           />
+        )}
+
+        {/* TAB 1D: COMPLETED DEPARTMENT TASKS & DIRECT RESULT VIEWER */}
+        {tab === "deliverables" && (
+          <DeliverablesPanel departments={departments} onNotify={notify} />
+        )}
+
+        {/* TAB 1E: CORPORATE RESOURCES (AVAILABLE / REMAINING / RESOURCE REQUESTS) */}
+        {tab === "resources" && (
+          <ResourcesPanel departments={departments} onNotify={notify} onDataChanged={loadAll} />
         )}
 
         {/* TAB 1C: FLEXIBLE MULTI-MODEL ROUTING, MCP/API/TOKEN CONNECTORS & AUTONOMOUS SKILLS/GITHUB */}
@@ -2155,7 +2260,7 @@ export default function ChairmanPortalApp() {
           <span>Nhân sự</span>
           {pendingReqs.length > 0 && <span className="bottom-tab-count">{pendingReqs.length}</span>}
         </button>
-        <button className={`bottom-tab ${["autonomy", "keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+        <button className={`bottom-tab ${["deliverables", "resources", "autonomy", "keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
           <Menu size={20} />
           <span>Thêm</span>
           {criticalProviders.length > 0 && <span className="bottom-tab-count">{criticalProviders.length}</span>}

@@ -19,6 +19,9 @@ import type { AiProviderInfo } from "./types";
 const execFileAsync = promisify(execFile);
 
 export type ProviderHealthState =
+  | "AVAILABLE"
+  | "CONFIGURED"
+  | "CLI_UNVERIFIED"
   | "HEALTHY"
   | "KEY_MISSING"
   | "AUTH_LOGGED_OUT"
@@ -32,6 +35,7 @@ export interface ProviderHealthReport {
   env_key: string;
   cli_command: string;
   status: ProviderHealthState;
+  verification_basis: "LOCAL_RUNTIME" | "ENV_KEY_CONFIGURED" | "CLI_BINARY_UNVERIFIED" | "LIVE_VERIFIED" | "MISSING" | "INCIDENT_REPORTED";
   severity: "NONE" | "WARNING" | "CRITICAL";
   key_configured: boolean;
   key_masked: string;
@@ -157,33 +161,48 @@ export async function inspectAllProvidersHealth(): Promise<{
     const affected = agents.filter((a) => a.ai_provider === p.id && a.status !== "PAUSED");
     const affectedDepts = Array.from(new Set(affected.map((a) => a.department_name || a.department_id)));
 
-    let status: ProviderHealthState = "HEALTHY";
-    let message =
-      p.id === "local"
-        ? "Sẵn sàng chạy script 0-Token (FFmpeg / Whisper / Python cục bộ)."
-        : keyConfigured
-        ? `API Key đã cấu hình (${maskKey(envVal)})${cliInstalled ? ` · CLI '${p.cli_command}' sẵn sàng` : ""}.`
-        : cliInstalled
-        ? `Chưa nhập ${p.env_key}, đang dựa vào phiên đăng nhập CLI '${p.cli_command}'. Nên cấu hình thêm API Key dự phòng.`
-        : `Chưa cấu hình ${p.env_key} và chưa cài CLI '${p.cli_command || "API"}' — nhân sự dùng hãng này sẽ không thể thực thi.`;
+    let status: ProviderHealthState = "CONFIGURED";
+    let verificationBasis: ProviderHealthReport["verification_basis"] = "ENV_KEY_CONFIGURED";
+    let message = "";
 
-    if (p.id !== "local" && !keyConfigured && !cliInstalled) {
+    if (p.id === "local") {
+      status = cliInstalled ? "AVAILABLE" : "ERROR";
+      verificationBasis = "LOCAL_RUNTIME";
+      message = cliInstalled
+        ? "Runtime cục bộ sẵn sàng (Python / FFmpeg / 0-Token đã kiểm tra có lệnh trong PATH)."
+        : "Không tìm thấy lệnh Python/runtime cục bộ trong PATH.";
+    } else if (keyConfigured) {
+      status = "CONFIGURED";
+      verificationBasis = "ENV_KEY_CONFIGURED";
+      message = `Đã có API Key (${maskKey(envVal)})${cliInstalled ? ` · CLI '${p.cli_command}' đã cài` : ""} — trạng thái cấu hình (chưa đo gọi thực tế).`;
+    } else if (cliInstalled) {
+      status = "CLI_UNVERIFIED";
+      verificationBasis = "CLI_BINARY_UNVERIFIED";
+      message = `Chưa nhập ${p.env_key}; chỉ phát hiện tệp CLI '${p.cli_command}' trên máy (chưa xác minh phiên đăng nhập / quota thực tế).`;
+    } else {
       status = "KEY_MISSING";
-    } else if (p.id !== "local" && !keyConfigured && cliInstalled) {
-      status = "HEALTHY";
+      verificationBasis = "MISSING";
+      message = `Chưa cấu hình ${p.env_key} và chưa cài CLI '${p.cli_command || "API"}' — nhân sự dùng hãng này không thể thực thi.`;
     }
 
     // Respect live runtime incident reports (e.g., detected 401 AUTH_LOGGED_OUT or 429 TOKEN_EXHAUSTED)
     const ov = overrides[p.id];
-    if (ov && ov.status !== "HEALTHY") {
-      status = ov.status;
-      message = ov.message;
+    if (ov) {
+      if (ov.status === "HEALTHY" || ov.status === "AVAILABLE") {
+        status = "AVAILABLE";
+        verificationBasis = "LIVE_VERIFIED";
+        message = ov.message || "Đã xác minh kết nối sống và khôi phục hoạt động.";
+      } else {
+        status = ov.status;
+        verificationBasis = "INCIDENT_REPORTED";
+        message = ov.message;
+      }
     }
 
     const severity: "NONE" | "WARNING" | "CRITICAL" =
       status === "TOKEN_EXHAUSTED" || status === "AUTH_LOGGED_OUT" || status === "ERROR"
         ? "CRITICAL"
-        : status === "KEY_MISSING" || status === "RATE_LIMITED"
+        : status === "KEY_MISSING" || status === "RATE_LIMITED" || status === "CLI_UNVERIFIED"
         ? affected.length > 0
           ? "WARNING"
           : "NONE"
@@ -197,6 +216,7 @@ export async function inspectAllProvidersHealth(): Promise<{
       env_key: p.env_key,
       cli_command: p.cli_command,
       status,
+      verification_basis: verificationBasis,
       severity,
       key_configured: keyConfigured,
       key_masked: maskKey(envVal),

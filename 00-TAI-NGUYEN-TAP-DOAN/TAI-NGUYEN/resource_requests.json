@@ -1,0 +1,38 @@
+[
+  {
+    "request_id": "RES-REQ-001",
+    "department_id": "orch-marketing",
+    "department_name": "PHÒNG MARKETING",
+    "requested_by": "Giám đốc Phòng Marketing (MKT-T-004)",
+    "target_resource_id": "RES-PROXY-PROFILES",
+    "resource_name": "Bổ sung 30 Proxy sạch & Profile Antidetect cho cụm kênh mới",
+    "resource_type": "EXTERNAL_QUOTA",
+    "requested_amount": 30,
+    "unit": "profile",
+    "estimated_cost_usd": 45,
+    "priority": "HIGH",
+    "justification": "Kho hiện còn 4/20 profile trống — cần bổ sung để triển khai chiến dịch đa kênh có gắn UTM.",
+    "status": "PENDING",
+    "chairman_note": "",
+    "created_at": "2026-11-30 15:42:03",
+    "processed_at": null
+  },
+  {
+    "request_id": "RES-REQ-002",
+    "department_id": "orch-san-pham-cong-nghe",
+    "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+    "requested_by": "Khối Sản phẩm & Công nghệ",
+    "target_resource_id": "RES-AI-TOKENS",
+    "resource_name": "Nạp API Key Google Gemini Image & Veo 3 (20 triệu token)",
+    "resource_type": "AI_COMPUTE_BUDGET",
+    "requested_amount": 20,
+    "unit": "triệu token",
+    "estimated_cost_usd": 30,
+    "priority": "HIGH",
+    "justification": "Mở khóa năng lực Sinh Ảnh & Sinh Video chuyên biệt (đang BLOCKED_CAPABILITY do thiếu Key).",
+    "status": "PENDING",
+    "chairman_note": "",
+    "created_at": "2026-11-30 15:42:03",
+    "processed_at": null
+  }
+]

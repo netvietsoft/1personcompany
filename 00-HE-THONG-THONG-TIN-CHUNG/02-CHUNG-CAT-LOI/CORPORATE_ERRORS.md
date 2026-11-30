@@ -51,3 +51,8 @@
 * **Mức độ:** MEDIUM | **Áp dụng khi nhân bản:** Mọi công ty có Backend/Rebrand Automation
 * **Triệu chứng:** Quét cổng từ `1000` bằng `connect_ex` dễ chọn nhầm cổng privileged `<1024` hoặc cổng bị Windows Hyper-V/WSL đặt chỗ không `bind()` được; hàm đổi brand gộp mọi token thành `nextai` tạo `com.nextai.nextai` và đổi mọi AdMob Unit sang Interstitial làm lẫn Banner/Rewarded.
 * **Rào chắn bắt buộc:** Kiểm tra cổng bằng `socket.bind(("127.0.0.1", port))` trong dải an toàn `1025..10000` (ưu tiên `>= 3000`); bảo toàn cấu trúc package `com.nextai.solution.<slug>` và giữ đúng loại AdMob Test Unit (Banner / Interstitial / Rewarded / Native) + bỏ qua các Test ID có sẵn.
+
+### ERR-009 — Xác thực Portal cho phép thao tác khi chưa cấu hình PIN
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-11-30 15:17:22)
+- **Nguyên nhân gốc:** src/lib/corp-service.ts checkChairmanPin trả ok:true khi CHAIRMAN_ACCESS_PIN rỗng; các route ghi dựa vào hàm này. Phát hiện bằng đọc mã, không phải bằng chứng khai thác thực tế.
+- **Rào chắn phòng ngừa:** Bắt buộc xác thực cho truy cập từ xa và kiểm tra quyền từng hành động; thiếu cấu hình phải từ chối. Kiểm thử truy cập không xác thực, thiếu PIN, quyền agent và approval trước khi mở tunnel; giữ lớp Access bên ngoài nếu sử dụng.

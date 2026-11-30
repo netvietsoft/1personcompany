@@ -31,15 +31,75 @@ export function readJsonSafe<T>(filePath: string, fallback: T): T {
 
 export function writeJsonSafe(filePath: string, payload: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf-8");
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf-8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+export function getRuntimeMode(): "LIVE" | "DEMO" {
+  const envMode = (process.env.NEXTAI_ENV_MODE || "").trim().toUpperCase();
+  if (envMode === "LIVE" || envMode === "DEMO") return envMode;
+  const cfg = getCompanyConfig();
+  return String(cfg.runtime_mode || "DEMO").toUpperCase() === "LIVE" ? "LIVE" : "DEMO";
+}
+
+export interface SystemControlState {
+  emergency_stop: boolean;
+  reason: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export function getSystemControlState(): SystemControlState {
+  const p = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "SYSTEM_CONTROL_STATE.json");
+  return readJsonSafe<SystemControlState>(p, {
+    emergency_stop: false,
+    reason: "",
+    updated_by: "Hệ thống",
+    updated_at: "",
+  });
+}
+
+export function setEmergencyStop(active: boolean, reason = "", actor = "Chủ tịch Tony Phạm"): SystemControlState {
+  const p = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "SYSTEM_CONTROL_STATE.json");
+  const next: SystemControlState = {
+    emergency_stop: Boolean(active),
+    reason: reason.trim() || (active ? "Chủ tịch kích hoạt Dừng khẩn toàn hệ thống." : "Chủ tịch mở hoạt động lại."),
+    updated_by: actor,
+    updated_at: nowStr(),
+  };
+  writeJsonSafe(p, next);
+  return next;
 }
 
 export function checkChairmanPin(reqHeaders: Headers): { ok: boolean; error?: string } {
   const requiredPin = (process.env.CHAIRMAN_ACCESS_PIN || "").trim();
-  if (!requiredPin) return { ok: true };
+  const cfIp = (reqHeaders.get("cf-connecting-ip") || "").trim();
+  const fwdFor = (reqHeaders.get("x-forwarded-for") || "").trim();
+  const firstFwd = fwdFor.split(",")[0].trim();
+  const isFwdLoopback =
+    !firstFwd || firstFwd === "127.0.0.1" || firstFwd === "::1" || firstFwd === "::ffff:127.0.0.1";
+  const host = (reqHeaders.get("host") || "").toLowerCase();
+  const isLocalHost =
+    host === "" ||
+    host.startsWith("127.0.0.1") ||
+    host.startsWith("localhost") ||
+    host.startsWith("[::1]");
+  const isRemoteRequest = Boolean(cfIp || !isFwdLoopback || !isLocalHost);
+
+  if (!requiredPin) {
+    if (isRemoteRequest) {
+      return {
+        ok: false,
+        error:
+          "BẢO MẬT BẮT BUỘC: Chặn thao tác ghi từ xa (Tunnel/Remote) khi chưa đặt CHAIRMAN_ACCESS_PIN trong .env.local.",
+      };
+    }
+    return { ok: true };
+  }
   const provided = (reqHeaders.get("x-chairman-pin") || "").trim();
   if (provided === requiredPin) return { ok: true };
-  return { ok: false, error: "Yêu cầu mã PIN Chủ tịch (CHAIRMAN_ACCESS_PIN) khi truy cập từ bên ngoài." };
+  return { ok: false, error: "Yêu cầu mã PIN Chủ tịch (CHAIRMAN_ACCESS_PIN) hợp lệ để thực hiện thao tác này." };
 }
 
 export function getCompanyConfig() {

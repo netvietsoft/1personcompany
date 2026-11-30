@@ -1,7 +1,7 @@
 import path from "path";
 import { NextResponse } from "next/server";
 import { probeMySql } from "@/lib/db";
-import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
+import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, getRuntimeMode, getSystemControlState, readJsonSafe } from "@/lib/corp-service";
 import { inspectAllProvidersHealth } from "@/lib/provider-health";
 import { getAllIssuesAcrossCorporation, getCeoWorkBoard } from "@/lib/work-service";
 
@@ -35,6 +35,8 @@ export async function GET() {
 
     return NextResponse.json({
       ok: true,
+      runtime_mode: getRuntimeMode(),
+      system_control: getSystemControlState(),
       db_status: dbStatus,
       provider_health: providerHealth,
       executive_report: executiveReport,

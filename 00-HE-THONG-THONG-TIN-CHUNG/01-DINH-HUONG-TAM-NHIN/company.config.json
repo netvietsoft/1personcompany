@@ -4,6 +4,7 @@
   "company_name": "NextAI",
   "legal_display_name": "Tập đoàn Công nghệ & AI Tự chủ NextAI",
   "is_reference_template": true,
+  "runtime_mode": "DEMO",
   "template_purpose": "Công ty Mẫu 1 Người (NextAI Group OS) — dùng vận hành thực tế và nhân bản cài đặt cho nhiều công ty khác nhau.",
   "chairman": {
     "name": "Tony Phạm",

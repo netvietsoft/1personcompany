@@ -668,10 +668,20 @@ export default function SmartAutonomyPanel({
                         </div>
                         {res && (
                           <div className="kv-row">
-                            <span className="kv-label">Thực chạy hiện tại</span>
+                            <span className="kv-label">Khả năng thực thi</span>
                             <span className="kv-value">
-                              <span className={`pill ${isSpec ? "pill-ok" : "pill-warn"}`}>
-                                {res.effective_provider}/{res.effective_model}
+                              <span
+                                className={`pill ${
+                                  res.runtime_mode === "BLOCKED_CAPABILITY"
+                                    ? "pill-danger"
+                                    : isSpec
+                                    ? "pill-ok"
+                                    : "pill-warn"
+                                }`}
+                              >
+                                {res.runtime_mode === "BLOCKED_CAPABILITY"
+                                  ? "BLOCKED_CAPABILITY"
+                                  : `${res.effective_provider}/${res.effective_model}`}
                               </span>
                             </span>
                           </div>

@@ -117,6 +117,7 @@ def generate_company_instance(
     new_cfg["company_name"] = company_name
     new_cfg["legal_display_name"] = f"Công ty Tự chủ 1 Người {company_name}"
     new_cfg["is_reference_template"] = False
+    new_cfg["runtime_mode"] = "LIVE"
     new_cfg["cloned_from_template"] = src_cfg["company_id"]
     new_cfg["cloned_at"] = plan["generated_at"]
     new_cfg["chairman"]["name"] = chairman_name

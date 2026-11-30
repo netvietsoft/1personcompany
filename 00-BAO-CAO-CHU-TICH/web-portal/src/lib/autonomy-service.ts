@@ -22,9 +22,10 @@ export interface CeoDispatchPolicy {
 
 export interface EffectiveModelResolution {
   configured: string;
+  required_modality: string;
   effective_provider: string;
   effective_model: string;
-  runtime_mode: "SINGLE_CEO_HUB" | "SPECIALIST_ACTIVE" | "AUTO_FALLBACK_BACKUP" | "AUTO_FALLBACK_CEO";
+  runtime_mode: "SINGLE_CEO_HUB" | "SPECIALIST_ACTIVE" | "AUTO_FALLBACK_BACKUP" | "AUTO_FALLBACK_CEO" | "BLOCKED_CAPABILITY";
   runtime_note: string;
 }
 
@@ -174,70 +175,157 @@ export function updateCeoDispatchPolicy(payload: Partial<CeoDispatchPolicy>): Ce
   return next;
 }
 
+function modelSupportsModality(providersList: any[], providerId: string, modelId: string, requiredModality: string): boolean {
+  if (!requiredModality || requiredModality === "text") return true;
+  const prov = providersList.find((p) => p.id === providerId);
+  const mod = prov?.models?.find((m: any) => m.id === modelId);
+  const actual = String(mod?.modality || "text");
+  if (requiredModality === "code") return actual === "code" || actual === "text";
+  if (requiredModality === "media") return actual === "media" || actual === "video";
+  return actual === requiredModality;
+}
+
 function resolveEffectiveModel(
   primaryProvider: string,
   primaryModel: string,
   fallbackProvider: string,
   fallbackModel: string,
   policy: CeoDispatchPolicy,
-  healthySet: Set<string>,
-  bestHealthyCeo: { provider: string; model: string }
+  usableSet: Set<string>,
+  bestCeo: { provider: string; model: string },
+  providersList: any[],
+  requiredModality = "text",
+  requireIndependentFromCeo = false
 ): EffectiveModelResolution {
   const configured = `${primaryProvider}/${primaryModel}`;
+  const isStrictMedia = requiredModality === "image" || requiredModality === "video";
 
-  if (policy.mode === "SINGLE_CEO_HUB") {
+  // Independent Audit (Ban Giam Sat / finance_audit) MUST NOT share provider with CEO
+  if (requireIndependentFromCeo) {
+    if (usableSet.has(primaryProvider) && primaryProvider !== bestCeo.provider) {
+      return {
+        configured,
+        required_modality: requiredModality,
+        effective_provider: primaryProvider,
+        effective_model: primaryModel,
+        runtime_mode: "SPECIALIST_ACTIVE",
+        runtime_note: "Độc lập khác hãng với CEO (Cross-Model Audit đạt chuẩn)",
+      };
+    }
+    if (fallbackProvider && usableSet.has(fallbackProvider) && fallbackProvider !== bestCeo.provider) {
+      return {
+        configured,
+        required_modality: requiredModality,
+        effective_provider: fallbackProvider,
+        effective_model: fallbackModel,
+        runtime_mode: "AUTO_FALLBACK_BACKUP",
+        runtime_note: `Dùng dự phòng độc lập khác hãng CEO (${fallbackProvider}/${fallbackModel})`,
+      };
+    }
     return {
       configured,
-      effective_provider: bestHealthyCeo.provider,
-      effective_model: bestHealthyCeo.model,
-      runtime_mode: "SINGLE_CEO_HUB",
-      runtime_note: `1-CEO điều phối tập trung (${bestHealthyCeo.provider}/${bestHealthyCeo.model})`,
+      required_modality: requiredModality,
+      effective_provider: "",
+      effective_model: "",
+      runtime_mode: "BLOCKED_CAPABILITY",
+      runtime_note: `BLOCKED_CAPABILITY: Kiểm toán độc lập yêu cầu nhà cung cấp khác hãng CEO (${bestCeo.provider}) — cần nạp thêm Key hãng khác.`,
     };
   }
 
-  if (healthySet.has(primaryProvider)) {
+  if (policy.mode === "SINGLE_CEO_HUB") {
+    if (isStrictMedia && !modelSupportsModality(providersList, bestCeo.provider, bestCeo.model, requiredModality)) {
+      // Allow configured specialist if actually available; otherwise honestly mark BLOCKED_CAPABILITY
+      if (usableSet.has(primaryProvider) && modelSupportsModality(providersList, primaryProvider, primaryModel, requiredModality)) {
+        return {
+          configured,
+          required_modality: requiredModality,
+          effective_provider: primaryProvider,
+          effective_model: primaryModel,
+          runtime_mode: "SPECIALIST_ACTIVE",
+          runtime_note: `CEO gọi chuyên biệt đúng phương thức ${requiredModality} (${primaryProvider}/${primaryModel})`,
+        };
+      }
+      return {
+        configured,
+        required_modality: requiredModality,
+        effective_provider: "",
+        effective_model: "",
+        runtime_mode: "BLOCKED_CAPABILITY",
+        runtime_note: `BLOCKED_CAPABILITY: Model CEO (${bestCeo.model}) chỉ hỗ trợ text/code, không thể thay thế sinh ${requiredModality} — cần nạp Key cho ${primaryProvider}.`,
+      };
+    }
     return {
       configured,
+      required_modality: requiredModality,
+      effective_provider: bestCeo.provider,
+      effective_model: bestCeo.model,
+      runtime_mode: "SINGLE_CEO_HUB",
+      runtime_note: `1-CEO điều phối tập trung (dự kiến gọi ${bestCeo.provider}/${bestCeo.model})`,
+    };
+  }
+
+  if (usableSet.has(primaryProvider)) {
+    return {
+      configured,
+      required_modality: requiredModality,
       effective_provider: primaryProvider,
       effective_model: primaryModel,
       runtime_mode: "SPECIALIST_ACTIVE",
-      runtime_note: "Đang sẵn sàng chạy đúng model chuyên biệt",
+      runtime_note: "Đã cấu hình/sẵn sàng chạy đúng model chuyên biệt",
     };
   }
 
-  if (fallbackProvider && healthySet.has(fallbackProvider)) {
+  if (
+    fallbackProvider &&
+    usableSet.has(fallbackProvider) &&
+    modelSupportsModality(providersList, fallbackProvider, fallbackModel, requiredModality)
+  ) {
     return {
       configured,
+      required_modality: requiredModality,
       effective_provider: fallbackProvider,
       effective_model: fallbackModel,
       runtime_mode: "AUTO_FALLBACK_BACKUP",
-      runtime_note: `Chưa đủ Key cho ${primaryProvider} — tự chuyển dự phòng ${fallbackProvider}/${fallbackModel}`,
+      runtime_note: `Thiếu Key/hết hạn mức ${primaryProvider} — tự lùi sang dự phòng cùng phương thức ${fallbackProvider}/${fallbackModel}`,
     };
   }
 
-  if (policy.auto_fallback_to_ceo_when_missing) {
+  if (isStrictMedia && !modelSupportsModality(providersList, bestCeo.provider, bestCeo.model, requiredModality)) {
     return {
       configured,
-      effective_provider: bestHealthyCeo.provider,
-      effective_model: bestHealthyCeo.model,
+      required_modality: requiredModality,
+      effective_provider: "",
+      effective_model: "",
+      runtime_mode: "BLOCKED_CAPABILITY",
+      runtime_note: `BLOCKED_CAPABILITY: Thiếu model đúng phương thức ${requiredModality} — không được thay bằng model chỉ xử lý text (${bestCeo.model}).`,
+    };
+  }
+
+  if (policy.auto_fallback_to_ceo_when_missing && usableSet.has(bestCeo.provider)) {
+    return {
+      configured,
+      required_modality: requiredModality,
+      effective_provider: bestCeo.provider,
+      effective_model: bestCeo.model,
       runtime_mode: "AUTO_FALLBACK_CEO",
-      runtime_note: `Chưa đủ Key cho ${primaryProvider} — CEO tự thế thân phân công (${bestHealthyCeo.provider}/${bestHealthyCeo.model})`,
+      runtime_note: `Thiếu Key ${primaryProvider} — tạm lùi về model CEO (${bestCeo.provider}/${bestCeo.model}, không làm thay đổi sổ bộ HR)`,
     };
   }
 
   return {
     configured,
-    effective_provider: primaryProvider,
-    effective_model: primaryModel,
-    runtime_mode: "AUTO_FALLBACK_CEO",
-    runtime_note: `Đang chờ nạp API Key cho ${primaryProvider}`,
+    required_modality: requiredModality,
+    effective_provider: "",
+    effective_model: "",
+    runtime_mode: "BLOCKED_CAPABILITY",
+    runtime_note: `BLOCKED_CAPABILITY: Chưa cấu hình API Key hợp lệ cho ${primaryProvider} hoặc model dự phòng.`,
   };
 }
 
 export async function getModelRoutingConfig(): Promise<{
   providers: any[];
   ceo_dispatch_policy: CeoDispatchPolicy;
-  healthy_providers: Array<{ id: string; name: string; default_model: string }>;
+  healthy_providers: Array<{ id: string; name: string; default_model: string; status: string }>;
   effective_ceo_brain: { provider: string; model: string; is_configured_ceo_healthy: boolean };
   capability_routing: Array<CapabilityRoute & { resolution: EffectiveModelResolution }>;
   department_model_profiles: Record<string, DepartmentModelProfile & { resolution: EffectiveModelResolution }>;
@@ -250,19 +338,24 @@ export async function getModelRoutingConfig(): Promise<{
   });
   const policy = getCeoDispatchPolicy();
   const health = await inspectAllProvidersHealth();
-  const healthySet = new Set(
-    (health.providers || []).filter((p) => p.status === "HEALTHY").map((p) => p.provider_id)
+  const statusByProv = new Map((health.providers || []).map((p) => [p.provider_id, p.status]));
+  // Only AVAILABLE or CONFIGURED (with actual API key or verified local runtime) count as usable — CLI_UNVERIFIED is NOT treated as verified available!
+  const usableSet = new Set(
+    (health.providers || [])
+      .filter((p) => p.status === "AVAILABLE" || p.status === "CONFIGURED" || p.status === "HEALTHY")
+      .map((p) => p.provider_id)
   );
   const providersList: any[] = reg.providers || [];
   const healthyProviders = providersList
-    .filter((p) => healthySet.has(p.id))
+    .filter((p) => usableSet.has(p.id))
     .map((p) => ({
       id: p.id,
       name: p.name,
       default_model: p.models?.[0]?.id || "",
+      status: statusByProv.get(p.id) || "CONFIGURED",
     }));
 
-  const ceoConfiguredHealthy = healthySet.has(policy.ceo_master_provider);
+  const ceoConfiguredHealthy = usableSet.has(policy.ceo_master_provider);
   const nonLocalHealthy = healthyProviders.find((p) => p.id !== "local");
   const bestHealthyCeo = ceoConfiguredHealthy
     ? { provider: policy.ceo_master_provider, model: policy.ceo_master_model }
@@ -278,8 +371,11 @@ export async function getModelRoutingConfig(): Promise<{
       r.fallback_provider,
       r.fallback_model,
       policy,
-      healthySet,
-      bestHealthyCeo
+      usableSet,
+      bestHealthyCeo,
+      providersList,
+      r.modality || "text",
+      r.capability_id === "finance_audit"
     ),
   }));
 
@@ -294,8 +390,11 @@ export async function getModelRoutingConfig(): Promise<{
         prof.fallback_provider,
         prof.fallback_model,
         policy,
-        healthySet,
-        bestHealthyCeo
+        usableSet,
+        bestHealthyCeo,
+        providersList,
+        deptId === "orch-san-pham-cong-nghe" ? "code" : "text",
+        deptId === "orch-ban-giam-sat"
       ),
     };
   }

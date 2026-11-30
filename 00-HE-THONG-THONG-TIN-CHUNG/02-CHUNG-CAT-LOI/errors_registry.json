@@ -90,6 +90,18 @@
       "root_cause": "Dùng connect_ex thay vì bind(); regex thay thế đồng loạt không bảo toàn ngữ cảnh.",
       "guardrail": "Kiểm tra cổng bằng socket.bind() từ 1025..10000 (ưu tiên >=3000); giữ đúng ngữ cảnh package & loại AdMob Test Unit.",
       "status": "DISTILLED_ACTIVE"
+    },
+    {
+      "id": "ERR-009",
+      "title": "Xác thực Portal cho phép thao tác khi chưa cấu hình PIN",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Phát hiện tĩnh: checkChairmanPin chấp nhận khi thiếu PIN; chưa xác minh lớp bảo vệ triển khai. Rủi ro báo cáo thiếu bằng chứng liên hệ ERR-003. Lỗi đọc ban đầu do encoding và đường dẫn config rút gọn đã khắc phục; không mất dữ liệu.",
+      "root_cause": "src/lib/corp-service.ts checkChairmanPin trả ok:true khi CHAIRMAN_ACCESS_PIN rỗng; các route ghi dựa vào hàm này. Phát hiện bằng đọc mã, không phải bằng chứng khai thác thực tế.",
+      "guardrail": "Bắt buộc xác thực cho truy cập từ xa và kiểm tra quyền từng hành động; thiếu cấu hình phải từ chối. Kiểm thử truy cập không xác thực, thiếu PIN, quyền agent và approval trước khi mở tunnel; giữ lớp Access bên ngoài nếu sử dụng.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-11-30 15:17:22"
     }
   ]
 }
