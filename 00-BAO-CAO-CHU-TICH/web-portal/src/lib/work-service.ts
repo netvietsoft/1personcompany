@@ -1,0 +1,1080 @@
+import path from "path";
+import { getPool, probeMySql } from "./db";
+import {
+  appendActivityLog,
+  getAllAgentsMaster,
+  getCompanyConfig,
+  getGroupRoot,
+  readJsonSafe,
+  runPythonCorporateSync,
+  syncAllToMySql,
+  writeJsonSafe,
+} from "./corp-service";
+import type { AgentRecord } from "./types";
+
+export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
+export type AgentTaskStatus =
+  | "TODO"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "DELAYED"
+  | "AGENT_ERROR"
+  | "CANNOT_HANDLE"
+  | "DIRECTOR_RESOLVED"
+  | "ESCALATED_TO_CEO";
+
+export type CeoAssignmentStatus =
+  | "NOT_STARTED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "DELAYED"
+  | "BLOCKED_ISSUE"
+  | "ESCALATED_TO_CHAIRMAN";
+
+export interface ChairmanRequest {
+  request_id: string;
+  title: string;
+  description: string;
+  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  deadline: string;
+  status: "OPEN" | "IN_PROGRESS" | "COMPLETED" | "DELAYED";
+  progress_pct: number;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CeoAssignment {
+  assignment_id: string;
+  chairman_request_id: string | null;
+  department_id: string;
+  department_name: string;
+  director_name: string;
+  title: string;
+  description: string;
+  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  progress_pct: number;
+  deadline: string;
+  status: CeoAssignmentStatus;
+  escalation_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentTask {
+  task_id: string;
+  ceo_assignment_id: string | null;
+  department_id: string;
+  department_name?: string;
+  agent_id: string;
+  employee_code: string;
+  agent_display_name: string;
+  agent_job_title?: string;
+  ai_provider?: string;
+  ai_model?: string;
+  title: string;
+  description: string;
+  task_type: TaskFrequency;
+  schedule_label: string;
+  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  progress_pct: number;
+  deadline: string;
+  status: AgentTaskStatus;
+  issue_reason: string;
+  reported_to_director: boolean;
+  director_action_note: string;
+  escalated_level: "NONE" | "DIRECTOR" | "CEO" | "CHAIRMAN";
+  created_at: string;
+  updated_at: string;
+}
+
+interface CeoBoardStore {
+  schema_version: string;
+  chairman_requests: ChairmanRequest[];
+  ceo_assignments: CeoAssignment[];
+}
+
+interface DeptTasksStore {
+  schema_version: string;
+  department_id: string;
+  tasks: AgentTask[];
+}
+
+function nowStr(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function getCeoBoardPath(): string {
+  return path.join(getGroupRoot(), "TỔNG GIÁM ĐỐC (CEO)", "YEU-CAU", "ceo_work_board.json");
+}
+
+function getDeptTasksPath(deptRelPath: string): string {
+  return path.join(getGroupRoot(), deptRelPath, "YEU-CAU", "agent_tasks.json");
+}
+
+export function isIssueStatus(st: AgentTaskStatus): boolean {
+  return st === "DELAYED" || st === "AGENT_ERROR" || st === "CANNOT_HANDLE";
+}
+
+function seedDefaultWorkIfMissing(): void {
+  const ceoPath = getCeoBoardPath();
+  const cfg = getCompanyConfig();
+  const allAgents = getAllAgentsMaster();
+  const now = nowStr();
+
+  if (!readJsonSafe<CeoBoardStore | null>(ceoPath, null)) {
+    const findLead = (deptId: string) => {
+      const ag = allAgents.find((a) => a.department_id === deptId);
+      return ag ? `${ag.display_name} (${ag.employee_code})` : "Giám đốc phòng";
+    };
+
+    const seedBoard: CeoBoardStore = {
+      schema_version: "1.0.0",
+      chairman_requests: [
+        {
+          request_id: "CH-REQ-001",
+          title: "Ra mắt hệ sinh thái Content 4 kênh + Cổng Web Game NextAI chuẩn thương hiệu",
+          description:
+            "Đẩy mạnh dây chuyền video 0-token lên 28 gói/tuần, hoàn thiện Web Game Portal & Backend cổng động, kiểm soát 100% an toàn AdMob Test Keys và mở rộng đối tác B2B.",
+          priority: "URGENT",
+          deadline: "2026-12-15",
+          status: "IN_PROGRESS",
+          progress_pct: 64,
+          created_by: "Chủ tịch Tony Phạm",
+          created_at: now,
+        },
+        {
+          request_id: "CH-REQ-002",
+          title: "Chuẩn hóa Công ty Mẫu 1 Người NextAI sẵn sàng nhân bản cho khách hàng",
+          description:
+            "Đóng gói quy trình bàn giao liên phòng CT-01..CT-08, chưng cất đầy đủ lỗi vận hành và kiểm toán độc lập toàn bộ 10 Orchestrators.",
+          priority: "HIGH",
+          deadline: "2026-12-20",
+          status: "IN_PROGRESS",
+          progress_pct: 82,
+          created_by: "Chủ tịch Tony Phạm",
+          created_at: now,
+        },
+      ],
+      ceo_assignments: [
+        {
+          assignment_id: "CEO-ASG-001",
+          chairman_request_id: "CH-REQ-001",
+          department_id: "orch-marketing",
+          department_name: "PHÒNG MARKETING",
+          director_name: findLead("orch-marketing"),
+          title: "Vận hành dây chuyền 28 gói nội dung 4 kênh (FB Reels / YT Shorts / Threads / X) mỗi tuần",
+          description: "Đọc link từ inbox_links.txt, chạy Whisper CUDA fp16=False + FFmpeg Anti-Copyright và bàn giao Lead sang Kinh doanh.",
+          priority: "URGENT",
+          progress_pct: 52,
+          deadline: "2026-12-07",
+          status: "DELAYED",
+          escalation_note: "1 tác vụ tải video Facebook Reels bị chậm do giới hạn tốc độ & thiếu proxy sạch — đã báo Giám đốc Marketing.",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-002",
+          chairman_request_id: "CH-REQ-001",
+          department_id: "orch-san-pham-cong-nghe",
+          department_name: "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+          director_name: findLead("orch-san-pham-cong-nghe"),
+          title: "Hoàn thiện App Kotlin Compose + Backend TS/Node + Test thật Samsung A50",
+          description: "Sạch 100% brand NextAI, khóa cứng Google AdMob Test Keys, kiểm thử thiết bị thật và bàn giao link sang Marketing.",
+          priority: "URGENT",
+          progress_pct: 68,
+          deadline: "2026-12-10",
+          status: "BLOCKED_ISSUE",
+          escalation_note: "Tác vụ test APK trên Samsung A50 đang báo lỗi kết nối ADB không dây (chưa bật Wireless Debugging).",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-003",
+          chairman_request_id: "CH-REQ-001",
+          department_id: "orch-kinh-doanh",
+          department_name: "PHÒNG KINH DOANH",
+          director_name: findLead("orch-kinh-doanh"),
+          title: "Tiếp nhận Leads từ Marketing & chốt 10 đối tác triển khai gói Công ty 1 Người",
+          description: "Chuẩn hóa bộ báo giá cùng Tài chính và bàn giao hợp đồng đã ký sang Khối Vận hành.",
+          priority: "HIGH",
+          progress_pct: 45,
+          deadline: "2026-12-18",
+          status: "IN_PROGRESS",
+          escalation_note: "",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-004",
+          chairman_request_id: "CH-REQ-002",
+          department_id: "orch-nhan-su",
+          department_name: "PHÒNG NHÂN SỰ",
+          director_name: findLead("orch-nhan-su"),
+          title: "Duyệt 100% phiếu yêu cầu nhân sự, chuẩn hóa mã NV-AI & giám sát Action 80+ nhân sự",
+          description: "Xử lý phiếu tuyển mới từ các Orchestrator, gán đa model AI và cập nhật vị trí Văn phòng 3D.",
+          priority: "HIGH",
+          progress_pct: 90,
+          deadline: "2026-12-05",
+          status: "IN_PROGRESS",
+          escalation_note: "",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-005",
+          chairman_request_id: "CH-REQ-002",
+          department_id: "orch-tai-chinh",
+          department_name: "PHÒNG TÀI CHÍNH - KẾ TOÁN",
+          director_name: findLead("orch-tai-chinh"),
+          title: "Đối soát ngân sách Token 8 hãng AI & kiểm soát chi tiêu 4 bước",
+          description: "Theo dõi định mức tiêu thụ API của từng phòng ban, cảnh báo vượt hạn mức lên CEO/Chủ tịch.",
+          priority: "HIGH",
+          progress_pct: 85,
+          deadline: "2026-12-12",
+          status: "IN_PROGRESS",
+          escalation_note: "",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-006",
+          chairman_request_id: "CH-REQ-002",
+          department_id: "orch-van-hanh-ho-tro",
+          department_name: "KHỐI VẬN HÀNH & HỖ TRỢ",
+          director_name: findLead("orch-van-hanh-ho-tro"),
+          title: "Đóng gói bộ SOP triển khai mẫu & rà soát pháp chế bản quyền 4 kênh",
+          description: "Cập nhật quy trình chuẩn vào kho 03-CHUNG-CAT-QUY-TRINH để nhân bản công ty mới.",
+          priority: "MEDIUM",
+          progress_pct: 88,
+          deadline: "2026-12-16",
+          status: "IN_PROGRESS",
+          escalation_note: "",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          assignment_id: "CEO-ASG-007",
+          chairman_request_id: "CH-REQ-002",
+          department_id: "orch-dau-tu-du-an",
+          department_name: "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+          director_name: findLead("orch-dau-tu-du-an"),
+          title: "Thẩm định ROI 3 sáng kiến 10x & chuẩn bị mẫu nhân bản công ty con đầu tiên",
+          description: "Hoàn thiện bộ preset ngành nghề và mô hình lợi nhuận cho công ty con thí điểm.",
+          priority: "MEDIUM",
+          progress_pct: 75,
+          deadline: "2026-12-20",
+          status: "IN_PROGRESS",
+          escalation_note: "",
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+    };
+    writeJsonSafe(ceoPath, seedBoard);
+  }
+
+  // Seed realistic per-department agent tasks (ONE_TIME + DAILY_RECURRING + sample issues)
+  for (const d of cfg.departments_registry || []) {
+    const tPath = getDeptTasksPath(d.path);
+    if (readJsonSafe<DeptTasksStore | null>(tPath, null)) continue;
+
+    const deptAgents = allAgents.filter((a) => a.department_id === d.id);
+    if (deptAgents.length === 0) continue;
+
+    const pick = (idx: number): AgentRecord => deptAgents[idx % deptAgents.length];
+    const tasks: AgentTask[] = [];
+
+    if (d.id === "orch-marketing") {
+      const a0 = pick(3);
+      const a1 = pick(4);
+      const a2 = pick(9);
+      const a3 = pick(12);
+      const a4 = pick(15);
+      tasks.push(
+        {
+          task_id: "MKT-T-001",
+          ceo_assignment_id: "CEO-ASG-001",
+          department_id: d.id,
+          agent_id: a0.id,
+          employee_code: a0.employee_code,
+          agent_display_name: a0.display_name,
+          title: "Quét inbox_links.txt & tải lô video nguồn hằng ngày (yt-dlp --ignore-errors)",
+          description: "Tự động thu thập toàn bộ link mới từ FB Reels / YT Shorts / TikTok mỗi sáng 07:30.",
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 07:30",
+          priority: "HIGH",
+          progress_pct: 100,
+          deadline: "Hằng ngày 08:30",
+          status: "COMPLETED",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "MKT-T-002",
+          ceo_assignment_id: "CEO-ASG-001",
+          department_id: d.id,
+          agent_id: a1.id,
+          employee_code: a1.employee_code,
+          agent_display_name: a1.display_name,
+          title: "Tách phụ đề Whisper CUDA (fp16=False) & xuất lệnh FFmpeg Anti-Copyright lô #12",
+          description: "Xử lý 10 video mới về chủ đề AI Automation kéo traffic về nextai.global.",
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "HIGH",
+          progress_pct: 70,
+          deadline: "2026-12-03",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "MKT-T-003",
+          ceo_assignment_id: "CEO-ASG-001",
+          department_id: d.id,
+          agent_id: a2.id,
+          employee_code: a2.employee_code,
+          agent_display_name: a2.display_name,
+          title: "Lên lịch đăng đồng loạt 4 kênh (FB Reels, YT Shorts, Threads, X) & Pinned Comment",
+          description: "Đẩy 4 gói nội dung khung giờ vàng 11:30 và 19:45 kèm CTA về Web Game Portal.",
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 11:00 & 19:00",
+          priority: "URGENT",
+          progress_pct: 40,
+          deadline: "Hằng ngày 19:30",
+          status: "DELAYED",
+          issue_reason: "Chậm tiến độ do chờ duyệt Token/Profile cụm Page mới ở hàng đợi Escalation.",
+          reported_to_director: true,
+          director_action_note: "",
+          escalated_level: "DIRECTOR",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "MKT-T-004",
+          ceo_assignment_id: "CEO-ASG-001",
+          department_id: d.id,
+          agent_id: a3.id,
+          employee_code: a3.employee_code,
+          agent_display_name: a3.display_name,
+          title: "Kiểm tra sạch IP Proxy & mở 50 profile Antidetect cụm Page quốc tế",
+          description: "Chuẩn bị cụm kênh tiếng Anh RPM cao.",
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "HIGH",
+          progress_pct: 20,
+          deadline: "2026-12-05",
+          status: "CANNOT_HANDLE",
+          issue_reason: "Agent không tự mua được gói Proxy Residential mới vì vượt thẩm quyền chi tiền — cần Giám đốc Marketing hoặc Chủ tịch cấp duyệt.",
+          reported_to_director: true,
+          director_action_note: "",
+          escalated_level: "DIRECTOR",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "MKT-T-005",
+          ceo_assignment_id: "CEO-ASG-001",
+          department_id: d.id,
+          agent_id: a4.id,
+          employee_code: a4.employee_code,
+          agent_display_name: a4.display_name,
+          title: "Tổng hợp báo cáo CTR/ROAS & bàn giao Qualified Leads cho Phòng Kinh doanh",
+          description: "Đo lường chuyển đổi từng kênh và cập nhật phiếu Handoff CT-02.",
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 20:30",
+          priority: "MEDIUM",
+          progress_pct: 80,
+          deadline: "Hằng ngày 21:00",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        }
+      );
+    } else if (d.id === "orch-san-pham-cong-nghe") {
+      const a0 = pick(4);
+      const a1 = pick(5);
+      const a2 = pick(8);
+      const a3 = pick(9);
+      tasks.push(
+        {
+          task_id: "SPCN-T-001",
+          ceo_assignment_id: "CEO-ASG-002",
+          department_id: d.id,
+          agent_id: a0.id,
+          employee_code: a0.employee_code,
+          agent_display_name: a0.display_name,
+          title: "Tái dựng App Game Puzzle 2048 sang Kotlin Jetpack Compose sạch 100% brand NextAI",
+          description: "Chuẩn package com.nextai.solution.puzzle2048, giữ nguyên Google AdMob Test Keys.",
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "HIGH",
+          progress_pct: 78,
+          deadline: "2026-12-08",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "SPCN-T-002",
+          ceo_assignment_id: "CEO-ASG-002",
+          department_id: d.id,
+          agent_id: a1.id,
+          employee_code: a1.employee_code,
+          agent_display_name: a1.display_name,
+          title: "Dựng Backend API + OLAP Schema cho cổng Web Game (cổng động bind() 1025..10000)",
+          description: "Hoàn thiện REST API điểm số, CMS quản trị game và đồng bộ MySQL.",
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "HIGH",
+          progress_pct: 90,
+          deadline: "2026-12-06",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "SPCN-T-003",
+          ceo_assignment_id: "CEO-ASG-002",
+          department_id: d.id,
+          agent_id: a2.id,
+          employee_code: a2.employee_code,
+          agent_display_name: a2.display_name,
+          title: "Cài APK & chạy kiểm thử tự động trên điện thoại thật Samsung A50 (192.168.1.2:35977)",
+          description: "Kiểm tra hiệu năng UI Compose và xác minh chỉ load quảng cáo AdMob Test.",
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "URGENT",
+          progress_pct: 15,
+          deadline: "2026-12-04",
+          status: "AGENT_ERROR",
+          issue_reason: "Lỗi kết nối ADB tới 192.168.1.2:35977 — thiết bị Samsung A50 chưa bật Wireless Debugging (ERR-003: cấm báo pass ảo).",
+          reported_to_director: true,
+          director_action_note: "",
+          escalated_level: "DIRECTOR",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: "SPCN-T-004",
+          ceo_assignment_id: "CEO-ASG-002",
+          department_id: d.id,
+          agent_id: a3.id,
+          employee_code: a3.employee_code,
+          agent_display_name: a3.display_name,
+          title: "Kiểm tra sức khỏe Webserver Next.js, MySQL, cổng mạng & sao lưu Git hằng ngày",
+          description: "Đảm bảo hạ tầng Web Portal sẵn sàng cho Cloudflare Tunnel 24/7.",
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 08:00 & 22:00",
+          priority: "HIGH",
+          progress_pct: 100,
+          deadline: "Hằng ngày",
+          status: "COMPLETED",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        }
+      );
+    } else {
+      // Standard seed for every other department (both DAILY_RECURRING and ONE_TIME tasks)
+      const a0 = pick(0);
+      const a1 = pick(1);
+      const a2 = pick(2);
+      tasks.push(
+        {
+          task_id: `${d.code}-T-001`,
+          ceo_assignment_id: null,
+          department_id: d.id,
+          agent_id: a0.id,
+          employee_code: a0.employee_code,
+          agent_display_name: a0.display_name,
+          title: `Tổng hợp báo cáo KPI & rà soát tiến độ hằng ngày — ${d.name}`,
+          description: `Cập nhật department_report.json, kiểm tra chất lượng đầu ra và gửi báo cáo lên cấp trên.`,
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 20:00",
+          priority: "HIGH",
+          progress_pct: 85,
+          deadline: "Hằng ngày 20:30",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: `${d.code}-T-002`,
+          ceo_assignment_id: null,
+          department_id: d.id,
+          agent_id: a1.id,
+          employee_code: a1.employee_code,
+          agent_display_name: a1.display_name,
+          title: `Thực thi mục tiêu chuyên môn Quý 4 — ${a1.job_title}`,
+          description: a1.task,
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần",
+          priority: "MEDIUM",
+          progress_pct: 65,
+          deadline: "2026-12-15",
+          status: "IN_PROGRESS",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        },
+        {
+          task_id: `${d.code}-T-003`,
+          ceo_assignment_id: null,
+          department_id: d.id,
+          agent_id: a2.id,
+          employee_code: a2.employee_code,
+          agent_display_name: a2.display_name,
+          title: `Kiểm tra liên thông phiếu bàn giao & cập nhật kho tri thức chung`,
+          description: a2.task,
+          task_type: "DAILY_RECURRING",
+          schedule_label: "Hằng ngày · 09:00",
+          priority: "MEDIUM",
+          progress_pct: 100,
+          deadline: "Hằng ngày 10:00",
+          status: "COMPLETED",
+          issue_reason: "",
+          reported_to_director: false,
+          director_action_note: "",
+          escalated_level: "NONE",
+          created_at: now,
+          updated_at: now,
+        }
+      );
+    }
+
+    writeJsonSafe(tPath, { schema_version: "1.0.0", department_id: d.id, tasks });
+  }
+}
+
+export function getCeoWorkBoard(): CeoBoardStore & { all_issues_summary: { total_issues: number; by_department: Record<string, number> } } {
+  seedDefaultWorkIfMissing();
+  const board = readJsonSafe<CeoBoardStore>(getCeoBoardPath(), {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+
+  const byDept: Record<string, number> = {};
+  let totalIssues = 0;
+  const cfg = getCompanyConfig();
+  for (const d of cfg.departments_registry || []) {
+    const store = readJsonSafe<DeptTasksStore>(getDeptTasksPath(d.path), { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+    const count = (store.tasks || []).filter((t) => isIssueStatus(t.status)).length;
+    byDept[d.id] = count;
+    totalIssues += count;
+  }
+
+  return {
+    ...board,
+    all_issues_summary: { total_issues: totalIssues, by_department: byDept },
+  };
+}
+
+export function getDepartmentTasks(deptId: string): {
+  department_id: string;
+  department_name: string;
+  tasks: AgentTask[];
+  issue_tasks: AgentTask[];
+  summary: {
+    total: number;
+    one_time: number;
+    daily_recurring: number;
+    in_progress: number;
+    completed: number;
+    delayed: number;
+    agent_error: number;
+    cannot_handle: number;
+    escalated: number;
+  };
+} {
+  seedDefaultWorkIfMissing();
+  const cfg = getCompanyConfig();
+  const entry = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
+  if (!entry) throw new Error(`Không tìm thấy phòng ban '${deptId}'`);
+
+  const allAgents = getAllAgentsMaster();
+  const agentMap = new Map(allAgents.map((a) => [a.id, a]));
+  const store = readJsonSafe<DeptTasksStore>(getDeptTasksPath(entry.path), {
+    schema_version: "1.0.0",
+    department_id: deptId,
+    tasks: [],
+  });
+
+  const enriched = (store.tasks || []).map((t) => {
+    const ag = agentMap.get(t.agent_id);
+    return {
+      ...t,
+      department_name: entry.name,
+      agent_job_title: ag?.job_title || "",
+      ai_provider: ag?.ai_provider || "",
+      ai_model: ag?.ai_model || "",
+    };
+  });
+
+  const issues = enriched.filter((t) => isIssueStatus(t.status) || t.status === "ESCALATED_TO_CEO");
+
+  return {
+    department_id: deptId,
+    department_name: entry.name,
+    tasks: enriched,
+    issue_tasks: issues,
+    summary: {
+      total: enriched.length,
+      one_time: enriched.filter((t) => t.task_type === "ONE_TIME").length,
+      daily_recurring: enriched.filter((t) => t.task_type === "DAILY_RECURRING").length,
+      in_progress: enriched.filter((t) => t.status === "IN_PROGRESS").length,
+      completed: enriched.filter((t) => t.status === "COMPLETED" || t.status === "DIRECTOR_RESOLVED").length,
+      delayed: enriched.filter((t) => t.status === "DELAYED").length,
+      agent_error: enriched.filter((t) => t.status === "AGENT_ERROR").length,
+      cannot_handle: enriched.filter((t) => t.status === "CANNOT_HANDLE").length,
+      escalated: enriched.filter((t) => t.status === "ESCALATED_TO_CEO").length,
+    },
+  };
+}
+
+export function getAllIssuesAcrossCorporation(): AgentTask[] {
+  seedDefaultWorkIfMissing();
+  const cfg = getCompanyConfig();
+  const issues: AgentTask[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const dt = getDepartmentTasks(d.id);
+    issues.push(...dt.issue_tasks);
+  }
+  return issues;
+}
+
+export async function createChairmanRequest(payload: {
+  title: string;
+  description: string;
+  priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  deadline?: string;
+  auto_assign_departments?: string[];
+}): Promise<{ request: ChairmanRequest; assignments_created: CeoAssignment[] }> {
+  seedDefaultWorkIfMissing();
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const now = nowStr();
+  const reqId = `CH-REQ-${String(board.chairman_requests.length + 1).padStart(3, "0")}`;
+  const reqObj: ChairmanRequest = {
+    request_id: reqId,
+    title: payload.title.trim(),
+    description: (payload.description || "").trim(),
+    priority: payload.priority || "HIGH",
+    deadline: payload.deadline || "2026-12-30",
+    status: "IN_PROGRESS",
+    progress_pct: 0,
+    created_by: "Chủ tịch Tony Phạm",
+    created_at: now,
+  };
+  board.chairman_requests.unshift(reqObj);
+
+  const createdAssignments: CeoAssignment[] = [];
+  const cfg = getCompanyConfig();
+  const allAgents = getAllAgentsMaster();
+
+  for (const deptId of payload.auto_assign_departments || []) {
+    const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
+    if (!dept) continue;
+    const lead = allAgents.find((a) => a.department_id === deptId);
+    const asg: CeoAssignment = {
+      assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
+      chairman_request_id: reqId,
+      department_id: dept.id,
+      department_name: dept.name,
+      director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
+      title: `[Triển khai từ ${reqId}] ${reqObj.title}`,
+      description: reqObj.description,
+      priority: reqObj.priority,
+      progress_pct: 0,
+      deadline: reqObj.deadline,
+      status: "IN_PROGRESS",
+      escalation_note: "",
+      created_at: now,
+      updated_at: now,
+    };
+    board.ceo_assignments.unshift(asg);
+    createdAssignments.push(asg);
+  }
+
+  writeJsonSafe(ceoPath, board);
+  await syncWorkTablesToMySql();
+  return { request: reqObj, assignments_created: createdAssignments };
+}
+
+export async function createCeoAssignment(payload: {
+  chairman_request_id?: string | null;
+  department_id: string;
+  title: string;
+  description?: string;
+  priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  deadline?: string;
+}): Promise<CeoAssignment> {
+  seedDefaultWorkIfMissing();
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
+  if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
+
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const allAgents = getAllAgentsMaster();
+  const lead = allAgents.find((a) => a.department_id === dept.id);
+  const now = nowStr();
+
+  const asg: CeoAssignment = {
+    assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
+    chairman_request_id: payload.chairman_request_id || null,
+    department_id: dept.id,
+    department_name: dept.name,
+    director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
+    title: payload.title.trim(),
+    description: (payload.description || "").trim(),
+    priority: payload.priority || "HIGH",
+    progress_pct: 0,
+    deadline: payload.deadline || "2026-12-20",
+    status: "IN_PROGRESS",
+    escalation_note: "",
+    created_at: now,
+    updated_at: now,
+  };
+  board.ceo_assignments.unshift(asg);
+  writeJsonSafe(ceoPath, board);
+  await syncWorkTablesToMySql();
+  return asg;
+}
+
+export async function updateCeoAssignment(
+  assignmentId: string,
+  payload: {
+    progress_pct?: number;
+    status?: CeoAssignmentStatus;
+    deadline?: string;
+    escalation_note?: string;
+  }
+): Promise<CeoAssignment> {
+  seedDefaultWorkIfMissing();
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const idx = board.ceo_assignments.findIndex((a) => a.assignment_id === assignmentId);
+  if (idx === -1) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
+
+  const now = nowStr();
+  const item = { ...board.ceo_assignments[idx] };
+  if (payload.progress_pct !== undefined) item.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+  if (payload.status) item.status = payload.status;
+  if (payload.deadline !== undefined) item.deadline = payload.deadline.trim();
+  if (payload.escalation_note !== undefined) item.escalation_note = payload.escalation_note.trim();
+  if (item.progress_pct === 100 && !payload.status) item.status = "COMPLETED";
+  item.updated_at = now;
+  board.ceo_assignments[idx] = item;
+
+  // Recalculate parent Chairman request progress if linked
+  if (item.chairman_request_id) {
+    const reqIdx = board.chairman_requests.findIndex((r) => r.request_id === item.chairman_request_id);
+    if (reqIdx !== -1) {
+      const linked = board.ceo_assignments.filter((a) => a.chairman_request_id === item.chairman_request_id);
+      if (linked.length > 0) {
+        const avg = Math.round(linked.reduce((acc, x) => acc + (x.progress_pct || 0), 0) / linked.length);
+        board.chairman_requests[reqIdx].progress_pct = avg;
+        if (avg >= 100) board.chairman_requests[reqIdx].status = "COMPLETED";
+        else if (linked.some((x) => x.status === "DELAYED" || x.status === "BLOCKED_ISSUE" || x.status === "ESCALATED_TO_CHAIRMAN")) {
+          board.chairman_requests[reqIdx].status = "DELAYED";
+        } else {
+          board.chairman_requests[reqIdx].status = "IN_PROGRESS";
+        }
+      }
+    }
+  }
+
+  writeJsonSafe(ceoPath, board);
+  await syncWorkTablesToMySql();
+  return item;
+}
+
+export async function createDepartmentAgentTask(payload: {
+  department_id: string;
+  agent_id: string;
+  ceo_assignment_id?: string | null;
+  title: string;
+  description?: string;
+  task_type?: TaskFrequency;
+  schedule_label?: string;
+  priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  deadline?: string;
+}): Promise<AgentTask> {
+  seedDefaultWorkIfMissing();
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
+  if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
+
+  const agent = getAllAgentsMaster().find((a) => a.id === payload.agent_id && a.department_id === dept.id);
+  if (!agent) throw new Error(`Không tìm thấy nhân sự '${payload.agent_id}' trong ${dept.name}`);
+
+  const tPath = getDeptTasksPath(dept.path);
+  const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+  const now = nowStr();
+  const tType: TaskFrequency = payload.task_type || "ONE_TIME";
+
+  const task: AgentTask = {
+    task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+    ceo_assignment_id: payload.ceo_assignment_id || null,
+    department_id: dept.id,
+    department_name: dept.name,
+    agent_id: agent.id,
+    employee_code: agent.employee_code,
+    agent_display_name: agent.display_name,
+    title: payload.title.trim(),
+    description: (payload.description || "").trim(),
+    task_type: tType,
+    schedule_label: payload.schedule_label?.trim() || (tType === "DAILY_RECURRING" ? "Hằng ngày · 09:00" : "Việc 1 lần"),
+    priority: payload.priority || "MEDIUM",
+    progress_pct: 0,
+    deadline: payload.deadline || (tType === "DAILY_RECURRING" ? "Hằng ngày" : "2026-12-15"),
+    status: "IN_PROGRESS",
+    issue_reason: "",
+    reported_to_director: false,
+    director_action_note: "",
+    escalated_level: "NONE",
+    created_at: now,
+    updated_at: now,
+  };
+
+  store.tasks.unshift(task);
+  writeJsonSafe(tPath, store);
+  await syncWorkTablesToMySql();
+  return task;
+}
+
+/**
+ * Update an Agent Task:
+ * - Agent/User marks status (IN_PROGRESS / COMPLETED / DELAYED / AGENT_ERROR / CANNOT_HANDLE)
+ *   -> DELAYED / AGENT_ERROR / CANNOT_HANDLE automatically flags reported_to_director = true!
+ * - Director handles directly (DIRECTOR_RESOLVE / REASSIGN_AGENT)
+ * - Director escalates up to CEO or Chairman (ESCALATE_UP) -> creates official Escalation!
+ */
+export async function updateAgentTaskAction(
+  taskId: string,
+  payload: {
+    action_mode?: "UPDATE_STATUS" | "DIRECTOR_RESOLVE" | "REASSIGN_AGENT" | "ESCALATE_UP";
+    status?: AgentTaskStatus;
+    progress_pct?: number;
+    issue_reason?: string;
+    director_action_note?: string;
+    new_agent_id?: string;
+    escalate_to?: "CEO" | "CHAIRMAN";
+  }
+): Promise<{ task: AgentTask; escalation_created?: any }> {
+  seedDefaultWorkIfMissing();
+  const cfg = getCompanyConfig();
+  const allAgents = getAllAgentsMaster();
+  const now = nowStr();
+
+  let foundDept: any = null;
+  let foundStore: DeptTasksStore | null = null;
+  let foundPath = "";
+  let idx = -1;
+
+  for (const d of cfg.departments_registry || []) {
+    const p = getDeptTasksPath(d.path);
+    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+    const i = (s.tasks || []).findIndex((t) => t.task_id === taskId);
+    if (i !== -1) {
+      foundDept = d;
+      foundStore = s;
+      foundPath = p;
+      idx = i;
+      break;
+    }
+  }
+
+  if (!foundDept || !foundStore || idx === -1) {
+    throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+  }
+
+  const task = { ...foundStore.tasks[idx] };
+  const prevStatus = task.status;
+  const mode = payload.action_mode || "UPDATE_STATUS";
+  let createdEsc: any = null;
+
+  if (mode === "DIRECTOR_RESOLVE") {
+    task.status = "DIRECTOR_RESOLVED";
+    task.progress_pct = 100;
+    task.director_action_note = payload.director_action_note?.trim() || "Giám đốc phòng đã trực tiếp xử lý và đóng sự cố.";
+    task.reported_to_director = true;
+    task.escalated_level = "DIRECTOR";
+  } else if (mode === "REASSIGN_AGENT" && payload.new_agent_id) {
+    const newAg = allAgents.find((a) => a.id === payload.new_agent_id);
+    if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}'`);
+    task.agent_id = newAg.id;
+    task.employee_code = newAg.employee_code;
+    task.agent_display_name = newAg.display_name;
+    task.status = "IN_PROGRESS";
+    task.director_action_note =
+      payload.director_action_note?.trim() ||
+      `Giám đốc phòng đã điều phối giao lại cho ${newAg.display_name} (${newAg.employee_code}) xử lý tiếp.`;
+    task.issue_reason = "";
+  } else if (mode === "ESCALATE_UP") {
+    const targetLevel = payload.escalate_to || "CHAIRMAN";
+    task.status = "ESCALATED_TO_CEO";
+    task.reported_to_director = true;
+    task.escalated_level = targetLevel;
+    task.director_action_note =
+      payload.director_action_note?.trim() ||
+      `Giám đốc ${foundDept.name} đã đẩy sự cố lên cấp ${targetLevel === "CHAIRMAN" ? "Chủ tịch" : "CEO"} xử lý.`;
+
+    // Also update linked CEO Assignment status & add to Chairman Escalation queue if escalated to CHAIRMAN
+    const ceoPath = getCeoBoardPath();
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, { schema_version: "1.0.0", chairman_requests: [], ceo_assignments: [] });
+    if (task.ceo_assignment_id) {
+      const asg = board.ceo_assignments.find((a) => a.assignment_id === task.ceo_assignment_id);
+      if (asg) {
+        asg.status = targetLevel === "CHAIRMAN" ? "ESCALATED_TO_CHAIRMAN" : "BLOCKED_ISSUE";
+        asg.escalation_note = `[${task.task_id}] ${task.issue_reason || task.director_action_note}`;
+        asg.updated_at = now;
+        writeJsonSafe(ceoPath, board);
+      }
+    }
+
+    if (targetLevel === "CHAIRMAN") {
+      const escPath = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json");
+      const escList = readJsonSafe<any[]>(escPath, []);
+      createdEsc = {
+        escalation_id: `ESC-${String(escList.length + 1).padStart(3, "0")}`,
+        priority: "HIGH",
+        status: "PENDING",
+        from_department: foundDept.id,
+        from_agent: `Giám đốc ${foundDept.name} (từ sự cố ${task.task_id} — ${task.agent_display_name})`,
+        title: `Xử lý sự cố công việc ${task.task_id}: ${task.title}`,
+        question: `Nhân sự ${task.agent_display_name} (${task.employee_code}) báo cáo tình trạng [${prevStatus}]: ${task.issue_reason || "Cần cấp trên tháo gỡ"}. ${task.director_action_note}`,
+        action_required: "Chủ tịch duyệt cấp tài nguyên, tháo gỡ vướng mắc hoặc chỉ đạo trực tiếp phòng ban.",
+        created_at: now,
+        chairman_decision_note: "",
+      };
+      escList.unshift(createdEsc);
+      writeJsonSafe(escPath, escList);
+    }
+  } else {
+    // Normal status / progress update
+    if (payload.status) task.status = payload.status;
+    if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+    if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
+    if (isIssueStatus(task.status)) {
+      task.reported_to_director = true;
+      task.escalated_level = "DIRECTOR";
+      if (!task.issue_reason) {
+        task.issue_reason =
+          task.status === "AGENT_ERROR"
+            ? "Agent gặp lỗi trong quá trình thực thi — tự động báo cáo Giám đốc phòng."
+            : task.status === "CANNOT_HANDLE"
+            ? "Vượt khả năng/thẩm quyền của Agent — tự động báo cáo Giám đốc phòng."
+            : "Công việc chậm tiến độ so với Deadline — tự động báo cáo Giám đốc phòng.";
+      }
+    }
+  }
+
+  task.updated_at = now;
+  foundStore.tasks[idx] = task;
+  writeJsonSafe(foundPath, foundStore);
+
+  await appendActivityLog({
+    agent_id: task.agent_id,
+    employee_code: task.employee_code,
+    display_name: task.agent_display_name,
+    department_id: foundDept.id,
+    department_name: foundDept.name,
+    previous_status: prevStatus,
+    new_status: task.status,
+    action_note: `[${task.task_id}] ${task.title} — ${task.director_action_note || task.issue_reason || `Tiến độ ${task.progress_pct}%`}`,
+    actor: mode === "UPDATE_STATUS" ? `${task.agent_display_name} / Phòng ban` : `Giám đốc ${foundDept.name}`,
+  });
+
+  if (createdEsc) {
+    await runPythonCorporateSync(false);
+    await syncAllToMySql();
+  }
+  await syncWorkTablesToMySql();
+
+  return { task, escalation_created: createdEsc };
+}
+
+export async function syncWorkTablesToMySql(): Promise<void> {
+  const dbStatus = await probeMySql();
+  if (!dbStatus.connected) return;
+  try {
+    const pool = getPool();
+    const board = getCeoWorkBoard();
+    for (const cr of board.chairman_requests) {
+      await pool.execute(
+        `INSERT INTO chairman_requests (request_id, title, description, priority, deadline, status, progress_pct, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE status=VALUES(status), progress_pct=VALUES(progress_pct)`,
+        [cr.request_id, cr.title, cr.description, cr.priority, cr.deadline || null, cr.status, cr.progress_pct, cr.created_by, cr.created_at]
+      );
+    }
+    for (const a of board.ceo_assignments) {
+      await pool.execute(
+        `INSERT INTO ceo_assignments (assignment_id, chairman_request_id, department_id, department_name, director_name, title, description, priority, progress_pct, deadline, status, escalation_note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE progress_pct=VALUES(progress_pct), status=VALUES(status), escalation_note=VALUES(escalation_note)`,
+        [a.assignment_id, a.chairman_request_id, a.department_id, a.department_name, a.director_name, a.title, a.description, a.priority, a.progress_pct, a.deadline || null, a.status, a.escalation_note, a.created_at]
+      );
+    }
+    const cfg = getCompanyConfig();
+    for (const d of cfg.departments_registry || []) {
+      const dt = getDepartmentTasks(d.id);
+      for (const t of dt.tasks) {
+        await pool.execute(
+          `INSERT INTO agent_tasks (task_id, ceo_assignment_id, department_id, agent_id, employee_code, agent_display_name, title, description, task_type, schedule_label, priority, progress_pct, deadline, status, issue_reason, reported_to_director, director_action_note, escalated_level, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id), employee_code=VALUES(employee_code), agent_display_name=VALUES(agent_display_name), progress_pct=VALUES(progress_pct), status=VALUES(status), issue_reason=VALUES(issue_reason), reported_to_director=VALUES(reported_to_director), director_action_note=VALUES(director_action_note), escalated_level=VALUES(escalated_level)`,
+          [t.task_id, t.ceo_assignment_id, t.department_id, t.agent_id, t.employee_code, t.agent_display_name, t.title, t.description, t.task_type, t.schedule_label, t.priority, t.progress_pct, t.deadline, t.status, t.issue_reason, t.reported_to_director ? 1 : 0, t.director_action_note, t.escalated_level, t.created_at]
+        );
+      }
+    }
+  } catch {
+    // Non-fatal when tables haven't run db:init yet
+  }
+}

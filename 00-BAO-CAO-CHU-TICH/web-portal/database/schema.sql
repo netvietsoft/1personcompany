@@ -238,3 +238,63 @@ CREATE TABLE IF NOT EXISTS hr_requisitions (
   INDEX idx_hr_req_status (status),
   INDEX idx_hr_req_dept (requesting_department)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 14. Yeu cau tu Chu tich gui xuong CEO
+CREATE TABLE IF NOT EXISTS chairman_requests (
+  request_id VARCHAR(60) PRIMARY KEY,
+  title VARCHAR(300) NOT NULL,
+  description TEXT,
+  priority ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT') NOT NULL DEFAULT 'HIGH',
+  deadline DATE NULL,
+  status ENUM('OPEN', 'IN_PROGRESS', 'COMPLETED', 'DELAYED') NOT NULL DEFAULT 'IN_PROGRESS',
+  progress_pct INT NOT NULL DEFAULT 0,
+  created_by VARCHAR(120) NOT NULL DEFAULT 'Chủ tịch Tony Phạm',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 15. Bang phan cong cua CEO xuong tung Khoi / Phong ban
+CREATE TABLE IF NOT EXISTS ceo_assignments (
+  assignment_id VARCHAR(60) PRIMARY KEY,
+  chairman_request_id VARCHAR(60) DEFAULT NULL,
+  department_id VARCHAR(80) NOT NULL,
+  department_name VARCHAR(200) NOT NULL,
+  director_name VARCHAR(160) DEFAULT '',
+  title VARCHAR(300) NOT NULL,
+  description TEXT,
+  priority ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT') NOT NULL DEFAULT 'HIGH',
+  progress_pct INT NOT NULL DEFAULT 0,
+  deadline DATE NULL,
+  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'DELAYED', 'BLOCKED_ISSUE', 'ESCALATED_TO_CHAIRMAN') NOT NULL DEFAULT 'IN_PROGRESS',
+  escalation_note TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_ceo_assign_dept (department_id),
+  INDEX idx_ceo_assign_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. Bang phan cong cong viec cho tung AI Agent trong tung Phong ban (Viec 1 lan & Lap hang ngay)
+CREATE TABLE IF NOT EXISTS agent_tasks (
+  task_id VARCHAR(60) PRIMARY KEY,
+  ceo_assignment_id VARCHAR(60) DEFAULT NULL,
+  department_id VARCHAR(80) NOT NULL,
+  agent_id VARCHAR(80) NOT NULL,
+  employee_code VARCHAR(40) NOT NULL,
+  agent_display_name VARCHAR(160) NOT NULL,
+  title VARCHAR(300) NOT NULL,
+  description TEXT,
+  task_type ENUM('ONE_TIME', 'DAILY_RECURRING') NOT NULL DEFAULT 'ONE_TIME',
+  schedule_label VARCHAR(120) DEFAULT '',
+  priority ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT') NOT NULL DEFAULT 'MEDIUM',
+  progress_pct INT NOT NULL DEFAULT 0,
+  deadline VARCHAR(60) DEFAULT '',
+  status ENUM('TODO', 'IN_PROGRESS', 'COMPLETED', 'DELAYED', 'AGENT_ERROR', 'CANNOT_HANDLE', 'DIRECTOR_RESOLVED', 'ESCALATED_TO_CEO') NOT NULL DEFAULT 'IN_PROGRESS',
+  issue_reason TEXT,
+  reported_to_director TINYINT(1) NOT NULL DEFAULT 0,
+  director_action_note TEXT,
+  escalated_level ENUM('NONE', 'DIRECTOR', 'CEO', 'CHAIRMAN') NOT NULL DEFAULT 'NONE',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_agent_tasks_dept (department_id),
+  INDEX idx_agent_tasks_agent (agent_id),
+  INDEX idx_agent_tasks_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

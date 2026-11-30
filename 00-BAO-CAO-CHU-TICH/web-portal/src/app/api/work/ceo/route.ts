@@ -1,0 +1,91 @@
+import { NextResponse } from "next/server";
+import { checkChairmanPin } from "@/lib/corp-service";
+import {
+  createCeoAssignment,
+  createChairmanRequest,
+  getAllIssuesAcrossCorporation,
+  getCeoWorkBoard,
+  updateCeoAssignment,
+} from "@/lib/work-service";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const board = getCeoWorkBoard();
+    const allIssues = getAllIssuesAcrossCorporation();
+    return NextResponse.json({
+      ok: true,
+      chairman_requests: board.chairman_requests,
+      ceo_assignments: board.ceo_assignments,
+      all_issues_summary: board.all_issues_summary,
+      all_issues: allIssues,
+    });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+
+  try {
+    const body = await req.json();
+    const kind = body.kind || "chairman_request";
+
+    if (kind === "chairman_request") {
+      if (!body.title || !String(body.title).trim()) {
+        return NextResponse.json({ ok: false, error: "Vui lòng nhập tiêu đề yêu cầu của Chủ tịch." }, { status: 400 });
+      }
+      const created = await createChairmanRequest({
+        title: String(body.title),
+        description: String(body.description || ""),
+        priority: body.priority,
+        deadline: body.deadline,
+        auto_assign_departments: Array.isArray(body.auto_assign_departments) ? body.auto_assign_departments : [],
+      });
+      return NextResponse.json({ ok: true, ...created });
+    }
+
+    if (kind === "ceo_assignment") {
+      if (!body.department_id || !body.title || !String(body.title).trim()) {
+        return NextResponse.json({ ok: false, error: "Thiếu phòng ban nhận việc hoặc tiêu đề đầu việc." }, { status: 400 });
+      }
+      const created = await createCeoAssignment({
+        chairman_request_id: body.chairman_request_id || null,
+        department_id: String(body.department_id),
+        title: String(body.title),
+        description: String(body.description || ""),
+        priority: body.priority,
+        deadline: body.deadline,
+      });
+      return NextResponse.json({ ok: true, assignment: created });
+    }
+
+    return NextResponse.json({ ok: false, error: `Loại yêu cầu '${kind}' không hợp lệ.` }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+}
+
+export async function PATCH(req: Request) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+
+  try {
+    const body = await req.json();
+    if (!body.assignment_id) {
+      return NextResponse.json({ ok: false, error: "Thiếu assignment_id." }, { status: 400 });
+    }
+    const updated = await updateCeoAssignment(String(body.assignment_id), {
+      progress_pct: body.progress_pct,
+      status: body.status,
+      deadline: body.deadline,
+      escalation_note: body.escalation_note,
+    });
+    return NextResponse.json({ ok: true, assignment: updated });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+}

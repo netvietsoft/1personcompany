@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { probeMySql } from "@/lib/db";
 import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
 import { inspectAllProvidersHealth } from "@/lib/provider-health";
+import { getAllIssuesAcrossCorporation, getCeoWorkBoard } from "@/lib/work-service";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,8 @@ export async function GET() {
     const [dbStatus, providerHealth] = await Promise.all([probeMySql(), inspectAllProvidersHealth()]);
     const executiveReport = getExecutiveReport();
     const companyConfig = getCompanyConfig();
+    const ceoBoard = getCeoWorkBoard();
+    const allWorkIssues = getAllIssuesAcrossCorporation();
     const groupResources = readJsonSafe(
       path.join(root, "00-TAI-NGUYEN-TAP-DOAN", "TAI-NGUYEN", "group_resources.json"),
       {}
@@ -39,6 +42,13 @@ export async function GET() {
       group_resources: groupResources,
       industry_presets: presets.presets || {},
       workforce_action: actionSummary,
+      work_summary: {
+        chairman_requests_count: ceoBoard.chairman_requests.length,
+        ceo_assignments_count: ceoBoard.ceo_assignments.length,
+        active_issues_count: ceoBoard.all_issues_summary.total_issues,
+        issues_by_department: ceoBoard.all_issues_summary.by_department,
+        recent_issues: allWorkIssues.slice(0, 6),
+      },
     });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });

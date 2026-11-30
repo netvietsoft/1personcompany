@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { initMySqlSchema } from "@/lib/db";
 import { checkChairmanPin, getExecutiveReport, runPythonCorporateSync, syncAllToMySql } from "@/lib/corp-service";
+import { syncWorkTablesToMySql } from "@/lib/work-service";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export async function POST(req: Request) {
     }
     await runPythonCorporateSync(Boolean(body.run_marketing_runner));
     const dbSync = await syncAllToMySql();
+    await syncWorkTablesToMySql();
     return NextResponse.json({
       ok: true,
       schema_init: schemaMsg,

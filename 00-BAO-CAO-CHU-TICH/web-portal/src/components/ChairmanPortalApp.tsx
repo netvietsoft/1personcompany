@@ -5,15 +5,18 @@ import {
   Activity,
   AlertTriangle,
   ArrowRightLeft,
+  ArrowUpRight,
   BookOpen,
   Box,
   Building2,
   Check,
   CheckCircle2,
+  ClipboardList,
   Coffee,
   Database,
   KeyRound,
   LayoutDashboard,
+  Menu,
   Pause,
   Play,
   Plus,
@@ -26,6 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import VirtualOffice3D from "./VirtualOffice3D";
+import WorkDelegationPanel from "./WorkDelegationPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -38,7 +42,7 @@ import type {
 } from "@/lib/types";
 import type { ProviderHealthReport, ProviderIncident } from "@/lib/provider-health";
 
-type TabKey = "overview" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
+type TabKey = "overview" | "work" | "keys" | "action" | "office3d" | "hr" | "departments" | "knowledge";
 
 const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
   WORKING: { label: "Đang làm việc", cls: "pill-ok" },
@@ -78,6 +82,16 @@ export default function ChairmanPortalApp() {
     incidents: ProviderIncident[];
   } | null>(null);
   const [requisitions, setRequisitions] = useState<HrRequisition[]>([]);
+  const [workSummary, setWorkSummary] = useState<{
+    chairman_requests_count: number;
+    ceo_assignments_count: number;
+    active_issues_count: number;
+    issues_by_department: Record<string, number>;
+    recent_issues: any[];
+  } | null>(null);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [workInitialDept, setWorkInitialDept] = useState("orch-marketing");
+  const [workInitialSubView, setWorkInitialSubView] = useState<"ceo" | "dept">("ceo");
 
   // Sub-views
   const [deptSubtab, setDeptSubtab] = useState<"detail" | "intervene" | "handoffs">("detail");
@@ -185,6 +199,7 @@ export default function ChairmanPortalApp() {
       setShowHireModal(false);
       setShowReqModal(false);
       setFulfillingReq(null);
+      setMobileDrawerOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -203,6 +218,7 @@ export default function ChairmanPortalApp() {
         setExecRep(ovRes.executive_report);
         setPresets(ovRes.industry_presets || {});
         if (ovRes.provider_health) setProviderHealth(ovRes.provider_health);
+        if (ovRes.work_summary) setWorkSummary(ovRes.work_summary);
       }
       if (actRes.ok) {
         setAllAgents(actRes.agents || []);
@@ -569,6 +585,17 @@ export default function ChairmanPortalApp() {
     setDeptSubtab("intervene");
   };
 
+  const selectTab = (next: TabKey) => {
+    setTab(next);
+    setMobileDrawerOpen(false);
+  };
+
+  const jumpToWork = (subView: "ceo" | "dept" = "ceo", deptId = "orch-marketing") => {
+    setWorkInitialSubView(subView);
+    setWorkInitialDept(deptId);
+    selectTab("work");
+  };
+
   const openProviderFixById = (providerId: string) => {
     const found = (providerHealth?.providers || []).find((p) => p.provider_id === providerId);
     if (found) setKeyFixProvider(found);
@@ -601,6 +628,7 @@ export default function ChairmanPortalApp() {
 
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
     overview: { title: "Tổng quan Tập đoàn", sub: `Báo cáo điều hành dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
+    work: { title: "Giao việc & Tiến độ", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent (1 lần & hằng ngày) & báo sự cố lên Giám đốc" },
     keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
     action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
     office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
@@ -610,9 +638,123 @@ export default function ChairmanPortalApp() {
   };
 
   const alertCount = criticalProviders.length + warningProviders.length;
+  const workIssuesCount = workSummary?.active_issues_count ?? 0;
+
+  const renderNavItems = () => (
+    <nav className="nav-menu">
+      <button className={`nav-btn ${tab === "overview" ? "active" : ""}`} onClick={() => selectTab("overview")}>
+        <span className="nav-btn-left"><LayoutDashboard size={17} /> Tổng quan</span>
+        {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
+      </button>
+
+      <button className={`nav-btn ${tab === "work" ? "active" : ""}`} onClick={() => selectTab("work")}>
+        <span className="nav-btn-left">
+          <ClipboardList size={17} color={workIssuesCount > 0 ? "#d93025" : undefined} /> Giao việc &amp; Tiến độ
+        </span>
+        {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
+      </button>
+
+      <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => selectTab("keys")}>
+        <span className="nav-btn-left">
+          <KeyRound size={17} color={criticalProviders.length > 0 ? "#d93025" : undefined} /> AI Keys &amp; Sự cố
+        </span>
+        {criticalProviders.length > 0 ? (
+          <span className="nav-badge nav-badge-danger">{criticalProviders.length} lỗi</span>
+        ) : warningProviders.length > 0 ? (
+          <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
+        ) : null}
+      </button>
+
+      <button className={`nav-btn ${tab === "action" ? "active" : ""}`} onClick={() => selectTab("action")}>
+        <span className="nav-btn-left"><Activity size={17} /> Hoạt động (Action)</span>
+        <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
+      </button>
+
+      <button className={`nav-btn ${tab === "office3d" ? "active" : ""}`} onClick={() => selectTab("office3d")}>
+        <span className="nav-btn-left"><Box size={17} /> Văn phòng 3D</span>
+      </button>
+
+      <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => selectTab("hr")}>
+        <span className="nav-btn-left"><Users size={17} /> Phòng Nhân sự</span>
+        {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length} phiếu</span>}
+      </button>
+
+      <button className={`nav-btn ${tab === "departments" ? "active" : ""}`} onClick={() => selectTab("departments")}>
+        <span className="nav-btn-left"><Building2 size={17} /> Phòng ban &amp; Can thiệp</span>
+      </button>
+
+      <button className={`nav-btn ${tab === "knowledge" ? "active" : ""}`} onClick={() => selectTab("knowledge")}>
+        <span className="nav-btn-left"><BookOpen size={17} /> Tri thức &amp; Nhân bản</span>
+      </button>
+    </nav>
+  );
 
   return (
     <div className="app-shell">
+      {/* MOBILE TOP BAR (< 1024px) */}
+      <header className="mobile-header">
+        <div className="mobile-header-left">
+          <img src="/nextai-apple-mark.jpg" alt="NextAI" className="brand-mark" style={{ width: 32, height: 32 }} />
+          <div style={{ minWidth: 0 }}>
+            <div className="mobile-header-title">{pageMeta[tab].title}</div>
+            <div className="mobile-header-sub">{execRep?.company_name || "NextAI"} · Chủ tịch {execRep?.chairman?.name || "Tony Phạm"}</div>
+          </div>
+        </div>
+        <div className="btn-row" style={{ gap: 6, flexShrink: 0 }}>
+          <button className="mobile-icon-btn" aria-label="Đồng bộ dữ liệu" disabled={busy} onClick={() => handleSync(false, false)}>
+            <RefreshCw size={16} />
+          </button>
+          <button className="mobile-icon-btn" aria-label="Mở menu điều hướng" onClick={() => setMobileDrawerOpen(true)}>
+            <Menu size={18} />
+            {(criticalProviders.length > 0 || workIssuesCount > 0) && <span className="mobile-dot-badge" />}
+          </button>
+        </div>
+      </header>
+
+      {/* MOBILE SLIDE-OVER APPLE DRAWER (< 1024px) */}
+      {mobileDrawerOpen && (
+        <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)}>
+          <aside className="mobile-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="row-head" style={{ alignItems: "center" }}>
+              <div className="brand-header" style={{ padding: 0 }}>
+                <img src="/nextai-apple-mark.jpg" alt="NextAI" className="brand-mark" />
+                <div>
+                  <div className="brand-title">{execRep?.company_name || "NextAI"}</div>
+                  <div className="brand-sub">1-Person Corp OS</div>
+                </div>
+              </div>
+              <button className="btn btn-ghost btn-sm" aria-label="Đóng menu" onClick={() => setMobileDrawerOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="chairman-box">
+              <div>
+                <div className="chairman-name">{execRep?.chairman?.name || "Tony Phạm"}</div>
+                <div className="chairman-role">Chủ tịch Tập đoàn</div>
+              </div>
+              <span className="pill pill-ok"><span className="status-dot" /> Online</span>
+            </div>
+
+            {renderNavItems()}
+
+            <div className="sidebar-footer">
+              <div className="status-row">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Database size={14} /> MySQL DB</span>
+                <span className={`pill ${dbStatus?.connected ? "pill-ok" : "pill-warn"}`}>
+                  {dbStatus?.connected ? "Đã kết nối" : "JSON Sync"}
+                </span>
+              </div>
+              <div className="status-row">
+                <span>Orchestrators</span>
+                <b>{k.total_orchestrators ?? 10} phòng</b>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* DESKTOP SIDEBAR (>= 1024px) */}
       <aside className="sidebar">
         <div className="brand-header">
           <img src="/nextai-apple-mark.jpg" alt="NextAI" className="brand-mark" />
@@ -633,45 +775,7 @@ export default function ChairmanPortalApp() {
           </span>
         </div>
 
-        <nav className="nav-menu">
-          <button className={`nav-btn ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>
-            <span className="nav-btn-left"><LayoutDashboard size={17} /> Tổng quan</span>
-            {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
-          </button>
-
-          <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => setTab("keys")}>
-            <span className="nav-btn-left">
-              <KeyRound size={17} color={criticalProviders.length > 0 ? "#d93025" : undefined} /> AI Keys &amp; Sự cố
-            </span>
-            {criticalProviders.length > 0 ? (
-              <span className="nav-badge nav-badge-danger">{criticalProviders.length} lỗi</span>
-            ) : warningProviders.length > 0 ? (
-              <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
-            ) : null}
-          </button>
-
-          <button className={`nav-btn ${tab === "action" ? "active" : ""}`} onClick={() => setTab("action")}>
-            <span className="nav-btn-left"><Activity size={17} /> Hoạt động (Action)</span>
-            <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
-          </button>
-
-          <button className={`nav-btn ${tab === "office3d" ? "active" : ""}`} onClick={() => setTab("office3d")}>
-            <span className="nav-btn-left"><Box size={17} /> Văn phòng 3D</span>
-          </button>
-
-          <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => setTab("hr")}>
-            <span className="nav-btn-left"><Users size={17} /> Phòng Nhân sự</span>
-            {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length} phiếu</span>}
-          </button>
-
-          <button className={`nav-btn ${tab === "departments" ? "active" : ""}`} onClick={() => setTab("departments")}>
-            <span className="nav-btn-left"><Building2 size={17} /> Phòng ban &amp; Can thiệp</span>
-          </button>
-
-          <button className={`nav-btn ${tab === "knowledge" ? "active" : ""}`} onClick={() => setTab("knowledge")}>
-            <span className="nav-btn-left"><BookOpen size={17} /> Tri thức &amp; Nhân bản</span>
-          </button>
-        </nav>
+        {renderNavItems()}
 
         <div className="sidebar-footer">
           <div className="status-row">
@@ -779,18 +883,54 @@ export default function ChairmanPortalApp() {
                 <div className="metric-sub">{actionSummary?.idle ?? 0} chờ việc, {actionSummary?.on_break ?? 0} đang nghỉ</div>
               </div>
               <div className="metric-card">
-                <div className="metric-label">Sức khỏe AI Keys</div>
-                <div className="metric-value" style={{ color: criticalProviders.length > 0 ? "var(--signal-danger)" : "var(--text-primary)" }}>
-                  {criticalProviders.length > 0 ? `${criticalProviders.length} sự cố` : alertCount > 0 ? `${alertCount} thiếu Key` : "Ổn định"}
+                <div className="metric-label">Sự cố công việc (Báo Giám đốc)</div>
+                <div className="metric-value" style={{ color: workIssuesCount > 0 ? "var(--signal-danger)" : "var(--signal-ok)" }}>
+                  {workIssuesCount > 0 ? `${workIssuesCount} việc` : "0 lỗi"}
                 </div>
-                <div className="metric-sub">Theo dõi 8 nhà cung cấp AI</div>
+                <div className="metric-sub">
+                  {workSummary?.ceo_assignments_count ?? 0} đầu việc CEO phân bổ
+                </div>
               </div>
               <div className="metric-card">
                 <div className="metric-label">Tiến độ KPI Tập đoàn</div>
                 <div className="metric-value">{k.group_kpi_avg_pct ?? 0}%</div>
-                <div className="metric-sub">Phân bổ xuống {k.total_orchestrators ?? 10} phòng</div>
+                <div className="metric-sub">
+                  {criticalProviders.length > 0 ? `${criticalProviders.length} hãng AI lỗi Key` : `${k.total_orchestrators ?? 10} phòng ban`}
+                </div>
               </div>
             </div>
+
+            {workIssuesCount > 0 && (
+              <div className="director-alert-box">
+                <div className="director-alert-head">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <AlertTriangle size={18} color="#d93025" />
+                    <b style={{ fontSize: "0.95rem" }}>Sự cố / Chậm tiến độ Agent đang chờ Giám đốc phòng &amp; CEO xử lý ({workIssuesCount})</b>
+                  </div>
+                  <button className="btn btn-danger-soft btn-sm" onClick={() => jumpToWork("ceo")}>
+                    Mở Bảng Giao việc CEO <ArrowUpRight size={13} />
+                  </button>
+                </div>
+                {(workSummary?.recent_issues || []).slice(0, 3).map((t: any) => (
+                  <div className="director-alert-item" key={t.task_id}>
+                    <div className="row-head">
+                      <div><code>{t.task_id}</code> <b>{t.title}</b></div>
+                      <span className={`pill ${t.status === "DELAYED" ? "pill-warn" : "pill-danger"}`}>
+                        {t.status === "AGENT_ERROR" ? "Agent bị lỗi" : t.status === "CANNOT_HANDLE" ? "Không làm được" : t.status === "DELAYED" ? "Chậm tiến độ" : "Đẩy cấp trên"}
+                      </span>
+                    </div>
+                    <div className="muted">
+                      <b>{t.department_name}</b> · {t.agent_display_name} (<code>{t.employee_code}</code>) — {t.issue_reason}
+                    </div>
+                    <div className="btn-row">
+                      <button className="btn btn-secondary btn-sm" onClick={() => jumpToWork("dept", t.department_id)}>
+                        Vào phòng xử lý ngay <ArrowUpRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="grid-2">
               <div className="card">
@@ -860,9 +1000,14 @@ export default function ChairmanPortalApp() {
             <div className="card">
               <div className="card-head">
                 <h2>KPI Tập đoàn</h2>
-                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleSync(false, true)}>
-                  <Database size={14} /> Khởi tạo &amp; Đẩy MySQL
-                </button>
+                <div className="btn-row">
+                  <button className="btn btn-primary btn-sm" onClick={() => jumpToWork("ceo")}>
+                    <ClipboardList size={14} /> Phòng CEO &amp; Giao việc
+                  </button>
+                  <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => handleSync(false, true)}>
+                    <Database size={14} /> Khởi tạo &amp; Đẩy MySQL
+                  </button>
+                </div>
               </div>
               <div className="list-stack">
                 {(execRep?.group_kpis || []).map((gk: any) => {
@@ -880,6 +1025,18 @@ export default function ChairmanPortalApp() {
               </div>
             </div>
           </>
+        )}
+
+        {/* TAB 1B: 3-TIER WORK DELEGATION (CHAIRMAN -> CEO -> DEPARTMENTS -> AGENTS) */}
+        {tab === "work" && (
+          <WorkDelegationPanel
+            departments={departments}
+            allAgents={allAgents}
+            initialDeptId={workInitialDept}
+            initialSubView={workInitialSubView}
+            onNotify={notify}
+            onDataChanged={loadAll}
+          />
         )}
 
         {/* TAB 2: AI KEYS & TOKEN / AUTH OUTAGE RECOVERY */}
@@ -1004,7 +1161,7 @@ export default function ChairmanPortalApp() {
             <div className="card">
               <div className="card-head">
                 <h2>Danh sách nhân sự ({filteredActionAgents.length}/{allAgents.length})</h2>
-                <div className="btn-row">
+                <div className="filter-bar">
                   <select value={actionStatusFilter} onChange={(e) => setActionStatusFilter(e.target.value)}>
                     <option value="">Tất cả trạng thái</option>
                     <option value="WORKING">Đang làm việc</option>
@@ -1162,7 +1319,7 @@ export default function ChairmanPortalApp() {
             <div className="card">
               <div className="card-head">
                 <h2>Sổ bộ nhân sự AI ({filteredHrAgents.length}/{allAgents.length})</h2>
-                <div className="btn-row">
+                <div className="filter-bar">
                   <select value={hrProviderFilter} onChange={(e) => setHrProviderFilter(e.target.value)}>
                     <option value="">Tất cả 8 hãng AI</option>
                     {providers.map((p) => (
@@ -1178,7 +1335,9 @@ export default function ChairmanPortalApp() {
                   <input placeholder="Tìm mã NV, tên, chức vụ..." value={hrSearch} onChange={(e) => setHrSearch(e.target.value)} />
                 </div>
               </div>
-              <div className="table-wrap">
+
+              {/* DESKTOP TABLE (>= 900px) */}
+              <div className="desktop-table-only table-wrap">
                 <table>
                   <thead>
                     <tr>
@@ -1215,6 +1374,43 @@ export default function ChairmanPortalApp() {
                   </tbody>
                 </table>
               </div>
+
+              {/* MOBILE DATA CARDS (< 900px) — FULL WRAPPED INFO */}
+              <div className="mobile-card-list">
+                {filteredHrAgents.map((a) => {
+                  const blocked = blockedProviderSet.has(a.ai_provider);
+                  const meta = blocked ? { label: "Kẹt Token", cls: "pill-danger" } : WORK_STATUS_META[a.work_status];
+                  return (
+                    <div key={a.id} className={`data-card ${blocked ? "is-issue" : ""}`}>
+                      <div className="row-head">
+                        <div>
+                          <code>{a.employee_code}</code> <b>{a.display_name}</b>
+                          <div className="muted" style={{ fontSize: "0.75rem" }}>{a.name}</div>
+                        </div>
+                        <span className={`pill ${meta.cls}`}>{meta.label}</span>
+                      </div>
+                      <div className="kv-list">
+                        <div className="kv-row">
+                          <span className="kv-label">Chức vụ &amp; Cấp bậc</span>
+                          <span className="kv-value">{a.job_title} · {a.level}</span>
+                        </div>
+                        <div className="kv-row">
+                          <span className="kv-label">Phòng ban</span>
+                          <span className="kv-value">{a.department_name}</span>
+                        </div>
+                        <div className="kv-row">
+                          <span className="kv-label">Model AI</span>
+                          <span className="kv-value"><code>{a.ai_provider}/{a.ai_model}</code></span>
+                        </div>
+                      </div>
+                      <div className="btn-row">
+                        <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent(a)}>Chỉnh sửa HR</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => jumpIntervene(a.department_id, a.id)}>Can thiệp</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </>
         )}
@@ -1222,7 +1418,7 @@ export default function ChairmanPortalApp() {
         {/* TAB 6: DEPARTMENTS, INTERVENTION & HANDOFFS */}
         {tab === "departments" && (
           <>
-            <div style={{ marginBottom: 16 }}>
+            <div className="segmented-wrap" style={{ marginBottom: 16 }}>
               <div className="segmented">
                 <button className={`segmented-btn ${deptSubtab === "detail" ? "active" : ""}`} onClick={() => setDeptSubtab("detail")}>10 Phòng ban</button>
                 <button className={`segmented-btn ${deptSubtab === "intervene" ? "active" : ""}`} onClick={() => setDeptSubtab("intervene")}>Can thiệp đa kênh</button>
@@ -1231,83 +1427,144 @@ export default function ChairmanPortalApp() {
             </div>
 
             {deptSubtab === "detail" && (
-              <div className="dept-layout">
-                <div className="card" style={{ padding: 12 }}>
-                  {departments.map((d) => (
-                    <button
-                      key={d.department_id}
-                      className={`dept-item ${selectedDeptId === d.department_id ? "selected" : ""}`}
-                      onClick={() => loadDepartmentDetail(d.department_id)}
-                    >
-                      <div className="row-head">
-                        <b style={{ fontSize: "0.86rem" }}>{d.department_name}</b>
-                        <span className="muted">{d.agents_summary.total}</span>
-                      </div>
-                      <div className="muted" style={{ fontSize: "0.76rem" }}>
-                        KPI {d.kpi_summary.avg_progress_pct}% · {d.agents_summary.working ?? 0} đang làm
-                      </div>
-                    </button>
-                  ))}
+              <>
+                <div className="dept-select-mobile">
+                  <select
+                    style={{ width: "100%", minHeight: 42, fontWeight: 600 }}
+                    value={selectedDeptId}
+                    onChange={(e) => loadDepartmentDetail(e.target.value)}
+                  >
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>
+                        {d.department_name} ({d.agents_summary.total} nhân sự · KPI {d.kpi_summary.avg_progress_pct}%)
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <div>
-                  {deptDetail && (
-                    <>
-                      <div className="card">
-                        <div className="card-head">
-                          <div>
-                            <h2>{deptDetail.manifest?.name}</h2>
-                            <div className="muted">{deptDetail.manifest?.orchestrator?.name} · Báo cáo lên {deptDetail.manifest?.reports_to}</div>
+                <div className="dept-layout">
+                  <div className="card dept-list-desktop" style={{ padding: 12 }}>
+                    {departments.map((d) => {
+                      const deptIssues = workSummary?.issues_by_department?.[d.department_id] || 0;
+                      return (
+                        <button
+                          key={d.department_id}
+                          className={`dept-item ${selectedDeptId === d.department_id ? "selected" : ""}`}
+                          onClick={() => loadDepartmentDetail(d.department_id)}
+                        >
+                          <div className="row-head">
+                            <b style={{ fontSize: "0.86rem" }}>{d.department_name}</b>
+                            {deptIssues > 0 ? (
+                              <span className="nav-badge nav-badge-danger">{deptIssues} lỗi</span>
+                            ) : (
+                              <span className="muted">{d.agents_summary.total}</span>
+                            )}
                           </div>
-                          <div className="btn-row">
-                            <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>
-                              <Zap size={13} /> Can thiệp
-                            </button>
-                            <button
-                              className="btn btn-primary btn-sm"
-                              onClick={() => {
-                                setReqForm({ ...reqForm, requesting_department: deptDetail.manifest.id, target_department: deptDetail.manifest.id });
-                                setShowReqModal(true);
-                              }}
-                            >
-                              <Send size={13} /> Xin cấp thêm nhân sự
-                            </button>
+                          <div className="muted" style={{ fontSize: "0.76rem" }}>
+                            KPI {d.kpi_summary.avg_progress_pct}% · {d.agents_summary.working ?? 0} đang làm
                           </div>
-                        </div>
-                        <p className="muted" style={{ margin: 0 }}>{deptDetail.manifest?.mission}</p>
-                      </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                      <div className="card">
-                        <div className="card-head">
-                          <h2>Nhân sự AI của phòng ({(deptDetail.manifest?.agents || []).length})</h2>
+                  <div>
+                    {deptDetail && (
+                      <>
+                        <div className="card">
+                          <div className="card-head">
+                            <div>
+                              <h2>{deptDetail.manifest?.name}</h2>
+                              <div className="muted">{deptDetail.manifest?.orchestrator?.name} · Báo cáo lên {deptDetail.manifest?.reports_to}</div>
+                            </div>
+                            <div className="btn-row">
+                              <button className="btn btn-secondary btn-sm" onClick={() => jumpToWork("dept", deptDetail.manifest.id)}>
+                                <ClipboardList size={13} /> Bảng việc &amp; Sự cố phòng
+                              </button>
+                              <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>
+                                <Zap size={13} /> Can thiệp
+                              </button>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => {
+                                  setReqForm({ ...reqForm, requesting_department: deptDetail.manifest.id, target_department: deptDetail.manifest.id });
+                                  setShowReqModal(true);
+                                }}
+                              >
+                                <Send size={13} /> Xin cấp nhân sự
+                              </button>
+                            </div>
+                          </div>
+                          <p className="muted" style={{ margin: 0 }}>{deptDetail.manifest?.mission}</p>
                         </div>
-                        <div className="table-wrap">
-                          <table>
-                            <thead><tr><th>Mã NV</th><th>Tên nhân sự</th><th>Chức vụ</th><th>Model AI</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-                            <tbody>
-                              {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
-                                const meta = WORK_STATUS_META[a.work_status || "WORKING"];
-                                return (
-                                  <tr key={a.id}>
-                                    <td><code>{a.employee_code}</code></td>
-                                    <td><b>{a.display_name || a.name}</b></td>
-                                    <td>{a.job_title || a.role}</td>
-                                    <td><code>{a.ai_provider}/{a.ai_model}</code></td>
-                                    <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
-                                    <td>
-                                      <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent({ ...a, department_id: deptDetail.manifest.id, department_name: deptDetail.manifest.name })}>Sửa HR</button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+
+                        <div className="card">
+                          <div className="card-head">
+                            <h2>Nhân sự AI của phòng ({(deptDetail.manifest?.agents || []).length})</h2>
+                          </div>
+
+                          {/* DESKTOP TABLE */}
+                          <div className="desktop-table-only table-wrap">
+                            <table>
+                              <thead><tr><th>Mã NV</th><th>Tên nhân sự</th><th>Chức vụ</th><th>Model AI</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                              <tbody>
+                                {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
+                                  const meta = WORK_STATUS_META[a.work_status || "WORKING"];
+                                  return (
+                                    <tr key={a.id}>
+                                      <td><code>{a.employee_code}</code></td>
+                                      <td><b>{a.display_name || a.name}</b></td>
+                                      <td>{a.job_title || a.role}</td>
+                                      <td><code>{a.ai_provider}/{a.ai_model}</code></td>
+                                      <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
+                                      <td>
+                                        <button className="btn btn-secondary btn-sm" onClick={() => setEditingAgent({ ...a, department_id: deptDetail.manifest.id, department_name: deptDetail.manifest.name })}>Sửa HR</button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {/* MOBILE CARDS */}
+                          <div className="mobile-card-list">
+                            {(deptDetail.manifest?.agents || []).map((a: AgentRecord) => {
+                              const meta = WORK_STATUS_META[a.work_status || "WORKING"];
+                              return (
+                                <div key={a.id} className="data-card">
+                                  <div className="row-head">
+                                    <div><code>{a.employee_code}</code> <b>{a.display_name || a.name}</b></div>
+                                    <span className={`pill ${meta.cls}`}>{meta.label}</span>
+                                  </div>
+                                  <div className="kv-list">
+                                    <div className="kv-row">
+                                      <span className="kv-label">Chức vụ</span>
+                                      <span className="kv-value">{a.job_title || a.role}</span>
+                                    </div>
+                                    <div className="kv-row">
+                                      <span className="kv-label">Model AI</span>
+                                      <span className="kv-value"><code>{a.ai_provider}/{a.ai_model}</code></span>
+                                    </div>
+                                  </div>
+                                  <div className="btn-row">
+                                    <button
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => setEditingAgent({ ...a, department_id: deptDetail.manifest.id, department_name: deptDetail.manifest.name })}
+                                    >
+                                      Sửa hồ sơ HR
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             {deptSubtab === "intervene" && (
@@ -1368,7 +1625,7 @@ export default function ChairmanPortalApp() {
             {deptSubtab === "handoffs" && (
               <div className="card">
                 <div className="card-head"><h2>Hợp đồng liên thông phòng ban (CT-01 đến CT-08)</h2></div>
-                <div className="table-wrap">
+                <div className="desktop-table-only table-wrap">
                   <table>
                     <thead><tr><th>Mã</th><th>Phòng giao</th><th>Phòng nhận</th><th>Quy tắc không dẫm chân</th></tr></thead>
                     <tbody>
@@ -1383,6 +1640,17 @@ export default function ChairmanPortalApp() {
                     </tbody>
                   </table>
                 </div>
+                <div className="mobile-card-list">
+                  {(handoffsData?.contracts_meta?.contracts || []).map((c: any) => (
+                    <div key={c.contract_id} className="data-card">
+                      <div className="row-head">
+                        <code>{c.contract_id}</code>
+                        <span className="pill pill-blue">{c.from_department} ➔ {c.to_department}</span>
+                      </div>
+                      <div className="muted">{c.no_overlap_rule}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </>
@@ -1391,7 +1659,7 @@ export default function ChairmanPortalApp() {
         {/* TAB 7: KNOWLEDGE & BLUEPRINT CLONING */}
         {tab === "knowledge" && (
           <>
-            <div style={{ marginBottom: 16 }}>
+            <div className="segmented-wrap" style={{ marginBottom: 16 }}>
               <div className="segmented">
                 <button className={`segmented-btn ${knowSubtab === "vision" ? "active" : ""}`} onClick={() => setKnowSubtab("vision")}>Tầm nhìn</button>
                 <button className={`segmented-btn ${knowSubtab === "errors" ? "active" : ""}`} onClick={() => setKnowSubtab("errors")}>Lỗi đã chưng cất</button>
@@ -1816,6 +2084,32 @@ export default function ChairmanPortalApp() {
           </div>
         </div>
       )}
+      {/* FIXED iOS BOTTOM TAB BAR (< 1024px) */}
+      <nav className="mobile-bottom-nav" aria-label="Điều hướng nhanh">
+        <button className={`bottom-tab ${tab === "overview" ? "active" : ""}`} onClick={() => selectTab("overview")}>
+          <LayoutDashboard size={20} />
+          <span>Tổng quan</span>
+        </button>
+        <button className={`bottom-tab ${tab === "work" ? "active" : ""}`} onClick={() => selectTab("work")}>
+          <ClipboardList size={20} />
+          <span>Giao việc</span>
+          {workIssuesCount > 0 && <span className="bottom-tab-count">{workIssuesCount}</span>}
+        </button>
+        <button className={`bottom-tab ${tab === "action" ? "active" : ""}`} onClick={() => selectTab("action")}>
+          <Activity size={20} />
+          <span>Action</span>
+        </button>
+        <button className={`bottom-tab ${tab === "hr" ? "active" : ""}`} onClick={() => selectTab("hr")}>
+          <Users size={20} />
+          <span>Nhân sự</span>
+          {pendingReqs.length > 0 && <span className="bottom-tab-count">{pendingReqs.length}</span>}
+        </button>
+        <button className={`bottom-tab ${["keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+          <Menu size={20} />
+          <span>Thêm</span>
+          {criticalProviders.length > 0 && <span className="bottom-tab-count">{criticalProviders.length}</span>}
+        </button>
+      </nav>
     </div>
   );
 }

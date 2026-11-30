@@ -1,0 +1,27 @@
+import { NextResponse } from "next/server";
+import { checkChairmanPin } from "@/lib/corp-service";
+import { updateAgentTaskAction } from "@/lib/work-service";
+
+export const dynamic = "force-dynamic";
+
+export async function PATCH(req: Request, context: { params: Promise<{ taskId: string }> }) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+
+  try {
+    const { taskId } = await context.params;
+    const body = await req.json();
+    const res = await updateAgentTaskAction(taskId, {
+      action_mode: body.action_mode,
+      status: body.status,
+      progress_pct: body.progress_pct,
+      issue_reason: body.issue_reason,
+      director_action_note: body.director_action_note,
+      new_agent_id: body.new_agent_id,
+      escalate_to: body.escalate_to,
+    });
+    return NextResponse.json({ ok: true, ...res });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
+}
