@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0.0",
+  "rule_hub_folder": "Rule_for_Agents",
+  "enforced_since": "2026-11-30",
+  "issued_by": "Chủ tịch Tony Phạm (NextAI Group OS v5.7)",
+  "applies_to_all_models": [
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "muse",
+    "xai",
+    "qwen",
+    "local"
+  ],
+  "mandatory_pre_execution_files": [
+    "Rule_for_Agents/00_INDEX_READ_FIRST.md",
+    "Rule_for_Agents/01_CORPORATE_HARD_RULES.md",
+    "Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md",
+    "Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md",
+    "Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md",
+    "00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md"
+  ],
+  "file_naming_hard_rule": {
+    "pattern_human": "<TenFileHoacBaoCao>_<TenAgent>_PHONG-<MaHoacTenPhong>_<DD_MM_YYYY>.<ext>",
+    "regex": "^[A-Za-z0-9-]+_[A-Za-z0-9-]+_PHONG-[A-Za-z0-9-]+_(0[1-9]|[12][0-9]|3[01])_(0[1-9]|1[0-2])_[0-9]{4}\\.[A-Za-z0-9]+$",
+    "date_format": "DD_MM_YYYY",
+    "examples": [
+      "BaoCaoKPI_NV-AI-013-ThanhTung_PHONG-MKT_30_11_2026.md",
+      "KeHoachTuan_QuangHuy_PHONG-CEO_30_11_2026.md",
+      "KetQuaTestA50_ThaoNguyen_PHONG-SPCN_30_11_2026.md"
+    ]
+  },
+  "post_task_mandatory_items": [
+    { "key": "log", "label": "Ghi Log thực thi", "target": "00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM/TASK_EXECUTION_LOGS.jsonl" },
+    { "key": "task", "label": "Cập nhật Task & tiến độ", "target": "<PHONG>/YEU-CAU/agent_tasks.json" },
+    { "key": "memory", "label": "Ghi Memory dài hạn", "target": "00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM/CORPORATE_MEMORY.jsonl" },
+    { "key": "error", "label": "Ghi nhận Error (hoặc NONE)", "target": "00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM/TASK_EXECUTION_LOGS.jsonl" },
+    { "key": "distill_error", "label": "Chưng cất lỗi mới (ERR-*)", "target": "00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/errors_registry.json" },
+    { "key": "lesson_learned", "label": "Đúc kết Kinh nghiệm", "target": "00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM/LESSONS_LEARNED.json" }
+  ],
+  "department_rules": [
+    { "department_id": "orch-vp-chu-tich", "code": "VPCT", "name": "VĂN PHÒNG CHỦ TỊCH", "rule_file": "Rule_for_Agents/departments/01_VP_CHU_TICH_RULES.md" },
+    { "department_id": "orch-ban-giam-sat", "code": "BGS", "name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ", "rule_file": "Rule_for_Agents/departments/02_BAN_GIAM_SAT_RULES.md" },
+    { "department_id": "orch-ceo", "code": "CEO", "name": "TỔNG GIÁM ĐỐC (CEO)", "rule_file": "Rule_for_Agents/departments/03_TONG_GIAM_DOC_CEO_RULES.md" },
+    { "department_id": "orch-marketing", "code": "MKT", "name": "PHÒNG MARKETING", "rule_file": "Rule_for_Agents/departments/04_PHONG_MARKETING_RULES.md" },
+    { "department_id": "orch-kinh-doanh", "code": "KD", "name": "PHÒNG KINH DOANH", "rule_file": "Rule_for_Agents/departments/05_PHONG_KINH_DOANH_RULES.md" },
+    { "department_id": "orch-tai-chinh", "code": "TCKT", "name": "PHÒNG TÀI CHÍNH - KẾ TOÁN", "rule_file": "Rule_for_Agents/departments/06_PHONG_TAI_CHINH_RULES.md" },
+    { "department_id": "orch-nhan-su", "code": "NS", "name": "PHÒNG NHÂN SỰ", "rule_file": "Rule_for_Agents/departments/07_PHONG_NHAN_SU_RULES.md" },
+    { "department_id": "orch-san-pham-cong-nghe", "code": "SPCN", "name": "KHỐI SẢN PHẨM & CÔNG NGHỆ", "rule_file": "Rule_for_Agents/departments/08_KHOI_SAN_PHAM_CONG_NGHE_RULES.md" },
+    { "department_id": "orch-van-hanh-ho-tro", "code": "VHHT", "name": "KHỐI VẬN HÀNH & HỖ TRỢ", "rule_file": "Rule_for_Agents/departments/09_KHOI_VAN_HANH_HO_TRO_RULES.md" },
+    { "department_id": "orch-dau-tu-du-an", "code": "DTDA", "name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN", "rule_file": "Rule_for_Agents/departments/10_BAN_DAU_TU_DU_AN_RULES.md" }
+  ]
+}

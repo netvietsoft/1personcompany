@@ -12,6 +12,7 @@ import {
 } from "./corp-service";
 import type { AgentRecord } from "./types";
 import { getModelRoutingConfig } from "./autonomy-service";
+import { recordPostTaskCompliance } from "./rules-service";
 
 export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
 export type AgentTaskStatus =
@@ -1168,6 +1169,34 @@ export async function updateAgentTaskAction(
     action_note: `[${task.task_id}] ${task.title} — ${task.director_action_note || task.issue_reason || `Tiến độ ${task.progress_pct}%`}`,
     actor: mode === "UPDATE_STATUS" ? `${task.agent_display_name} / Phòng ban` : `Giám đốc ${foundDept.name}`,
   });
+
+  // Automatically record 6-item Post-Task Compliance Record (Log, Task, Memory, Error, Distill, Lesson) on completion or error
+  if (
+    task.status === "COMPLETED" ||
+    task.status === "DIRECTOR_RESOLVED" ||
+    isIssueStatus(task.status) ||
+    task.status === "ESCALATED_TO_CEO"
+  ) {
+    try {
+      recordPostTaskCompliance({
+        department_id: foundDept.id,
+        agent: `${task.employee_code}-${task.agent_display_name}`,
+        task_id: task.task_id,
+        status: task.status,
+        summary: `[${prevStatus} -> ${task.status}] ${task.title}`,
+        memory: task.director_action_note || task.issue_reason || `Đầu việc ${task.task_id} đạt ${task.progress_pct}% (${task.schedule_label}).`,
+        error: isIssueStatus(task.status) ? task.issue_reason || task.status : "NONE",
+        lesson_learned:
+          mode === "DIRECTOR_RESOLVE"
+            ? `Giám đốc ${foundDept.name} đã xử lý dứt điểm: ${task.director_action_note}`
+            : isIssueStatus(task.status)
+            ? `Cần rà soát sớm điểm nghẽn để không lặp lỗi ở đầu việc ${task.task_id}.`
+            : `Hoàn tất đầu việc ${task.task_id} đúng hạn (${task.deadline}).`,
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
 
   if (createdEsc) {
     await runPythonCorporateSync(false);

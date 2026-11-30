@@ -1,7 +1,7 @@
-# .cursorrules — Universal Rules for Cursor / Muse / Grok / DeepSeek / ChatGPT / Claude / Gemini Agents
-Always read and follow `AGENTS.md` (single source of truth for NextAI Group OS v5.2).
-1. Multi-model provider registry: `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`.
-2. Shared skills: `.agents/skills/` (including `hr-staffing-requisition/SKILL.md`).
-3. Department isolation: edit ONLY within your department's `owns` scope; coordinate across departments via `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
-4. Staffing protocol (CT-08): when any Department Orchestrator needs more AI agents, title promotion, model reassignment, or transfer, submit an HR Requisition to `TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/YEU-CAU/hr_requisitions.json` (or `POST /api/hr/requisitions`) for HR (`orch-nhan-su`) to issue `NV-AI-*` code, name, job title, 3D desk, and track Action status.
-5. Never repeat distilled errors in `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
+# .cursorrules — Universal Rules for Cursor / Codex / Claude / Gemini / DeepSeek / Muse / Grok / Qwen / Local (NextAI v5.7)
+0. MANDATORY PRE-EXECUTION GATE: Read `Rule_for_Agents/00_INDEX_READ_FIRST.md`, `Rule_for_Agents/01_CORPORATE_HARD_RULES.md`, `Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md`, `Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md`, `Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md`, and your department's rule file in `Rule_for_Agents/departments/` BEFORE executing any task.
+1. HARD FILE NAMING RULE: Every generated report/document MUST follow `<TenFileHoacBaoCao>_<TenAgent>_PHONG-<XXX>_<DD_MM_YYYY>.<ext>` (validate via `python Rule_for_Agents/validators/agent_rule_enforcer.py`).
+2. MANDATORY POST-TASK 6-ITEM RECORD: After completing (or failing) any task, ALWAYS record all 6 items (`Log`, `Task`, `Memory`, `Error`, `Distill Error`, `Lesson Learned`) via `python Rule_for_Agents/validators/agent_rule_enforcer.py record-done` or `POST /api/rules`.
+3. Follow `AGENTS.md`, `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json` (1-CEO Hub / Multi-Model Auto-Fallback), `.agents/skills/`, and `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
+4. Department isolation: edit ONLY within your department's `owns` scope; coordinate via `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
+5. Staffing protocol (CT-08): submit HR Requisitions to `orch-nhan-su` (`POST /api/hr/requisitions`) — never create shadow agents outside HR roster.

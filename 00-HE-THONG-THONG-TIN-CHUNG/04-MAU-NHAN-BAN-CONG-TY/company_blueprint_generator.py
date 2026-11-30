@@ -91,13 +91,15 @@ def generate_company_instance(
         raise ValueError("Thư mục đích không được trùng với thư mục gốc Tập đoàn mẫu.")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy distilled knowledge, shared multi-model skills & corporate tools/portal (excluding heavy build artifacts)
+    # 1. Copy centralized Rule_for_Agents, distilled knowledge, memory/lessons ledger, shared multi-model skills & corporate tools/portal
     copy_pairs = [
+        ("Rule_for_Agents", "Rule_for_Agents"),
         (".agents/skills", ".agents/skills"),
         (".github", ".github"),
         ("00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI", "00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI"),
         ("00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH", "00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH"),
         ("00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY", "00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY"),
+        ("00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM", "00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM"),
         ("00-TAI-NGUYEN-TAP-DOAN", "00-TAI-NGUYEN-TAP-DOAN"),
         ("00-BAO-CAO-CHU-TICH/web-portal", "00-BAO-CAO-CHU-TICH/web-portal"),
     ]

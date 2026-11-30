@@ -1,8 +1,20 @@
 # HIẾN PHÁP TẬP ĐOÀN CÔNG TY MẪU 1 NGƯỜI — `NEXTAI` (`AGENTS.md`)
 
-Phiên bản: **5.5 — Universal Multi-Model, Autonomous Skills/GitHub & MCP/API Corporation OS ("Do Smart Things")**
+Phiên bản: **5.7 — Centralized `Rule_for_Agents`, Multi-Model 1-CEO Hub, Autonomous Skills/GitHub & MCP/API Corporation OS ("Do Smart Things")**
 Tương thích 100% mọi AI Agents & Models: **Anthropic Claude · OpenAI ChatGPT/Codex · Google Gemini/Imagen/Veo 3 · DeepSeek · Muse · Grok · Qwen · Local/Ollama**
 Chủ tịch Tập đoàn: **Tony Phạm (01 người duy nhất điều hành toàn Tập đoàn)**
+
+---
+
+## 0. THƯ MỤC LUẬT CỨNG TẬP TRUNG BẮT BUỘC ĐỌC TRƯỚC (`Rule_for_Agents/`)
+
+Mọi AI Agent (không ngoại lệ bất kỳ model/hãng nào) **BẮT BUỘC PHẢI ĐỌC TRƯỚC KHI LÀM BẤT KỲ VIỆC GÌ**:
+1. **[Rule_for_Agents/00_INDEX_READ_FIRST.md](Rule_for_Agents/00_INDEX_READ_FIRST.md)** — Cổng kiểm tra trước khi chạy & bản đồ luật 10 phòng ban.
+2. **[Rule_for_Agents/01_CORPORATE_HARD_RULES.md](Rule_for_Agents/01_CORPORATE_HARD_RULES.md)** — 10 điều luật cứng toàn Tập đoàn.
+3. **[Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md](Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md)** — **15 việc TUYỆT ĐỐI KHÔNG ĐƯỢC LÀM**.
+4. **[Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md](Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md)** — **Luật cứng đặt tên file/báo cáo sinh ra**: `<TenFileHoacBaoCao>_<TenAgent>_PHONG-<XXX>_<DD_MM_YYYY>.<ext>`.
+5. **[Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md](Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md)** — **Bắt buộc sau khi xong việc phải ghi đủ 6 hạng mục**: `Log` · `Task` · `Memory` · `Error` · `Chưng cất lỗi` · `Kinh nghiệm` (qua `Rule_for_Agents/validators/agent_rule_enforcer.py` hoặc `POST /api/rules`).
+6. **Luật cứng riêng của phòng ban mình** tại `Rule_for_Agents/departments/`.
 
 ---
 

@@ -33,6 +33,7 @@ import {
 import VirtualOffice3D from "./VirtualOffice3D";
 import WorkDelegationPanel from "./WorkDelegationPanel";
 import SmartAutonomyPanel from "./SmartAutonomyPanel";
+import RuleHubPanel from "./RuleHubPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -99,7 +100,7 @@ export default function ChairmanPortalApp() {
 
   // Sub-views
   const [deptSubtab, setDeptSubtab] = useState<"detail" | "intervene" | "handoffs">("detail");
-  const [knowSubtab, setKnowSubtab] = useState<"vision" | "errors" | "playbooks" | "blueprint">("vision");
+  const [knowSubtab, setKnowSubtab] = useState<"rules" | "vision" | "errors" | "playbooks" | "blueprint">("rules");
 
   // Filters
   const [actionDeptFilter, setActionDeptFilter] = useState("");
@@ -644,7 +645,7 @@ export default function ChairmanPortalApp() {
     office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
     hr: { title: "Phòng Nhân sự", sub: "Tiếp nhận phiếu yêu cầu từ các phòng, cấp mã NV, đặt tên, bổ nhiệm chức vụ & điều chuyển" },
     departments: { title: "Phòng ban & Can thiệp", sub: "10 Orchestrators độc lập, liên thông không dẫm chân và điều phối đa kênh" },
-    knowledge: { title: "Tri thức & Nhân bản", sub: "Tầm nhìn, kho lỗi đã chưng cất, quy trình mẫu và khởi tạo công ty 1 người mới" },
+    knowledge: { title: "Luật Cứng, Tri Thức & Nhân Bản", sub: "Thư mục Rule_for_Agents, luật đặt tên file cứng, sổ Log/Memory/Kinh nghiệm, kho lỗi chưng cất & nhân bản công ty" },
   };
 
   const alertCount = criticalProviders.length + warningProviders.length;
@@ -700,7 +701,7 @@ export default function ChairmanPortalApp() {
       </button>
 
       <button className={`nav-btn ${tab === "knowledge" ? "active" : ""}`} onClick={() => selectTab("knowledge")}>
-        <span className="nav-btn-left"><BookOpen size={17} /> Tri thức &amp; Nhân bản</span>
+        <span className="nav-btn-left"><BookOpen size={17} /> Luật &amp; Tri thức</span>
       </button>
     </nav>
   );
@@ -1699,12 +1700,24 @@ export default function ChairmanPortalApp() {
           <>
             <div className="segmented-wrap" style={{ marginBottom: 16 }}>
               <div className="segmented">
+                <button className={`segmented-btn ${knowSubtab === "rules" ? "active" : ""}`} onClick={() => setKnowSubtab("rules")}>Luật cứng (Rule_for_Agents)</button>
                 <button className={`segmented-btn ${knowSubtab === "vision" ? "active" : ""}`} onClick={() => setKnowSubtab("vision")}>Tầm nhìn</button>
                 <button className={`segmented-btn ${knowSubtab === "errors" ? "active" : ""}`} onClick={() => setKnowSubtab("errors")}>Lỗi đã chưng cất</button>
                 <button className={`segmented-btn ${knowSubtab === "playbooks" ? "active" : ""}`} onClick={() => setKnowSubtab("playbooks")}>Quy trình mẫu</button>
                 <button className={`segmented-btn ${knowSubtab === "blueprint" ? "active" : ""}`} onClick={() => setKnowSubtab("blueprint")}>Nhân bản công ty</button>
               </div>
             </div>
+
+            {knowSubtab === "rules" && (
+              <RuleHubPanel
+                departments={departments}
+                onNotify={notify}
+                onKnowledgeReload={async () => {
+                  await loadKnowledge();
+                  await loadAll();
+                }}
+              />
+            )}
 
             {knowSubtab === "vision" && (
               <div className="card"><pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>{knowledgeData?.vision_markdown}</pre></div>

@@ -1,5 +1,6 @@
-# .clinerules — Unified Multi-Model Rules (Google, ChatGPT, Claude, DeepSeek, Muse, Grok, Qwen, Local)
-1. Read `AGENTS.md`, `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`, `00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/company.config.json`, and `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
-2. Shared skills live at `.agents/skills/` for ALL AI models and agent harnesses.
-3. Respect Department Orchestrator `owns` boundaries (`department.manifest.json`).
-4. When any Department Orchestrator needs new AI staff, title promotion, model change, or transfer, submit an HR Requisition to `TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/YEU-CAU/hr_requisitions.json` (or `POST /api/hr/requisitions`) so HR (`orch-nhan-su`) issues the `NV-AI-*` code, name, title, 3D seat, and tracks Action status.
+# .clinerules — Unified Multi-Model Rules (NextAI Group OS v5.7)
+0. MANDATORY BEFORE ANY ACTION: Read `Rule_for_Agents/00_INDEX_READ_FIRST.md`, `Rule_for_Agents/01_CORPORATE_HARD_RULES.md`, `Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md`, `Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md`, `Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md`, and your department's rule file in `Rule_for_Agents/departments/`.
+1. HARD OUTPUT FILENAME RULE: `<TenFileHoacBaoCao>_<TenAgent>_PHONG-<XXX>_<DD_MM_YYYY>.<ext>`.
+2. MANDATORY POST-TASK 6-ITEM RECORD: Always log `Log`, `Task`, `Memory`, `Error`, `Distill Error`, and `Lesson Learned` via `Rule_for_Agents/validators/agent_rule_enforcer.py record-done` or `POST /api/rules`.
+3. Follow `AGENTS.md`, `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`, `.agents/skills/`, and `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
+4. Respect Department Orchestrator `owns` boundaries and send staffing requests through **PHÒNG NHÂN SỰ (`orch-nhan-su`)**.

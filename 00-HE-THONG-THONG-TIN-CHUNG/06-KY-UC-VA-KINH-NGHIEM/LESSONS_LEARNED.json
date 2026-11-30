@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0.0",
+  "lessons": [
+    {
+      "lesson_id": "LSN-001",
+      "timestamp": "2026-11-30 13:11:32",
+      "department_id": "orch-ceo",
+      "department_name": "TỔNG GIÁM ĐỐC (CEO)",
+      "agent": "NV-AI-005-QuangHuy",
+      "task_id": "CEO-T-001",
+      "lesson": "Chuẩn hóa tên file không dấu ngăn cách gạch dưới PHONG-XXX_DD_MM_YYYY giúp kiểm định Regex 100% chính xác trên cả Windows và Linux.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    }
+  ]
+}
