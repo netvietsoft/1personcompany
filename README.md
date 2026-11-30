@@ -1,48 +1,110 @@
-# TẬP ĐOÀN CÔNG TY MẪU 1 NGƯỜI — `NEXTAI` (NextAI Group OS v5.1)
+# NextAI — 1-Person Autonomous Corporation OS (`v5.8`)
 
-> **Chủ tịch Tập đoàn:** Tony Phạm (01 người duy nhất điều hành toàn Tập đoàn)
-> **Mô hình:** **10 Orchestrators độc lập** (gồm **Phòng Nhân sự** riêng quản trị tên, chức vụ, trạng thái Action & bàn 3D của toàn bộ AI Agents — **không giới hạn số lượng**)
-> **Nền tảng Web Portal:** **Node.js + Next.js 15 + TypeScript + MySQL 8.x + Three.js 3D Virtual Office** — sẵn sàng chạy **Cloudflare Tunnel** trỏ domain thật!
+**Hệ điều hành Tập đoàn Công ty Mẫu 1 Người (`1personcompany`)** — Nơi **01 Chủ tịch duy nhất** điều hành toàn bộ tập đoàn gồm **10 Orchestrator phòng ban độc lập**, không giới hạn số lượng AI Agents, phối hợp đa-model linh hoạt (`Claude` · `Codex/GPT` · `Gemini/Imagen` · `Veo 3` · `DeepSeek` · `Grok` · `Local`), kiểm soát bằng **luật cứng `Rule_for_Agents/`**, **Web Portal phong cách Apple (Next.js + MySQL + Văn phòng 3D ảo)** và **Cloudflare Tunnel**.
 
 ---
 
-## 1. Khởi Chạy Nhanh 1-Click Tại Thư Mục Gốc
+## Cài đặt nhanh từ GitHub chỉ bằng `npm`
 
-| Tệp khởi chạy | Chức năng |
-| :--- | :--- |
-| [MO_WEB_PORTAL_CHU_TICH.bat](MO_WEB_PORTAL_CHU_TICH.bat) | Đồng bộ dữ liệu + khởi chạy **Web Portal Next.js Production (`http://127.0.0.1:3000`)** và tự mở trình duyệt. |
-| [BAT_MYSQL_DOCKER.bat](BAT_MYSQL_DOCKER.bat) | Bật **MySQL 8.4 + Adminer (`:8089`)** bằng Docker và tự chạy `npm run db:init` tạo đủ 12 bảng Database `nextai_corp`. |
-| [BAT_CLOUDFLARE_TUNNEL.bat](BAT_CLOUDFLARE_TUNNEL.bat) | Mở **Cloudflare Tunnel** trỏ HTTPS từ Cloudflare xuống Web Portal `:3000` (xem thêm [HUONG_DAN_CLOUDFLARE_TUNNEL.md](00-BAO-CAO-CHU-TICH/web-portal/cloudflare/HUONG_DAN_CLOUDFLARE_TUNNEL.md)). |
-| [CHAY_TOAN_TAP_DOAN.bat](CHAY_TOAN_TAP_DOAN.bat) | Chạy đồng bộ cả 10 Orchestrators, Phòng Marketing 34+ Agents, Kiểm toán Ban Giám sát & Sổ bộ Phòng Nhân sự. |
-| [KHOI_DONG_ORCHESTRATORS.bat](KHOI_DONG_ORCHESTRATORS.bat) | Đăng ký Tập đoàn NextAI vào **Agent Orchestrator (`ao`)** và **Paseo (`paseo`)**. |
+> **Yêu cầu tối thiểu:** [Node.js >= 20](https://nodejs.org/) (đi kèm `npm >= 10`) và `git`. *(Tùy chọn: Python 3 cho script kiểm toán/đồng bộ & Docker cho MySQL 8.4).*
+
+### Cách 1: Clone repo và cài tự động bằng `npm` *(Khuyến nghị — dễ tùy biến & nhân bản công ty)*
+
+```bash
+git clone https://github.com/netvietsoft/1personcompany.git
+cd 1personcompany
+npm install
+npm start
+```
+
+- Lệnh `npm install` ở thư mục gốc sẽ **tự động chạy `postinstall`** (`scripts/setup.mjs`):
+  1. Tạo file cấu hình `00-BAO-CAO-CHU-TICH/web-portal/.env.local` từ `.env.example` (nếu chưa có).
+  2. Cài toàn bộ thư viện của Web Portal (`Next.js`, `React`, `MySQL2`, `Three.js`, `Lucide`).
+  3. Build sẵn bản production `.next`.
+  4. Kiểm toán tuân thủ `Rule_for_Agents/` (nếu máy có Python).
+- Lệnh `npm start` khởi động Web Portal Chủ tịch tại **`http://127.0.0.1:3000`**.
+
+### Cách 2: Cài trực tiếp từ GitHub bằng đúng 1 lệnh `npm` *(không cần tự `git clone`)*
+
+```bash
+npm install -g github:netvietsoft/1personcompany
+1personcompany start
+```
+
+Hoặc dùng alias `nextai`:
+
+```bash
+nextai start
+nextai audit
+```
 
 ---
 
-## 2. Cơ Cấu 10 Orchestrators Độc Lập (Không Dẫm Chân Nhau)
+## Danh sách lệnh `npm` ở thư mục gốc
 
-1. `orch-vp-chu-tich` — `VĂN PHÒNG CHỦ TỊCH` (Trợ lý Chủ tịch, Escalation, Kho tri thức chung)
-2. `orch-ban-giam-sat` — `BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ` (Kiểm toán độc lập 100%, báo thẳng Chủ tịch)
-3. `orch-ceo` — `TỔNG GIÁM ĐỐC (CEO)` (Điều hành chung 7 Khối/Phòng trực thuộc)
-4. `orch-marketing` — `PHÒNG MARKETING` (Hệ 34+ AI Agents Content Factory & 4 kênh MXH)
-5. `orch-kinh-doanh` — `PHÒNG KINH DOANH` (B2B/B2C Sales, Đối tác & Chốt đơn)
-6. `orch-tai-chinh` — `PHÒNG TÀI CHÍNH - KẾ TOÁN` (Ngân sách, Dòng tiền, Đối soát 3 nguồn thu)
-7. **`orch-nhan-su` — `PHÒNG NHÂN SỰ`** (**Kiểm soát nhân sự toàn Tập đoàn, cấp mã NV `NV-AI-*`, đặt tên nhân sự Agent, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng, giám sát mục Action Làm việc/Nghỉ & bố trí Văn phòng 3D ảo**)
-8. `orch-san-pham-cong-nghe` — `KHỐI SẢN PHẨM & CÔNG NGHỆ` (R&D, App Kotlin Compose, Backend TS/Node, Web Game HTML5, AI nội bộ)
-9. `orch-van-hanh-ho-tro` — `KHỐI VẬN HÀNH & HỖ TRỢ` (Triển khai/SOP, CSKH, Pháp chế & SHTT)
-10. `orch-dau-tu-du-an` — `BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN` (Sáng kiến 10x Phoebe, ROI & Nhân bản công ty mẫu)
+| Lệnh | Chức năng |
+| --- | --- |
+| `npm install` | Cài đặt toàn bộ hệ thống & build Web Portal tự động |
+| `npm start` | Khởi động Web Portal Chủ tịch tại `http://127.0.0.1:3000` |
+| `npm run setup` | Cài lại thư viện và ép build mới hoàn toàn Web Portal (`--force`) |
+| `npm run dev` | Chạy Web Portal ở chế độ lập trình (hot-reload) |
+| `npm run build` | Build lại bản production Next.js của Web Portal |
+| `npm run audit:rules` | Chạy kiểm toán tuân thủ luật cứng `Rule_for_Agents/` (Python) |
+| `npm run sync` | Đồng bộ 10 Orchestrators, KPI, sổ bộ Nhân sự & báo cáo (Python) |
+| `npm run db:up` | Khởi chạy MySQL 8.4 + Adminer qua Docker Compose |
+| `npm run db:init` | Khởi tạo schema database MySQL cho Web Portal |
+| `npm run db:sync` | Đồng bộ dữ liệu Tập đoàn lên MySQL |
+| `npm run tunnel` | Mở Cloudflare Quick Tunnel đưa Web Portal ra Internet |
+
+> Trên Windows, vẫn có sẵn các file nhấp đúp nhanh: `MO_WEB_PORTAL_CHU_TICH.bat`, `BAT_MYSQL_DOCKER.bat`, `BAT_CLOUDFLARE_TUNNEL.bat`, `CHAY_TOAN_TAP_DOAN.bat`.
 
 ---
 
-## 3. Web Portal Next.js + MySQL + Action + Văn Phòng 3D Ảo (`00-BAO-CAO-CHU-TICH/web-portal/`)
+## Cấu hình API Key, MySQL & Bảo mật Tunnel (`.env.local`)
 
-* **Database MySQL 12 bảng:** [schema.sql](00-BAO-CAO-CHU-TICH/web-portal/database/schema.sql) (`companies`, `departments`, `agents`, `agent_activity_logs`, `kpis`, `department_reports`, `chairman_reports`, `escalations`, `interventions`, `department_contracts`, `handoffs`, `distilled_errors`, `proven_playbooks`).
-* **9 Không gian điều hành cho Chủ tịch:**
-  1. **👑 Báo Cáo Chủ Tịch** — KPI Tập đoàn, Escalations, Kiểm toán Ban Giám sát, tình trạng MySQL & nút đẩy dữ liệu vào DB.
-  2. **⚡ Action (Làm Việc / Nghỉ)** — Nhìn ngay nhân sự nào đang **Làm việc (`WORKING`)**, **Chờ việc (`IDLE`)**, **Đang nghỉ (`ON_BREAK`)**, **Ngoại tuyến (`OFFLINE`)**, **Tạm dừng (`PAUSED`)** + nút chuyển trạng thái 1-click & nhật ký `agent_activity_logs`.
-  3. **🧊 Văn Phòng 3D Ảo (`Three.js`)** — Không gian 3D tương tác hiển thị 10 khu phòng ban và toàn bộ nhân sự AI ngồi tại bàn với đèn trạng thái sống động; bấm vào từng nhân sự để xem hồ sơ & thao tác ngay.
-  4. **👥 Phòng Nhân Sự** — Tuyển mới nhân sự AI không giới hạn, đặt tên, bổ nhiệm chức vụ, đổi cấp bậc và điều chuyển phòng ban.
-  5. **🏢 10 Phòng / Khối** — Drill-down từ Tập đoàn → Phòng ban → từng AI Agent, KPI, Tài nguyên, Tools, Sản phẩm.
-  6. **🎯 Can Thiệp Đa Kênh** — Bắn lệnh trực tiếp qua Web Local + MySQL, `ao`, `paseo` hoặc Custom CLI.
-  7. **🔗 Liên Thông Liên Phòng** — 8 Hợp đồng (`CT-01`..`CT-08`) & phiếu bàn giao thực tế.
-  8. **🧠 Hệ Thống Thông Tin Chung & Chưng Cất** — Tầm nhìn, Kho Lỗi (`ERR-*`), Kho Quy Trình Mẫu (`PB-*`).
-  9. **🏭 Nhân Bản Công Ty Mẫu** — Sinh công ty 1 người mới từ chuẩn NextAI kèm toàn bộ tri thức đã chưng cất.
+Sau khi chạy `npm install`, mở file `00-BAO-CAO-CHU-TICH/web-portal/.env.local` để điền cấu hình thật (file này nằm trong `.gitignore`, **không bao giờ được commit lên Git**):
+
+```env
+# Chế độ chạy: LIVE (vận hành thật) hoặc DEMO (dữ liệu mẫu thử nghiệm)
+NEXTAI_ENV_MODE=LIVE
+
+# BẮT BUỘC đặt PIN mạnh khi mở ra Internet / Cloudflare Tunnel
+CHAIRMAN_ACCESS_PIN=thay-bang-ma-pin-manh-cua-ban
+
+# Khóa API đa nhà cung cấp AI (chỉ cần điền các hãng bạn sử dụng)
+ANTHROPIC_API_KEY=
+OPENAI_API_KEY=
+GEMINI_API_KEY=
+DEEPSEEK_API_KEY=
+XAI_API_KEY=
+```
+
+- **Bảo vệ truy cập từ xa:** Khi truy cập qua Cloudflare Tunnel hoặc địa chỉ không phải `localhost`, mọi API ghi/điều khiển (`POST`/`PATCH`/`DELETE`) bắt buộc xác thực `CHAIRMAN_ACCESS_PIN` (`401`/`403` nếu thiếu hoặc sai).
+- **Công tắc Dừng khẩn cấp (Kill-Switch):** Có thể kích hoạt ngay trên Web Portal (`/api/system/killswitch`) để đóng băng tức thì mọi hành động ghi/chạy lệnh của hệ thống.
+
+---
+
+## Kiến trúc nổi bật (`v5.8`)
+
+1. **10 Orchestrator phòng ban độc lập — 1 Chủ tịch điều hành:**
+   - Văn phòng Chủ tịch (`VPCT`), Ban Giám sát & Kiểm soát nội bộ (`BGS`), Tổng Giám đốc (`CEO`), Phòng Marketing (`MKT` — hệ 34+ AI Agents Content Factory), Phòng Kinh doanh (`KD`), Phòng Tài chính - Kế toán (`TCKT`), Phòng Nhân sự (`NS`), Khối Sản phẩm & Công nghệ (`SPCN`), Khối Vận hành & Hỗ trợ (`VHHT`), Ban Đầu tư & Phát triển Dự án (`DTDA`).
+   - Liên thông không dẫm chân nhau qua `INTER_DEPARTMENT_CONTRACTS.json`.
+   - Mọi yêu cầu thêm/bổ nhiệm/điều chuyển nhân sự AI đều đi qua **Phòng Nhân sự (`CT-08`)**.
+2. **Đa-Model linh hoạt & 1-CEO Hub (`Do Smart Things`):**
+   - Hỗ trợ 2 chế độ: **1 CEO thống nhất phân công (`SINGLE_CEO_HUB`)** hoặc **Đa-Model tự Fallback (`MULTI_MODEL_AUTO_FALLBACK`)** — ví dụ CEO dùng `claude-opus-4-6`, Code dùng `gpt-5-codex`, Ảnh dùng `gemini-2.5-flash-image`, Video dùng `veo-3.0-generate-preview`.
+   - Khóa an toàn năng lực & kiểm toán độc lập (`BLOCKED_CAPABILITY` nếu thiếu model đúng chuẩn, không ép model text sinh ảnh/video).
+   - Tự tìm kiếm/cài đặt Skills & repo GitHub mở hợp lệ + cắm MCP Server / API / Token theo từng phòng ban.
+3. **Thư mục luật cứng tập trung `Rule_for_Agents/`:**
+   - Áp dụng thống nhất cho mọi AI Agent (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.clinerules`, `.github/copilot-instructions.md`).
+   - 10 điều luật cứng, 15 ranh giới đỏ **TUYỆT ĐỐI KHÔNG LÀM**, luật cứng đặt tên báo cáo `<TenFileHoacBaoCao>_<TenAgent>_PHONG-<XXX>_<DD_MM_YYYY>.<ext>`, và sổ sau công việc đủ **6 hạng mục** (`Log` · `Task` · `Memory` · `Error` · `Chưng cất lỗi` · `Kinh nghiệm`).
+4. **Web Portal Chủ tịch chuẩn Apple (Sáng · Nét · Responsive Mobile + Văn phòng 3D):**
+   - **Phân công 3 tầng:** Chủ tịch ➔ CEO (tiến độ/deadline từng đơn vị) ➔ Phòng ban (việc 1 lần / lặp hàng ngày theo từng Agent, tự báo động lỗi/chậm lên Giám đốc phòng).
+   - **Tài nguyên & Yêu cầu:** Theo dõi tài nguyên đang có, tài nguyên còn lại (RAM/CPU/Ổ đĩa, Quota API, Ngân sách, Tài sản phòng ban) và duyệt phiếu xin cấp thêm tài nguyên.
+   - **Kết quả hoàn thành:** Xem danh sách công việc phòng ban đã xong và đọc trực tiếp nội dung file sản phẩm/báo cáo ngay trên Web Portal.
+   - **Nhân bản công ty 1 người:** Sao chép toàn bộ mô hình, tri thức chưng cất và quy trình sang công ty mới (yêu cầu Escalation `APPROVED` từ Chủ tịch).
+
+---
+
+## Giấy phép
+
+Phát hành theo giấy phép **MIT** — thuộc dự án [netvietsoft/1personcompany](https://github.com/netvietsoft/1personcompany).

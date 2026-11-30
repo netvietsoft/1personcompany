@@ -45,3 +45,5 @@ coverage/
 **/SOURCE/downloads/
 **/NHIEM-VU/downloads/
 frames/
+*.tmp
+00-TAI-NGUYEN-TAP-DOAN/EXTERNAL-REPOS/

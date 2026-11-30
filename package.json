@@ -1,0 +1,45 @@
+{
+  "name": "nextai-1personcompany",
+  "version": "5.8.0",
+  "description": "NextAI 1-Person Autonomous Corporation OS — Multi-Orchestrator (10 Departments), 1-CEO & Multi-Model Routing (Claude/Codex/Gemini/Veo 3), Centralized Rule_for_Agents, MCP/API Connectors, Resources & Deliverables Web Portal (Next.js + MySQL + 3D Office)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/netvietsoft/1personcompany.git"
+  },
+  "homepage": "https://github.com/netvietsoft/1personcompany",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "bin": {
+    "1personcompany": "./scripts/cli.mjs",
+    "nextai": "./scripts/cli.mjs"
+  },
+  "scripts": {
+    "postinstall": "node scripts/setup.mjs --from-postinstall",
+    "setup": "node scripts/setup.mjs --force",
+    "start": "node scripts/start-portal.mjs",
+    "dev": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run dev",
+    "build": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run build",
+    "sync": "python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/corporate_engine.py",
+    "audit:rules": "python Rule_for_Agents/validators/agent_rule_enforcer.py audit",
+    "db:up": "docker compose -f 00-BAO-CAO-CHU-TICH/web-portal/docker-compose.yml up -d mysql adminer",
+    "db:init": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run db:init",
+    "db:sync": "npm --prefix 00-BAO-CAO-CHU-TICH/web-portal run db:sync",
+    "tunnel": "cloudflared tunnel --url http://127.0.0.1:3000"
+  },
+  "keywords": [
+    "1personcompany",
+    "ai-agents",
+    "multi-agent",
+    "orchestrator",
+    "mcp",
+    "nextjs",
+    "claude",
+    "codex",
+    "gemini",
+    "veo3",
+    "nextai"
+  ]
+}

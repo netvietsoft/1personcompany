@@ -94,6 +94,7 @@ def generate_company_instance(
     # 1. Copy centralized Rule_for_Agents, distilled knowledge, memory/lessons ledger, shared multi-model skills & corporate tools/portal
     copy_pairs = [
         ("Rule_for_Agents", "Rule_for_Agents"),
+        ("scripts", "scripts"),
         (".agents/skills", ".agents/skills"),
         (".github", ".github"),
         ("00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI", "00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI"),
@@ -133,7 +134,7 @@ def generate_company_instance(
     vision_path.write_text(
         f"# HỒ SƠ TẦM NHÌN & ĐỊNH HƯỚNG — {company_name}\n\n"
         f"- **Chủ tịch:** {chairman_name}\n"
-        f"- **Nhân bản từ Công ty Mẫu:** NextAI Group OS v5.0 ({plan['generated_at']})\n"
+        f"- **Nhân bản từ Công ty Mẫu:** NextAI Group OS v5.8 ({plan['generated_at']})\n"
         f"- **Mô hình ngành:** {plan['preset_label']}\n"
         f"- **Số Orchestrator phòng ban:** {plan['departments_count']} (Không giới hạn số lượng AI Agents)\n"
         f"- **Tri thức kế thừa:** {plan['inherited_distilled_errors']} lỗi đã chưng cất & {plan['inherited_proven_playbooks']} quy trình chuẩn.\n",
@@ -174,6 +175,9 @@ def generate_company_instance(
 
     # 5. Copy root control files & launcher bats
     for root_file in (
+        "package.json",
+        "README.md",
+        ".gitignore",
         "AGENTS.md",
         "CLAUDE.md",
         "GEMINI.md",
