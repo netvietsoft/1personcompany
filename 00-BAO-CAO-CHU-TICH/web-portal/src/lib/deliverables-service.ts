@@ -1,11 +1,15 @@
 import fs from "fs";
 import path from "path";
-import { getCompanyConfig, getGroupRoot, readJsonSafe } from "./corp-service";
+import { getCompanyConfig, getGroupRoot, readJsonSafe, writeJsonSafe } from "./corp-service";
 import { validateCompliantFileName } from "./rules-service";
 import { getDepartmentTasks, type AgentTask } from "./work-service";
+import { buildReportSeoSlug } from "./seo-routes";
+import { renderOfficeDocsBodyHtml, type OfficeExportInput } from "./office-export";
 
 export interface DeliverableArtifact {
   id: string;
+  seo_slug: string;
+  seo_url: string;
   department_id: string;
   department_name: string;
   department_code: string;
@@ -13,9 +17,15 @@ export interface DeliverableArtifact {
   filename: string;
   relative_path: string;
   size_bytes: number;
+  mtime_ms: number;
   updated_at: string;
   ext: string;
+  is_binary_office: boolean;
   filename_compliant: boolean;
+  is_read: boolean;
+  updated_since_read: boolean;
+  read_at: string | null;
+  dispatch_count: number;
 }
 
 export interface CompletedTaskWithEvidence extends AgentTask {
@@ -24,20 +34,119 @@ export interface CompletedTaskWithEvidence extends AgentTask {
   post_log_memory: string;
   post_log_lesson: string;
   linked_artifact_rel_path: string;
+  linked_artifact_slug: string;
 }
 
-const ALLOWED_PREVIEW_EXTS = new Set([".md", ".json", ".jsonl", ".txt", ".log", ".csv", ".html", ".sql", ".yml", ".yaml"]);
+export interface ReportReadEntry {
+  read_at: string;
+  read_mtime_ms: number;
+  read_by: string;
+}
+
+export interface ReportReadStateFile {
+  updated_at: string;
+  read_map: Record<string, ReportReadEntry>;
+}
+
+export interface ReportDispatchRecord {
+  dispatch_id: string;
+  timestamp: string;
+  relative_path: string;
+  filename: string;
+  seo_url: string;
+  channel: "INTERNAL_DEPARTMENT" | "EMAIL" | "WEBHOOK" | "SHARE_LINK";
+  format: "docx" | "xlsx" | "docs" | "original";
+  recipient: string;
+  note: string;
+  status: "DELIVERED" | "PREPARED_CLIENT" | "FAILED";
+  status_detail: string;
+  actor: string;
+}
+
+const TEXT_PREVIEW_EXTS = new Set([".md", ".json", ".jsonl", ".txt", ".log", ".csv", ".html", ".sql", ".yml", ".yaml"]);
+const BINARY_OFFICE_EXTS = new Set([".docx", ".xlsx", ".doc", ".xls", ".pdf", ".pptx"]);
+const ALL_DELIVERABLE_EXTS = new Set([...TEXT_PREVIEW_EXTS, ...BINARY_OFFICE_EXTS]);
 
 function formatDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+function nowFullStr(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function getReadStatePath(): string {
+  return path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "REPORT_READ_STATE.json");
+}
+
+function getDispatchLogPath(): string {
+  return path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "REPORT_DISPATCH_LOG.json");
+}
+
+export function loadReadState(): ReportReadStateFile {
+  return readJsonSafe<ReportReadStateFile>(getReadStatePath(), {
+    updated_at: "",
+    read_map: {},
+  });
+}
+
+export function loadDispatchHistory(): ReportDispatchRecord[] {
+  const data = readJsonSafe<{ updated_at: string; dispatches: ReportDispatchRecord[] }>(getDispatchLogPath(), {
+    updated_at: "",
+    dispatches: [],
+  });
+  return Array.isArray(data.dispatches) ? data.dispatches : [];
+}
+
+function normalizeRelPath(p: string): string {
+  return (p || "").replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+function resolveSafeDeliverableAbs(relativePath: string): { root: string; abs: string; cleanRel: string; ext: string } {
+  const root = path.resolve(getGroupRoot());
+  const cleanRel = normalizeRelPath(relativePath);
+  if (!cleanRel || cleanRel.includes("..")) {
+    throw new Error("Đường dẫn tệp không hợp lệ.");
+  }
+  const abs = path.resolve(root, cleanRel);
+  if (!abs.startsWith(root + path.sep)) {
+    throw new Error("Truy cập ngoài phạm vi thư mục Tập đoàn bị chặn.");
+  }
+  const base = path.basename(abs).toLowerCase();
+  if (
+    base.startsWith(".env") ||
+    base.includes("secret") ||
+    base.includes("credential") ||
+    abs.includes(`${path.sep}.git${path.sep}`)
+  ) {
+    throw new Error("Không được phép đọc tệp chứa bí mật hệ thống (.env / credentials).");
+  }
+  const ext = path.extname(abs).toLowerCase();
+  if (!ALL_DELIVERABLE_EXTS.has(ext)) {
+    throw new Error(`Định dạng tệp '${ext}' không nằm trong danh sách báo cáo hỗ trợ.`);
+  }
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+    throw new Error(`Không tìm thấy tệp kết quả '${cleanRel}'.`);
+  }
+  return { root, abs, cleanRel: path.relative(root, abs).replace(/\\/g, "/"), ext };
+}
+
 export function getCompletedDeliverablesOverview() {
   const root = getGroupRoot();
   const cfg = getCompanyConfig();
+  const readState = loadReadState();
+  const dispatches = loadDispatchHistory();
 
-  // Read all post-task logs so we can match completed tasks with their 6-item evidence
+  const dispatchCountByRel = new Map<string, number>();
+  for (const d of dispatches) {
+    const key = normalizeRelPath(d.relative_path);
+    dispatchCountByRel.set(key, (dispatchCountByRel.get(key) || 0) + 1);
+  }
+
+  // Read all post-task logs
   const logsPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "06-KY-UC-VA-KINH-NGHIEM", "TASK_EXECUTION_LOGS.jsonl");
   const postLogsByTask = new Map<string, any>();
   const allPostLogs: any[] = [];
@@ -53,13 +162,107 @@ export function getCompletedDeliverablesOverview() {
   }
   allPostLogs.reverse();
 
-  const completedTasks: CompletedTaskWithEvidence[] = [];
   const artifacts: DeliverableArtifact[] = [];
+  const usedSlugs = new Set<string>();
+
+  const allocateSlug = (deptCode: string, folderKind: string, filename: string): string => {
+    const base = buildReportSeoSlug(deptCode, folderKind, filename);
+    if (!usedSlugs.has(base)) {
+      usedSlugs.add(base);
+      return base;
+    }
+    let idx = 2;
+    while (usedSlugs.has(`${base}-${idx}`)) idx++;
+    const unique = `${base}-${idx}`;
+    usedSlugs.add(unique);
+    return unique;
+  };
+
+  const pushArtifact = (
+    deptId: string,
+    deptName: string,
+    deptCode: string,
+    folderKind: DeliverableArtifact["folder_kind"],
+    abs: string,
+    filename: string
+  ) => {
+    const ext = path.extname(filename).toLowerCase();
+    if (!ALL_DELIVERABLE_EXTS.has(ext)) return;
+    // Skip internal portal state ledgers in 00-BAO-CAO-CHU-TICH from user report list
+    if (
+      folderKind === "CHU-TICH" &&
+      (filename === "REPORT_READ_STATE.json" ||
+        filename === "REPORT_DISPATCH_LOG.json" ||
+        filename === "SYSTEM_CONTROL_STATE.json")
+    ) {
+      return;
+    }
+    const st = fs.statSync(abs);
+    const rel = path.relative(root, abs).replace(/\\/g, "/");
+    const fnCheck = validateCompliantFileName(filename);
+    const readEntry = readState.read_map[rel];
+    const hasReadEntry = Boolean(readEntry);
+    const updatedSinceRead = hasReadEntry && st.mtimeMs > (readEntry.read_mtime_ms || 0) + 1500;
+    const isRead = hasReadEntry && !updatedSinceRead;
+    const seoSlug = allocateSlug(deptCode, folderKind, filename);
+
+    artifacts.push({
+      id: `${deptCode}-${folderKind}-${filename}`,
+      seo_slug: seoSlug,
+      seo_url: `/bao-cao/${seoSlug}`,
+      department_id: deptId,
+      department_name: deptName,
+      department_code: deptCode,
+      folder_kind: folderKind,
+      filename,
+      relative_path: rel,
+      size_bytes: st.size,
+      mtime_ms: Math.round(st.mtimeMs),
+      updated_at: formatDate(st.mtime),
+      ext,
+      is_binary_office: BINARY_OFFICE_EXTS.has(ext),
+      filename_compliant: fnCheck.valid,
+      is_read: isRead,
+      updated_since_read: updatedSinceRead,
+      read_at: readEntry?.read_at || null,
+      dispatch_count: dispatchCountByRel.get(rel) || 0,
+    });
+  };
 
   for (const d of cfg.departments_registry || []) {
     const deptDir = path.join(root, d.path);
+    const folders: Array<"BAO-CAO" | "SAN-PHAM" | "PHAN-BIEN"> = ["BAO-CAO", "SAN-PHAM", "PHAN-BIEN"];
+    for (const folder of folders) {
+      const dir = path.join(deptDir, folder);
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        pushArtifact(d.id, d.name, d.code, folder, path.join(dir, entry.name), entry.name);
+      }
+    }
+  }
 
-    // 1. Gather COMPLETED / DIRECTOR_RESOLVED tasks of this department
+  // Chairman executive reports
+  const chDir = path.join(root, "00-BAO-CAO-CHU-TICH");
+  if (fs.existsSync(chDir)) {
+    for (const entry of fs.readdirSync(chDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      pushArtifact("orch-vp-chu-tich", "BÁO CÁO CHỦ TỊCH", "VPCT", "CHU-TICH", path.join(chDir, entry.name), entry.name);
+    }
+  }
+
+  // Sort: Unread first, then hard-rule-compliant, then newest mtime
+  artifacts.sort((a, b) => {
+    if (a.is_read !== b.is_read) return a.is_read ? 1 : -1;
+    if (a.filename_compliant !== b.filename_compliant) return a.filename_compliant ? -1 : 1;
+    return b.mtime_ms - a.mtime_ms;
+  });
+
+  const slugByRel = new Map(artifacts.map((a) => [a.relative_path, a.seo_slug]));
+
+  const completedTasks: CompletedTaskWithEvidence[] = [];
+  for (const d of cfg.departments_registry || []) {
+    const deptDir = path.join(root, d.path);
     try {
       const dt = getDepartmentTasks(d.id);
       for (const t of dt.tasks) {
@@ -75,7 +278,6 @@ export function getCompletedDeliverablesOverview() {
             else if (fs.existsSync(p2)) linkedRel = path.relative(root, p2).replace(/\\/g, "/");
             else if (fs.existsSync(p3)) linkedRel = path.relative(root, p3).replace(/\\/g, "/");
           }
-          // Fallback to department report so Chairman can always inspect the department output
           if (!linkedRel) {
             const repFile = path.join(deptDir, "BAO-CAO", "department_report.json");
             if (fs.existsSync(repFile)) linkedRel = path.relative(root, repFile).replace(/\\/g, "/");
@@ -87,71 +289,15 @@ export function getCompletedDeliverablesOverview() {
             post_log_memory: logRec?.memory || "",
             post_log_lesson: logRec?.lesson_learned || "",
             linked_artifact_rel_path: linkedRel,
+            linked_artifact_slug: slugByRel.get(linkedRel) || "",
           });
         }
       }
     } catch {}
-
-    // 2. Scan real output files in BAO-CAO, SAN-PHAM, PHAN-BIEN
-    const folders: Array<"BAO-CAO" | "SAN-PHAM" | "PHAN-BIEN"> = ["BAO-CAO", "SAN-PHAM", "PHAN-BIEN"];
-    for (const folder of folders) {
-      const dir = path.join(deptDir, folder);
-      if (!fs.existsSync(dir)) continue;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile()) continue;
-        const ext = path.extname(entry.name).toLowerCase();
-        if (!ALLOWED_PREVIEW_EXTS.has(ext)) continue;
-        const abs = path.join(dir, entry.name);
-        const st = fs.statSync(abs);
-        const rel = path.relative(root, abs).replace(/\\/g, "/");
-        const fnCheck = validateCompliantFileName(entry.name);
-        artifacts.push({
-          id: `${d.code}-${folder}-${entry.name}`,
-          department_id: d.id,
-          department_name: d.name,
-          department_code: d.code,
-          folder_kind: folder,
-          filename: entry.name,
-          relative_path: rel,
-          size_bytes: st.size,
-          updated_at: formatDate(st.mtime),
-          ext,
-          filename_compliant: fnCheck.valid,
-        });
-      }
-    }
   }
 
-  // Also include key Chairman executive reports
-  const chDir = path.join(root, "00-BAO-CAO-CHU-TICH");
-  if (fs.existsSync(chDir)) {
-    for (const entry of fs.readdirSync(chDir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      const ext = path.extname(entry.name).toLowerCase();
-      if (!ALLOWED_PREVIEW_EXTS.has(ext)) continue;
-      const abs = path.join(chDir, entry.name);
-      const st = fs.statSync(abs);
-      artifacts.push({
-        id: `CHU-TICH-${entry.name}`,
-        department_id: "orch-vp-chu-tich",
-        department_name: "BÁO CÁO CHỦ TỊCH",
-        department_code: "VPCT",
-        folder_kind: "CHU-TICH",
-        filename: entry.name,
-        relative_path: path.relative(root, abs).replace(/\\/g, "/"),
-        size_bytes: st.size,
-        updated_at: formatDate(st.mtime),
-        ext,
-        filename_compliant: validateCompliantFileName(entry.name).valid,
-      });
-    }
-  }
-
-  // Sort artifacts newest first, prioritizing hard-rule-compliant markdown reports at the top
-  artifacts.sort((a, b) => {
-    if (a.filename_compliant !== b.filename_compliant) return a.filename_compliant ? -1 : 1;
-    return b.updated_at.localeCompare(a.updated_at);
-  });
+  const unreadCount = artifacts.filter((a) => !a.is_read).length;
+  const readCount = artifacts.length - unreadCount;
 
   return {
     summary: {
@@ -159,62 +305,321 @@ export function getCompletedDeliverablesOverview() {
       completed_live_count: completedTasks.filter((t) => t.data_origin === "LIVE").length,
       completed_demo_count: completedTasks.filter((t) => t.data_origin === "DEMO_SEED").length,
       artifacts_total: artifacts.length,
+      unread_count: unreadCount,
+      read_count: readCount,
       post_logs_total: allPostLogs.length,
+      dispatches_total: dispatches.length,
     },
     completed_tasks: completedTasks,
     artifacts,
     post_logs: allPostLogs.slice(0, 40),
+    recent_dispatches: dispatches.slice(0, 25),
   };
 }
 
-export function readDeliverableFileSafely(relativePath: string): {
+export function findDeliverableBySlugOrPath(slugOrPath: string): DeliverableArtifact | null {
+  const ov = getCompletedDeliverablesOverview();
+  const clean = (slugOrPath || "").trim();
+  const norm = normalizeRelPath(clean);
+  return (
+    ov.artifacts.find((a) => a.seo_slug === clean || a.relative_path === norm || a.filename === clean) ||
+    null
+  );
+}
+
+export function markDeliverableReadState(
+  relativePathOrSlug: string,
+  read: boolean,
+  actor = "Chủ tịch Tony Phạm"
+): { relative_path: string; is_read: boolean; read_at: string | null } {
+  const matched = findDeliverableBySlugOrPath(relativePathOrSlug);
+  const rel = matched ? matched.relative_path : resolveSafeDeliverableAbs(relativePathOrSlug).cleanRel;
+  const { abs } = resolveSafeDeliverableAbs(rel);
+  const st = fs.statSync(abs);
+
+  const state = loadReadState();
+  if (read) {
+    const readAt = nowFullStr();
+    state.read_map[rel] = {
+      read_at: readAt,
+      read_mtime_ms: Math.round(st.mtimeMs),
+      read_by: actor,
+    };
+    state.updated_at = readAt;
+    writeJsonSafe(getReadStatePath(), state);
+    return { relative_path: rel, is_read: true, read_at: readAt };
+  } else {
+    delete state.read_map[rel];
+    state.updated_at = nowFullStr();
+    writeJsonSafe(getReadStatePath(), state);
+    return { relative_path: rel, is_read: false, read_at: null };
+  }
+}
+
+export function markAllDeliverablesRead(departmentId = "", actor = "Chủ tịch Tony Phạm"): { marked_count: number } {
+  const ov = getCompletedDeliverablesOverview();
+  const state = loadReadState();
+  const readAt = nowFullStr();
+  let count = 0;
+
+  for (const a of ov.artifacts) {
+    if (departmentId && a.department_id !== departmentId) continue;
+    if (!a.is_read) {
+      state.read_map[a.relative_path] = {
+        read_at: readAt,
+        read_mtime_ms: a.mtime_ms,
+        read_by: actor,
+      };
+      count++;
+    }
+  }
+  state.updated_at = readAt;
+  writeJsonSafe(getReadStatePath(), state);
+  return { marked_count: count };
+}
+
+export function readDeliverableFileSafely(
+  relativePathOrSlug: string,
+  opts?: { autoMarkRead?: boolean; originUrl?: string }
+): {
   filename: string;
   relative_path: string;
+  seo_slug: string;
+  seo_url: string;
+  department_id: string;
+  department_name: string;
+  department_code: string;
+  folder_kind: string;
   ext: string;
+  is_binary_office: boolean;
   size_bytes: number;
   updated_at: string;
   truncated: boolean;
   filename_compliant: boolean;
+  is_read: boolean;
+  read_at: string | null;
   content: string;
+  docs_html: string;
 } {
-  const root = path.resolve(getGroupRoot());
-  const cleanRel = (relativePath || "").replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!cleanRel || cleanRel.includes("..")) {
-    throw new Error("Đường dẫn tệp không hợp lệ.");
-  }
-  const abs = path.resolve(root, cleanRel);
-  if (!abs.startsWith(root + path.sep)) {
-    throw new Error("Truy cập ngoài phạm vi thư mục Tập đoàn bị chặn.");
-  }
-  const base = path.basename(abs).toLowerCase();
-  if (base.startsWith(".env") || base.includes("secret") || base.includes("credential") || abs.includes(`${path.sep}.git${path.sep}`)) {
-    throw new Error("Không được phép đọc tệp chứa bí mật hệ thống (.env / credentials).");
-  }
-  const ext = path.extname(abs).toLowerCase();
-  if (!ALLOWED_PREVIEW_EXTS.has(ext)) {
-    throw new Error(`Định dạng tệp '${ext}' không hỗ trợ xem trực tiếp.`);
-  }
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-    throw new Error(`Không tìm thấy tệp kết quả '${cleanRel}'.`);
+  const matched = findDeliverableBySlugOrPath(relativePathOrSlug);
+  const { abs, cleanRel, ext } = resolveSafeDeliverableAbs(matched ? matched.relative_path : relativePathOrSlug);
+  const st = fs.statSync(abs);
+
+  let isRead = matched?.is_read ?? false;
+  let readAt = matched?.read_at ?? null;
+  if (opts?.autoMarkRead) {
+    const res = markDeliverableReadState(cleanRel, true);
+    isRead = res.is_read;
+    readAt = res.read_at;
   }
 
-  const st = fs.statSync(abs);
-  const MAX_BYTES = 220 * 1024;
-  let content = fs.readFileSync(abs, "utf-8");
+  const isBinaryOffice = BINARY_OFFICE_EXTS.has(ext);
+  let content = "";
   let truncated = false;
-  if (Buffer.byteLength(content, "utf-8") > MAX_BYTES) {
-    content = content.slice(0, MAX_BYTES) + "\n\n... [Nội dung quá dài, đã rút gọn hiển thị ở 220KB] ...";
-    truncated = true;
+  let docsHtml = "";
+
+  if (isBinaryOffice) {
+    content = `Tệp văn phòng định dạng nhị phân (${ext.toUpperCase()} — ${st.size} bytes).\nHãy dùng nút Tải xuống để mở trực tiếp bằng Microsoft Word / Excel / PDF Viewer.`;
+    docsHtml = `<p>Tệp văn phòng nhị phân <strong>${ext.toUpperCase()}</strong> (${st.size} bytes). Bấm <strong>Tải File gốc</strong> để mở trực tiếp bằng ứng dụng văn phòng.</p>`;
+  } else {
+    const MAX_BYTES = 220 * 1024;
+    content = fs.readFileSync(abs, "utf-8");
+    if (Buffer.byteLength(content, "utf-8") > MAX_BYTES) {
+      content = content.slice(0, MAX_BYTES) + "\n\n... [Nội dung quá dài, đã rút gọn hiển thị ở 220KB] ...";
+      truncated = true;
+    }
+    docsHtml = renderOfficeDocsBodyHtml(ext, content);
   }
+
+  const deptCode = matched?.department_code || "VPCT";
+  const folderKind = matched?.folder_kind || "BAO-CAO";
+  const seoSlug = matched?.seo_slug || buildReportSeoSlug(deptCode, folderKind, path.basename(abs));
 
   return {
     filename: path.basename(abs),
-    relative_path: path.relative(root, abs).replace(/\\/g, "/"),
+    relative_path: cleanRel,
+    seo_slug: seoSlug,
+    seo_url: `/bao-cao/${seoSlug}`,
+    department_id: matched?.department_id || "orch-vp-chu-tich",
+    department_name: matched?.department_name || "Tập đoàn NextAI",
+    department_code: deptCode,
+    folder_kind: folderKind,
     ext,
+    is_binary_office: isBinaryOffice,
     size_bytes: st.size,
     updated_at: formatDate(st.mtime),
     truncated,
     filename_compliant: validateCompliantFileName(path.basename(abs)).valid,
+    is_read: isRead,
+    read_at: readAt,
     content,
+    docs_html: docsHtml,
   };
+}
+
+export function buildOfficeExportPayload(relativePathOrSlug: string, originUrl = "http://127.0.0.1:3000"): {
+  input: OfficeExportInput;
+  absPath: string;
+} {
+  const fileData = readDeliverableFileSafely(relativePathOrSlug, { autoMarkRead: false });
+  const { abs } = resolveSafeDeliverableAbs(fileData.relative_path);
+  const baseOrigin = originUrl.replace(/\/+$/, "");
+  return {
+    absPath: abs,
+    input: {
+      filename: fileData.filename,
+      relative_path: fileData.relative_path,
+      department_name: fileData.department_name,
+      department_code: fileData.department_code,
+      folder_kind: fileData.folder_kind,
+      updated_at: fileData.updated_at,
+      size_bytes: fileData.size_bytes,
+      filename_compliant: fileData.filename_compliant,
+      is_read: fileData.is_read,
+      seo_url: `${baseOrigin}${fileData.seo_url}`,
+      ext: fileData.ext,
+      content: fileData.content,
+    },
+  };
+}
+
+export async function dispatchReportDeliverable(params: {
+  slugOrPath: string;
+  channel: "INTERNAL_DEPARTMENT" | "EMAIL" | "WEBHOOK" | "SHARE_LINK";
+  format: "docx" | "xlsx" | "docs" | "original";
+  recipient: string;
+  note?: string;
+  originUrl?: string;
+  actor?: string;
+}): Promise<{
+  record: ReportDispatchRecord;
+  share_url: string;
+  download_url: string;
+  mailto_url?: string;
+}> {
+  const fileData = readDeliverableFileSafely(params.slugOrPath, { autoMarkRead: false });
+  const baseOrigin = (params.originUrl || "http://127.0.0.1:3000").replace(/\/+$/, "");
+  const shareUrl = `${baseOrigin}${fileData.seo_url}`;
+  const downloadUrl = `${baseOrigin}/api/deliverables/export?slug=${encodeURIComponent(fileData.seo_slug)}&format=${encodeURIComponent(params.format)}`;
+  const actor = params.actor || "Chủ tịch Tony Phạm";
+  const note = (params.note || "").trim();
+  const recipient = (params.recipient || "").trim();
+
+  let status: ReportDispatchRecord["status"] = "DELIVERED";
+  let statusDetail = "";
+  let mailtoUrl: string | undefined;
+
+  if (params.channel === "INTERNAL_DEPARTMENT") {
+    const cfg = getCompanyConfig();
+    const targetDept = (cfg.departments_registry || []).find((d: any) => d.id === recipient);
+    if (!targetDept) {
+      throw new Error(`Không tìm thấy phòng ban nhận '${recipient}'.`);
+    }
+    const dirFile = path.join(getGroupRoot(), targetDept.path, "YEU-CAU", "directives.json");
+    const existing = readJsonSafe<any>(dirFile, { department_id: targetDept.id, directives: [] });
+    if (!Array.isArray(existing.directives)) existing.directives = [];
+    existing.directives.unshift({
+      directive_id: `RPT-SHARE-${Date.now()}`,
+      from: actor,
+      type: "REPORT_SHARED",
+      report_filename: fileData.filename,
+      report_slug: fileData.seo_slug,
+      report_format: params.format,
+      share_url: shareUrl,
+      download_url: downloadUrl,
+      message: note || `Chủ tịch gửi báo cáo ${fileData.filename} (${params.format.toUpperCase()}) tới ${targetDept.name}.`,
+      created_at: nowFullStr(),
+      status: "RECEIVED",
+    });
+    writeJsonSafe(dirFile, existing);
+    status = "DELIVERED";
+    statusDetail = `Đã chuyển trực tiếp vào hộp chỉ thị của ${targetDept.name}.`;
+  } else if (params.channel === "WEBHOOK") {
+    if (!/^https?:\/\//i.test(recipient)) {
+      throw new Error("Webhook URL phải bắt đầu bằng http:// hoặc https://");
+    }
+    try {
+      const resp = await fetch(recipient, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "NEXTAI_REPORT_SHARED",
+          filename: fileData.filename,
+          department: fileData.department_name,
+          format: params.format,
+          share_url: shareUrl,
+          download_url: downloadUrl,
+          note,
+          sent_by: actor,
+          sent_at: nowFullStr(),
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        status = "DELIVERED";
+        statusDetail = `Webhook trả về HTTP ${resp.status} thành công.`;
+      } else {
+        status = "FAILED";
+        statusDetail = `Webhook trả về HTTP ${resp.status} (${resp.statusText}).`;
+      }
+    } catch (err: any) {
+      status = "FAILED";
+      statusDetail = `Không kết nối được Webhook: ${err?.message || err}`;
+    }
+  } else if (params.channel === "EMAIL") {
+    if (!recipient || !recipient.includes("@")) {
+      throw new Error("Vui lòng nhập địa chỉ email người nhận hợp lệ.");
+    }
+    const formatLabel = params.format === "docx" ? "Word (.docx)" : params.format === "xlsx" ? "Excel (.xlsx)" : params.format === "docs" ? "Văn phòng Docs (.html)" : "File gốc";
+    const subject = `[NextAI] Báo cáo: ${fileData.filename} (${fileData.department_name})`;
+    const body = [
+      `Kính gửi,`,
+      ``,
+      `${actor} chia sẻ báo cáo từ Tập đoàn NextAI:`,
+      `- Tên báo cáo: ${fileData.filename}`,
+      `- Đơn vị: ${fileData.department_name}`,
+      `- Định dạng đề xuất: ${formatLabel}`,
+      `- Xem trực tuyến (URL SEO): ${shareUrl}`,
+      `- Tải xuống ${formatLabel}: ${downloadUrl}`,
+      note ? `- Ghi chú: ${note}` : "",
+      ``,
+      `Trân trọng,`,
+      `NextAI Group OS`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    mailtoUrl = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    status = "PREPARED_CLIENT";
+    statusDetail = `Đã tạo email sẵn nội dung + link tải ${formatLabel} gửi tới ${recipient} và lưu lịch sử.`;
+  } else {
+    status = "DELIVERED";
+    statusDetail = `Đã tạo link chia sẻ chuẩn SEO (${shareUrl}).`;
+  }
+
+  const record: ReportDispatchRecord = {
+    dispatch_id: `DSP-${Date.now().toString(36).toUpperCase()}`,
+    timestamp: nowFullStr(),
+    relative_path: fileData.relative_path,
+    filename: fileData.filename,
+    seo_url: fileData.seo_url,
+    channel: params.channel,
+    format: params.format,
+    recipient: recipient || "Link chia sẻ",
+    note,
+    status,
+    status_detail: statusDetail,
+    actor,
+  };
+
+  const logFile = readJsonSafe<{ updated_at: string; dispatches: ReportDispatchRecord[] }>(getDispatchLogPath(), {
+    updated_at: "",
+    dispatches: [],
+  });
+  if (!Array.isArray(logFile.dispatches)) logFile.dispatches = [];
+  logFile.dispatches.unshift(record);
+  logFile.dispatches = logFile.dispatches.slice(0, 200);
+  logFile.updated_at = nowFullStr();
+  writeJsonSafe(getDispatchLogPath(), logFile);
+
+  return { record, share_url: shareUrl, download_url: downloadUrl, mailto_url: mailtoUrl };
 }

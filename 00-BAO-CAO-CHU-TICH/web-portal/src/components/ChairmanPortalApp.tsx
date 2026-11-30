@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { ROUTE_BY_TAB, getTabFromPathname, type PortalTabKey } from "@/lib/seo-routes";
 import {
   Activity,
   AlertTriangle,
@@ -51,18 +54,7 @@ import type {
 } from "@/lib/types";
 import type { ProviderHealthReport, ProviderIncident } from "@/lib/provider-health";
 
-type TabKey =
-  | "overview"
-  | "work"
-  | "deliverables"
-  | "resources"
-  | "autonomy"
-  | "keys"
-  | "action"
-  | "office3d"
-  | "hr"
-  | "departments"
-  | "knowledge";
+type TabKey = PortalTabKey;
 
 const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
   WORKING: { label: "Đang làm việc", cls: "pill-ok" },
@@ -84,8 +76,10 @@ const PROVIDER_STATE_META: Record<string, { label: string; cls: string }> = {
   ERROR: { label: "Lỗi kết nối", cls: "pill-danger" },
 };
 
-export default function ChairmanPortalApp() {
-  const [tab, setTab] = useState<TabKey>("overview");
+export default function ChairmanPortalApp({ initialTab = "overview" }: { initialTab?: TabKey } = {}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [tab, setTab] = useState<TabKey>(initialTab);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -96,6 +90,20 @@ export default function ChairmanPortalApp() {
     reason: "",
   });
   const [pendingResReqs, setPendingResReqs] = useState(0);
+  const [unreadReportsCount, setUnreadReportsCount] = useState(0);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (pathname) {
+      const fromPath = getTabFromPathname(pathname);
+      if (pathname !== "/" || fromPath === "overview") {
+        setTab(fromPath);
+      }
+    }
+  }, [pathname]);
   const [execRep, setExecRep] = useState<any>(null);
   const [presets, setPresets] = useState<Record<string, any>>({});
   const [allAgents, setAllAgents] = useState<AgentRecord[]>([]);
@@ -237,12 +245,13 @@ export default function ChairmanPortalApp() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes, provRes, reqRes, resRes] = await Promise.all([
+      const [ovRes, actRes, provRes, reqRes, resRes, delivRes] = await Promise.all([
         fetch("/api/overview").then((r) => r.json()),
         fetch("/api/action").then((r) => r.json()),
         fetch("/api/providers").then((r) => r.json()),
         fetch("/api/hr/requisitions").then((r) => r.json()),
         fetch("/api/resources").then((r) => r.json()),
+        fetch("/api/deliverables").then((r) => r.json()),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
@@ -261,6 +270,7 @@ export default function ChairmanPortalApp() {
       if (provRes.ok) setProviders(provRes.providers || []);
       if (reqRes.ok) setRequisitions(reqRes.requisitions || []);
       if (resRes.ok) setPendingResReqs(resRes.summary?.pending_requests_count ?? 0);
+      if (delivRes.ok) setUnreadReportsCount(delivRes.summary?.unread_count ?? 0);
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -634,16 +644,20 @@ export default function ChairmanPortalApp() {
     }
   };
 
-  const jumpIntervene = (deptId: string, agentId = "") => {
-    setIvDept(deptId);
-    setIvAgent(agentId);
-    setTab("departments");
-    setDeptSubtab("intervene");
-  };
-
   const selectTab = (next: TabKey) => {
     setTab(next);
     setMobileDrawerOpen(false);
+    const targetHref = ROUTE_BY_TAB[next]?.href;
+    if (targetHref && pathname !== targetHref) {
+      router.push(targetHref);
+    }
+  };
+
+  const jumpIntervene = (deptId: string, agentId = "") => {
+    setIvDept(deptId);
+    setIvAgent(agentId);
+    setDeptSubtab("intervene");
+    selectTab("departments");
   };
 
   const jumpToWork = (subView: "ceo" | "dept" = "ceo", deptId = "orch-marketing") => {
@@ -660,7 +674,7 @@ export default function ChairmanPortalApp() {
   const openProviderFixById = (providerId: string) => {
     const found = (providerHealth?.providers || []).find((p) => p.provider_id === providerId);
     if (found) setKeyFixProvider(found);
-    else setTab("keys");
+    else selectTab("keys");
   };
 
   // Filtered lists
@@ -705,39 +719,70 @@ export default function ChairmanPortalApp() {
   const workIssuesCount = workSummary?.active_issues_count ?? 0;
 
   const renderNavItems = () => (
-    <nav className="nav-menu">
-      <button className={`nav-btn ${tab === "overview" ? "active" : ""}`} onClick={() => selectTab("overview")}>
+    <nav className="nav-menu" aria-label="Điều hướng Tập đoàn NextAI">
+      <Link
+        href={ROUTE_BY_TAB.overview.href}
+        className={`nav-btn ${tab === "overview" ? "active" : ""}`}
+        aria-current={tab === "overview" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><LayoutDashboard size={17} /> Tổng quan</span>
         {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "work" ? "active" : ""}`} onClick={() => selectTab("work")}>
+      <Link
+        href={ROUTE_BY_TAB.work.href}
+        className={`nav-btn ${tab === "work" ? "active" : ""}`}
+        aria-current={tab === "work" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left">
           <ClipboardList size={17} /> Giao việc &amp; Tiến độ
         </span>
         {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "deliverables" ? "active" : ""}`} onClick={() => selectTab("deliverables")}>
+      <Link
+        href={ROUTE_BY_TAB.deliverables.href}
+        className={`nav-btn ${tab === "deliverables" ? "active" : ""}`}
+        aria-current={tab === "deliverables" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left">
           <FileCheck2 size={17} /> Kết quả hoàn thành
         </span>
-      </button>
+        {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount} mới</span>}
+      </Link>
 
-      <button className={`nav-btn ${tab === "resources" ? "active" : ""}`} onClick={() => selectTab("resources")}>
+      <Link
+        href={ROUTE_BY_TAB.resources.href}
+        className={`nav-btn ${tab === "resources" ? "active" : ""}`}
+        aria-current={tab === "resources" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left">
           <HardDrive size={17} /> Tài nguyên &amp; Yêu cầu
         </span>
         {pendingResReqs > 0 && <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>}
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "autonomy" ? "active" : ""}`} onClick={() => selectTab("autonomy")}>
+      <Link
+        href={ROUTE_BY_TAB.autonomy.href}
+        className={`nav-btn ${tab === "autonomy" ? "active" : ""}`}
+        aria-current={tab === "autonomy" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left">
           <Cpu size={17} /> Đa Model · MCP · Skills
         </span>
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "keys" ? "active" : ""}`} onClick={() => selectTab("keys")}>
+      <Link
+        href={ROUTE_BY_TAB.keys.href}
+        className={`nav-btn ${tab === "keys" ? "active" : ""}`}
+        aria-current={tab === "keys" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left">
           <KeyRound size={17} /> AI Keys &amp; Sự cố
         </span>
@@ -746,29 +791,54 @@ export default function ChairmanPortalApp() {
         ) : warningProviders.length > 0 ? (
           <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
         ) : null}
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "action" ? "active" : ""}`} onClick={() => selectTab("action")}>
+      <Link
+        href={ROUTE_BY_TAB.action.href}
+        className={`nav-btn ${tab === "action" ? "active" : ""}`}
+        aria-current={tab === "action" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><Activity size={17} /> Hoạt động (Action)</span>
         <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "office3d" ? "active" : ""}`} onClick={() => selectTab("office3d")}>
+      <Link
+        href={ROUTE_BY_TAB.office3d.href}
+        className={`nav-btn ${tab === "office3d" ? "active" : ""}`}
+        aria-current={tab === "office3d" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><Box size={17} /> Văn phòng 3D</span>
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => selectTab("hr")}>
+      <Link
+        href={ROUTE_BY_TAB.hr.href}
+        className={`nav-btn ${tab === "hr" ? "active" : ""}`}
+        aria-current={tab === "hr" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><Users size={17} /> Phòng Nhân sự</span>
         {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length} phiếu</span>}
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "departments" ? "active" : ""}`} onClick={() => selectTab("departments")}>
+      <Link
+        href={ROUTE_BY_TAB.departments.href}
+        className={`nav-btn ${tab === "departments" ? "active" : ""}`}
+        aria-current={tab === "departments" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><Building2 size={17} /> Phòng ban &amp; Can thiệp</span>
-      </button>
+      </Link>
 
-      <button className={`nav-btn ${tab === "knowledge" ? "active" : ""}`} onClick={() => selectTab("knowledge")}>
+      <Link
+        href={ROUTE_BY_TAB.knowledge.href}
+        className={`nav-btn ${tab === "knowledge" ? "active" : ""}`}
+        aria-current={tab === "knowledge" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
         <span className="nav-btn-left"><BookOpen size={17} /> Luật &amp; Tri thức</span>
-      </button>
+      </Link>
     </nav>
   );
 
@@ -934,7 +1004,7 @@ export default function ChairmanPortalApp() {
                 </div>
               </div>
             </div>
-            <button className="btn btn-secondary btn-sm" onClick={() => setTab("keys")}>
+            <button className="btn btn-secondary btn-sm" onClick={() => selectTab("keys")}>
               <KeyRound size={14} /> Cấu hình AI Keys
             </button>
           </div>
@@ -1154,7 +1224,7 @@ export default function ChairmanPortalApp() {
 
         {/* TAB 1D: COMPLETED DEPARTMENT TASKS & DIRECT RESULT VIEWER */}
         {tab === "deliverables" && (
-          <DeliverablesPanel departments={departments} onNotify={notify} />
+          <DeliverablesPanel departments={departments} onNotify={notify} onDataChanged={loadAll} />
         )}
 
         {/* TAB 1E: CORPORATE RESOURCES (AVAILABLE / REMAINING / RESOURCE REQUESTS) */}
@@ -2253,30 +2323,32 @@ export default function ChairmanPortalApp() {
           </div>
         </div>
       )}
-      {/* FIXED iOS BOTTOM TAB BAR (< 1024px) */}
+      {/* FIXED iOS BOTTOM TAB BAR (< 1024px) WITH SEO SLUG LINKS */}
       <nav className="mobile-bottom-nav" aria-label="Điều hướng nhanh">
-        <button className={`bottom-tab ${tab === "overview" ? "active" : ""}`} onClick={() => selectTab("overview")}>
+        <Link href={ROUTE_BY_TAB.overview.href} className={`bottom-tab ${tab === "overview" ? "active" : ""}`}>
           <LayoutDashboard size={20} />
           <span>Tổng quan</span>
-        </button>
-        <button className={`bottom-tab ${tab === "work" ? "active" : ""}`} onClick={() => selectTab("work")}>
+        </Link>
+        <Link href={ROUTE_BY_TAB.work.href} className={`bottom-tab ${tab === "work" ? "active" : ""}`}>
           <ClipboardList size={20} />
           <span>Giao việc</span>
           {workIssuesCount > 0 && <span className="bottom-tab-count">{workIssuesCount}</span>}
-        </button>
-        <button className={`bottom-tab ${tab === "action" ? "active" : ""}`} onClick={() => selectTab("action")}>
+        </Link>
+        <Link href={ROUTE_BY_TAB.deliverables.href} className={`bottom-tab ${tab === "deliverables" ? "active" : ""}`}>
+          <FileCheck2 size={20} />
+          <span>Báo cáo</span>
+          {unreadReportsCount > 0 && <span className="bottom-tab-count">{unreadReportsCount}</span>}
+        </Link>
+        <Link href={ROUTE_BY_TAB.action.href} className={`bottom-tab ${tab === "action" ? "active" : ""}`}>
           <Activity size={20} />
           <span>Action</span>
-        </button>
-        <button className={`bottom-tab ${tab === "hr" ? "active" : ""}`} onClick={() => selectTab("hr")}>
-          <Users size={20} />
-          <span>Nhân sự</span>
-          {pendingReqs.length > 0 && <span className="bottom-tab-count">{pendingReqs.length}</span>}
-        </button>
-        <button className={`bottom-tab ${["deliverables", "resources", "autonomy", "keys", "office3d", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+        </Link>
+        <button className={`bottom-tab ${["resources", "autonomy", "keys", "office3d", "hr", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
           <Menu size={20} />
           <span>Thêm</span>
-          {criticalProviders.length > 0 && <span className="bottom-tab-count">{criticalProviders.length}</span>}
+          {(criticalProviders.length > 0 || pendingReqs.length > 0) && (
+            <span className="bottom-tab-count">{criticalProviders.length || pendingReqs.length}</span>
+          )}
         </button>
       </nav>
     </div>

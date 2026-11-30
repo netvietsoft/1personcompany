@@ -173,6 +173,7 @@ a:focus-visible {
   font-weight: 600;
   font-size: 0.89rem;
   text-align: left;
+  text-decoration: none;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -1451,6 +1452,7 @@ textarea:focus {
     font-weight: 600;
     cursor: pointer;
     min-height: 46px;
+    text-decoration: none;
   }
 
   .bottom-tab.active {
@@ -1683,6 +1685,96 @@ textarea:focus {
     bottom: 78px;
     max-width: none;
   }
+}
+
+/* Office Docs Paper Reader Styling */
+.office-docs-paper {
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 22px 24px;
+  color: #09090b;
+  font-size: 0.92rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.office-docs-paper h1 {
+  font-size: 1.32rem;
+  margin: 0 0 12px;
+  color: #09090b;
+}
+
+.office-docs-paper h2 {
+  font-size: 1.08rem;
+  margin: 20px 0 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--accent-blue);
+}
+
+.office-docs-paper h3 {
+  font-size: 0.96rem;
+  margin: 14px 0 6px;
+  color: #09090b;
+}
+
+.office-docs-paper p {
+  margin: 8px 0;
+}
+
+.office-docs-paper ul {
+  margin: 8px 0 12px 20px;
+  padding: 0;
+}
+
+.office-docs-paper li {
+  margin: 4px 0;
+}
+
+.office-docs-paper table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 0.84rem;
+}
+
+.office-docs-paper th,
+.office-docs-paper td {
+  border: 1px solid var(--border-hairline);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.office-docs-paper th {
+  background: #f4f6f9;
+  font-weight: 700;
+  color: #09090b;
+}
+
+.office-docs-paper pre {
+  background: #f8fafc;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.report-row-unread {
+  background: #f8fbff;
+}
+
+.unread-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-blue);
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
