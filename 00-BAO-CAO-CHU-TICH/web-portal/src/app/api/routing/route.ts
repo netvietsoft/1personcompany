@@ -3,6 +3,7 @@ import { checkChairmanPin, runPythonCorporateSync, syncAllToMySql } from "@/lib/
 import {
   getModelRoutingConfig,
   updateCapabilityRoute,
+  updateCeoDispatchPolicy,
   updateDepartmentModelProfile,
 } from "@/lib/autonomy-service";
 
@@ -10,7 +11,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    return NextResponse.json({ ok: true, ...getModelRoutingConfig() });
+    const config = await getModelRoutingConfig();
+    return NextResponse.json({ ok: true, ...config });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
@@ -23,6 +25,18 @@ export async function PATCH(req: Request) {
   try {
     const body = await req.json();
     const kind = body.kind || "department";
+
+    if (kind === "ceo_policy") {
+      updateCeoDispatchPolicy({
+        mode: body.mode,
+        ceo_master_provider: body.ceo_master_provider,
+        ceo_master_model: body.ceo_master_model,
+        auto_fallback_to_ceo_when_missing: body.auto_fallback_to_ceo_when_missing,
+        auto_cascade_to_department_agents: body.auto_cascade_to_department_agents,
+      });
+      const updatedConfig = await getModelRoutingConfig();
+      return NextResponse.json({ ok: true, ...updatedConfig });
+    }
 
     if (kind === "capability") {
       if (!body.capability_id || !body.primary_provider || !body.primary_model) {

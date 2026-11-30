@@ -7,6 +7,26 @@ import {
   readJsonSafe,
   writeJsonSafe,
 } from "./corp-service";
+import { inspectAllProvidersHealth } from "./provider-health";
+
+export type CeoDispatchMode = "SINGLE_CEO_HUB" | "MULTI_MODEL_AUTO_FALLBACK";
+
+export interface CeoDispatchPolicy {
+  mode: CeoDispatchMode;
+  ceo_master_provider: string;
+  ceo_master_model: string;
+  auto_fallback_to_ceo_when_missing: boolean;
+  auto_cascade_to_department_agents: boolean;
+  description?: string;
+}
+
+export interface EffectiveModelResolution {
+  configured: string;
+  effective_provider: string;
+  effective_model: string;
+  runtime_mode: "SINGLE_CEO_HUB" | "SPECIALIST_ACTIVE" | "AUTO_FALLBACK_BACKUP" | "AUTO_FALLBACK_CEO";
+  runtime_note: string;
+}
 
 export interface CapabilityRoute {
   capability_id: string;
@@ -104,27 +124,200 @@ function getAutonomyRegistryPath(): string {
    1. FLEXIBLE MULTI-MODEL ROUTING (PER CAPABILITY & PER DEPARTMENT)
    ============================================================================ */
 
-export function getModelRoutingConfig(): {
+export function getCeoDispatchPolicy(): CeoDispatchPolicy {
+  const reg = readJsonSafe<any>(getProvidersRegistryPath(), {});
+  const raw = reg.ceo_dispatch_policy || {};
+  return {
+    mode: raw.mode === "SINGLE_CEO_HUB" ? "SINGLE_CEO_HUB" : "MULTI_MODEL_AUTO_FALLBACK",
+    ceo_master_provider: raw.ceo_master_provider || "anthropic",
+    ceo_master_model: raw.ceo_master_model || "claude-opus-4-6",
+    auto_fallback_to_ceo_when_missing: raw.auto_fallback_to_ceo_when_missing !== false,
+    auto_cascade_to_department_agents: raw.auto_cascade_to_department_agents !== false,
+    description:
+      raw.description ||
+      "Cho phép chạy chỉ bằng 1 CEO gọi phân công hoặc chạy đa model theo Setting và tự động lùi về CEO khi chưa đủ model.",
+  };
+}
+
+export function updateCeoDispatchPolicy(payload: Partial<CeoDispatchPolicy>): CeoDispatchPolicy {
+  const p = getProvidersRegistryPath();
+  const reg = readJsonSafe<any>(p, {});
+  const current = getCeoDispatchPolicy();
+  const next: CeoDispatchPolicy = {
+    mode: payload.mode === "SINGLE_CEO_HUB" ? "SINGLE_CEO_HUB" : payload.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "MULTI_MODEL_AUTO_FALLBACK" : current.mode,
+    ceo_master_provider: payload.ceo_master_provider || current.ceo_master_provider,
+    ceo_master_model: payload.ceo_master_model || current.ceo_master_model,
+    auto_fallback_to_ceo_when_missing:
+      payload.auto_fallback_to_ceo_when_missing !== undefined
+        ? Boolean(payload.auto_fallback_to_ceo_when_missing)
+        : current.auto_fallback_to_ceo_when_missing,
+    auto_cascade_to_department_agents:
+      payload.auto_cascade_to_department_agents !== undefined
+        ? Boolean(payload.auto_cascade_to_department_agents)
+        : current.auto_cascade_to_department_agents,
+    description: current.description,
+  };
+  reg.ceo_dispatch_policy = next;
+  // Also keep orch-ceo profile aligned with CEO Master Model
+  reg.department_model_profiles = reg.department_model_profiles || {};
+  reg.department_model_profiles["orch-ceo"] = {
+    ...(reg.department_model_profiles["orch-ceo"] || {
+      fallback_provider: "openai",
+      fallback_model: "gpt-5",
+      task_overrides: {},
+      notes: "",
+    }),
+    primary_provider: next.ceo_master_provider,
+    primary_model: next.ceo_master_model,
+  };
+  writeJsonSafe(p, reg);
+  return next;
+}
+
+function resolveEffectiveModel(
+  primaryProvider: string,
+  primaryModel: string,
+  fallbackProvider: string,
+  fallbackModel: string,
+  policy: CeoDispatchPolicy,
+  healthySet: Set<string>,
+  bestHealthyCeo: { provider: string; model: string }
+): EffectiveModelResolution {
+  const configured = `${primaryProvider}/${primaryModel}`;
+
+  if (policy.mode === "SINGLE_CEO_HUB") {
+    return {
+      configured,
+      effective_provider: bestHealthyCeo.provider,
+      effective_model: bestHealthyCeo.model,
+      runtime_mode: "SINGLE_CEO_HUB",
+      runtime_note: `1-CEO điều phối tập trung (${bestHealthyCeo.provider}/${bestHealthyCeo.model})`,
+    };
+  }
+
+  if (healthySet.has(primaryProvider)) {
+    return {
+      configured,
+      effective_provider: primaryProvider,
+      effective_model: primaryModel,
+      runtime_mode: "SPECIALIST_ACTIVE",
+      runtime_note: "Đang sẵn sàng chạy đúng model chuyên biệt",
+    };
+  }
+
+  if (fallbackProvider && healthySet.has(fallbackProvider)) {
+    return {
+      configured,
+      effective_provider: fallbackProvider,
+      effective_model: fallbackModel,
+      runtime_mode: "AUTO_FALLBACK_BACKUP",
+      runtime_note: `Chưa đủ Key cho ${primaryProvider} — tự chuyển dự phòng ${fallbackProvider}/${fallbackModel}`,
+    };
+  }
+
+  if (policy.auto_fallback_to_ceo_when_missing) {
+    return {
+      configured,
+      effective_provider: bestHealthyCeo.provider,
+      effective_model: bestHealthyCeo.model,
+      runtime_mode: "AUTO_FALLBACK_CEO",
+      runtime_note: `Chưa đủ Key cho ${primaryProvider} — CEO tự thế thân phân công (${bestHealthyCeo.provider}/${bestHealthyCeo.model})`,
+    };
+  }
+
+  return {
+    configured,
+    effective_provider: primaryProvider,
+    effective_model: primaryModel,
+    runtime_mode: "AUTO_FALLBACK_CEO",
+    runtime_note: `Đang chờ nạp API Key cho ${primaryProvider}`,
+  };
+}
+
+export async function getModelRoutingConfig(): Promise<{
   providers: any[];
-  capability_routing: CapabilityRoute[];
-  department_model_profiles: Record<string, DepartmentModelProfile>;
+  ceo_dispatch_policy: CeoDispatchPolicy;
+  healthy_providers: Array<{ id: string; name: string; default_model: string }>;
+  effective_ceo_brain: { provider: string; model: string; is_configured_ceo_healthy: boolean };
+  capability_routing: Array<CapabilityRoute & { resolution: EffectiveModelResolution }>;
+  department_model_profiles: Record<string, DepartmentModelProfile & { resolution: EffectiveModelResolution }>;
   departments: Array<{ id: string; name: string; code: string }>;
-} {
+}> {
   const reg = readJsonSafe<any>(getProvidersRegistryPath(), {
     providers: [],
     capability_routing: [],
     department_model_profiles: {},
   });
+  const policy = getCeoDispatchPolicy();
+  const health = await inspectAllProvidersHealth();
+  const healthySet = new Set(
+    (health.providers || []).filter((p) => p.status === "HEALTHY").map((p) => p.provider_id)
+  );
+  const providersList: any[] = reg.providers || [];
+  const healthyProviders = providersList
+    .filter((p) => healthySet.has(p.id))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      default_model: p.models?.[0]?.id || "",
+    }));
+
+  const ceoConfiguredHealthy = healthySet.has(policy.ceo_master_provider);
+  const nonLocalHealthy = healthyProviders.find((p) => p.id !== "local");
+  const bestHealthyCeo = ceoConfiguredHealthy
+    ? { provider: policy.ceo_master_provider, model: policy.ceo_master_model }
+    : nonLocalHealthy
+    ? { provider: nonLocalHealthy.id, model: nonLocalHealthy.default_model }
+    : { provider: policy.ceo_master_provider, model: policy.ceo_master_model };
+
+  const capability_routing = (reg.capability_routing || []).map((r: CapabilityRoute) => ({
+    ...r,
+    resolution: resolveEffectiveModel(
+      r.primary_provider,
+      r.primary_model,
+      r.fallback_provider,
+      r.fallback_model,
+      policy,
+      healthySet,
+      bestHealthyCeo
+    ),
+  }));
+
+  const rawProfiles: Record<string, DepartmentModelProfile> = reg.department_model_profiles || {};
+  const department_model_profiles: Record<string, DepartmentModelProfile & { resolution: EffectiveModelResolution }> = {};
+  for (const [deptId, prof] of Object.entries(rawProfiles)) {
+    department_model_profiles[deptId] = {
+      ...prof,
+      resolution: resolveEffectiveModel(
+        prof.primary_provider,
+        prof.primary_model,
+        prof.fallback_provider,
+        prof.fallback_model,
+        policy,
+        healthySet,
+        bestHealthyCeo
+      ),
+    };
+  }
+
   const cfg = getCompanyConfig();
   const departments = (cfg.departments_registry || []).map((d: any) => ({
     id: d.id,
     name: d.name,
     code: d.code,
   }));
+
   return {
-    providers: reg.providers || [],
-    capability_routing: reg.capability_routing || [],
-    department_model_profiles: reg.department_model_profiles || {},
+    providers: providersList,
+    ceo_dispatch_policy: policy,
+    healthy_providers: healthyProviders,
+    effective_ceo_brain: {
+      provider: bestHealthyCeo.provider,
+      model: bestHealthyCeo.model,
+      is_configured_ceo_healthy: ceoConfiguredHealthy,
+    },
+    capability_routing,
+    department_model_profiles,
     departments,
   };
 }

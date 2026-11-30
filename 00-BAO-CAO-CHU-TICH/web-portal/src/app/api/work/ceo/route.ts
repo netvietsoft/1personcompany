@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin } from "@/lib/corp-service";
+import { getModelRoutingConfig } from "@/lib/autonomy-service";
 import {
+  ceoCascadeAssignmentToAgents,
   createCeoAssignment,
   createChairmanRequest,
   getAllIssuesAcrossCorporation,
@@ -14,12 +16,16 @@ export async function GET() {
   try {
     const board = getCeoWorkBoard();
     const allIssues = getAllIssuesAcrossCorporation();
+    const routing = await getModelRoutingConfig();
     return NextResponse.json({
       ok: true,
       chairman_requests: board.chairman_requests,
       ceo_assignments: board.ceo_assignments,
       all_issues_summary: board.all_issues_summary,
       all_issues: allIssues,
+      ceo_dispatch_policy: routing.ceo_dispatch_policy,
+      effective_ceo_brain: routing.effective_ceo_brain,
+      healthy_providers: routing.healthy_providers,
     });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
@@ -44,6 +50,7 @@ export async function POST(req: Request) {
         priority: body.priority,
         deadline: body.deadline,
         auto_assign_departments: Array.isArray(body.auto_assign_departments) ? body.auto_assign_departments : [],
+        auto_cascade_to_agents: body.auto_cascade_to_agents,
       });
       return NextResponse.json({ ok: true, ...created });
     }
@@ -61,6 +68,14 @@ export async function POST(req: Request) {
         deadline: body.deadline,
       });
       return NextResponse.json({ ok: true, assignment: created });
+    }
+
+    if (kind === "ceo_cascade_to_agents") {
+      if (!body.assignment_id) {
+        return NextResponse.json({ ok: false, error: "Thiếu assignment_id." }, { status: 400 });
+      }
+      const cascaded = await ceoCascadeAssignmentToAgents(String(body.assignment_id));
+      return NextResponse.json({ ok: true, ...cascaded });
     }
 
     return NextResponse.json({ ok: false, error: `Loại yêu cầu '${kind}' không hợp lệ.` }, { status: 400 });

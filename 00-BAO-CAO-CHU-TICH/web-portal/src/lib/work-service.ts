@@ -11,6 +11,7 @@ import {
   writeJsonSafe,
 } from "./corp-service";
 import type { AgentRecord } from "./types";
+import { getModelRoutingConfig } from "./autonomy-service";
 
 export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
 export type AgentTaskStatus =
@@ -681,7 +682,13 @@ export async function createChairmanRequest(payload: {
   priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   deadline?: string;
   auto_assign_departments?: string[];
-}): Promise<{ request: ChairmanRequest; assignments_created: CeoAssignment[] }> {
+  auto_cascade_to_agents?: boolean;
+}): Promise<{
+  request: ChairmanRequest;
+  assignments_created: CeoAssignment[];
+  agent_tasks_dispatched: AgentTask[];
+  dispatch_summary: string;
+}> {
   seedDefaultWorkIfMissing();
   const ceoPath = getCeoBoardPath();
   const board = readJsonSafe<CeoBoardStore>(ceoPath, {
@@ -704,14 +711,33 @@ export async function createChairmanRequest(payload: {
   };
   board.chairman_requests.unshift(reqObj);
 
+  const routing = await getModelRoutingConfig();
+  const shouldCascade =
+    payload.auto_cascade_to_agents !== undefined
+      ? payload.auto_cascade_to_agents
+      : routing.ceo_dispatch_policy.auto_cascade_to_department_agents;
+
   const createdAssignments: CeoAssignment[] = [];
+  const dispatchedTasks: AgentTask[] = [];
   const cfg = getCompanyConfig();
   const allAgents = getAllAgentsMaster();
 
-  for (const deptId of payload.auto_assign_departments || []) {
+  const targetDeptIds =
+    payload.auto_assign_departments && payload.auto_assign_departments.length > 0
+      ? payload.auto_assign_departments
+      : ["orch-marketing", "orch-san-pham-cong-nghe"];
+
+  for (const deptId of targetDeptIds) {
     const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
     if (!dept) continue;
-    const lead = allAgents.find((a) => a.department_id === deptId);
+    const deptAgents = allAgents.filter((a) => a.department_id === deptId);
+    const lead = deptAgents[0];
+    const prof = routing.department_model_profiles[deptId];
+    const res = prof?.resolution;
+    const runtimeTag = res
+      ? `[CEO phân công · Model thực chạy: ${res.effective_provider}/${res.effective_model} — ${res.runtime_note}]`
+      : `[CEO phân công qua ${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}]`;
+
     const asg: CeoAssignment = {
       assignment_id: `CEO-ASG-${String(board.ceo_assignments.length + 1).padStart(3, "0")}`,
       chairman_request_id: reqId,
@@ -719,7 +745,7 @@ export async function createChairmanRequest(payload: {
       department_name: dept.name,
       director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
       title: `[Triển khai từ ${reqId}] ${reqObj.title}`,
-      description: reqObj.description,
+      description: `${reqObj.description ? `${reqObj.description}\n` : ""}${runtimeTag}`,
       priority: reqObj.priority,
       progress_pct: 0,
       deadline: reqObj.deadline,
@@ -730,11 +756,123 @@ export async function createChairmanRequest(payload: {
     };
     board.ceo_assignments.unshift(asg);
     createdAssignments.push(asg);
+
+    // Automatically cascade down to concrete Agent(s) underneath if enabled
+    if (shouldCascade && deptAgents.length > 0) {
+      const specialist = deptAgents[1] || deptAgents[0];
+      const tPath = getDeptTasksPath(dept.path);
+      const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+      const task: AgentTask = {
+        task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+        ceo_assignment_id: asg.assignment_id,
+        department_id: dept.id,
+        department_name: dept.name,
+        agent_id: specialist.id,
+        employee_code: specialist.employee_code,
+        agent_display_name: specialist.display_name,
+        title: `[CEO tự phân công] ${reqObj.title}`,
+        description: `${reqObj.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
+        task_type: "ONE_TIME",
+        schedule_label: "Việc 1 lần · CEO gọi phân công",
+        priority: reqObj.priority,
+        progress_pct: 0,
+        deadline: reqObj.deadline,
+        status: "IN_PROGRESS",
+        issue_reason: "",
+        reported_to_director: false,
+        director_action_note: "",
+        escalated_level: "NONE",
+        created_at: now,
+        updated_at: now,
+      };
+      store.tasks.unshift(task);
+      writeJsonSafe(tPath, store);
+      dispatchedTasks.push(task);
+    }
   }
 
   writeJsonSafe(ceoPath, board);
   await syncWorkTablesToMySql();
-  return { request: reqObj, assignments_created: createdAssignments };
+
+  const modeLabel =
+    routing.ceo_dispatch_policy.mode === "SINGLE_CEO_HUB"
+      ? `Chế độ 1-CEO (${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model})`
+      : `Đa model tự động lùi về CEO (${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model})`;
+
+  return {
+    request: reqObj,
+    assignments_created: createdAssignments,
+    agent_tasks_dispatched: dispatchedTasks,
+    dispatch_summary: `${modeLabel}: đã phân công ${createdAssignments.length} phòng và giao thẳng xuống ${dispatchedTasks.length} Agent thực thi.`,
+  };
+}
+
+export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promise<{
+  assignment: CeoAssignment;
+  tasks_created: AgentTask[];
+  runtime_label: string;
+}> {
+  seedDefaultWorkIfMissing();
+  const ceoPath = getCeoBoardPath();
+  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+    schema_version: "1.0.0",
+    chairman_requests: [],
+    ceo_assignments: [],
+  });
+  const asg = board.ceo_assignments.find((a) => a.assignment_id === assignmentId);
+  if (!asg) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
+
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find((d: any) => d.id === asg.department_id);
+  if (!dept) throw new Error(`Không tìm thấy phòng ban '${asg.department_id}'`);
+
+  const deptAgents = getAllAgentsMaster().filter((a) => a.department_id === dept.id);
+  if (deptAgents.length === 0) throw new Error(`Phòng ${dept.name} chưa có Agent nào.`);
+
+  const routing = await getModelRoutingConfig();
+  const prof = routing.department_model_profiles[dept.id];
+  const res = prof?.resolution;
+  const runtimeLabel = res
+    ? `${res.effective_provider}/${res.effective_model} (${res.runtime_note})`
+    : `${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}`;
+
+  const tPath = getDeptTasksPath(dept.path);
+  const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+  const now = nowStr();
+  const picked = deptAgents.slice(0, Math.min(2, deptAgents.length));
+  const created: AgentTask[] = [];
+
+  picked.forEach((ag, idx) => {
+    const t: AgentTask = {
+      task_id: `${dept.code}-T-${String(store.tasks.length + 1).padStart(3, "0")}`,
+      ceo_assignment_id: asg.assignment_id,
+      department_id: dept.id,
+      department_name: dept.name,
+      agent_id: ag.id,
+      employee_code: ag.employee_code,
+      agent_display_name: ag.display_name,
+      title: idx === 0 ? `[CEO gọi phân công] Điều phối: ${asg.title}` : `[CEO gọi phân công] Thực thi & kiểm chứng: ${asg.title}`,
+      description: `Được CEO tự động phân công từ ${asg.assignment_id}. Model thực chạy: ${runtimeLabel}.`,
+      task_type: "ONE_TIME",
+      schedule_label: "CEO tự phân công",
+      priority: asg.priority,
+      progress_pct: 0,
+      deadline: asg.deadline,
+      status: "IN_PROGRESS",
+      issue_reason: "",
+      reported_to_director: false,
+      director_action_note: "",
+      escalated_level: "NONE",
+      created_at: now,
+      updated_at: now,
+    };
+    store.tasks.unshift(t);
+    created.push(t);
+  });
+
+  writeJsonSafe(tPath, store);
+  await syncWorkTablesToMySql();
+  return { assignment: asg, tasks_created: created, runtime_label: runtimeLabel };
 }
 
 export async function createCeoAssignment(payload: {

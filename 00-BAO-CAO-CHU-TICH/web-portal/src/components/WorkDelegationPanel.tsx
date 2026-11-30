@@ -86,6 +86,8 @@ export default function WorkDelegationPanel({
   const [allIssues, setAllIssues] = useState<AgentTask[]>([]);
   const [issuesByDept, setIssuesByDept] = useState<Record<string, number>>({});
   const [totalIssues, setTotalIssues] = useState(0);
+  const [ceoPolicy, setCeoPolicy] = useState<any>(null);
+  const [effectiveCeoBrain, setEffectiveCeoBrain] = useState<{ provider: string; model: string } | null>(null);
 
   // Department Agent Tasks state
   const [deptTasks, setDeptTasks] = useState<AgentTask[]>([]);
@@ -110,6 +112,7 @@ export default function WorkDelegationPanel({
     priority: "HIGH" as "LOW" | "MEDIUM" | "HIGH" | "URGENT",
     deadline: "2026-12-25",
     auto_assign_departments: ["orch-marketing", "orch-san-pham-cong-nghe"] as string[],
+    auto_cascade_to_agents: true,
   });
 
   const [ceoAsgForm, setCeoAsgForm] = useState({
@@ -162,6 +165,8 @@ export default function WorkDelegationPanel({
         setAllIssues(res.all_issues || []);
         setIssuesByDept(res.all_issues_summary?.by_department || {});
         setTotalIssues(res.all_issues_summary?.total_issues || 0);
+        if (res.ceo_dispatch_policy) setCeoPolicy(res.ceo_dispatch_policy);
+        if (res.effective_ceo_brain) setEffectiveCeoBrain(res.effective_ceo_brain);
       }
     } catch {}
   }, []);
@@ -249,15 +254,59 @@ export default function WorkDelegationPanel({
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
       onNotify(
-        `Đã chuyển yêu cầu ${res.request.request_id} tới Phòng CEO` +
-          (res.assignments_created?.length ? ` và tự động giao xuống ${res.assignments_created.length} phòng.` : ".")
+        res.dispatch_summary ||
+          `Đã chuyển yêu cầu ${res.request.request_id} tới Phòng CEO` +
+            (res.assignments_created?.length ? ` và tự động giao xuống ${res.assignments_created.length} phòng.` : ".")
       );
       setShowChairmanReqModal(false);
       setChReqForm({ ...chReqForm, title: "", description: "" });
       await loadCeoBoard();
+      await loadDeptBoard(selectedDeptId);
       await onDataChanged();
     } catch (err: any) {
       onNotify(err?.message || "Lỗi gửi yêu cầu", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleCeoMode = async (nextMode: "SINGLE_CEO_HUB" | "MULTI_MODEL_AUTO_FALLBACK") => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/routing", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "ceo_policy", mode: nextMode }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      await loadCeoBoard();
+      onNotify(
+        nextMode === "SINGLE_CEO_HUB"
+          ? "Đã chuyển sang chế độ 1 CEO gọi phân công toàn Tập đoàn."
+          : "Đã chuyển sang chế độ Đa Model theo Setting (thiếu tự lùi về CEO)."
+      );
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi đổi chế độ CEO", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCeoCascadeToAgents = async (asg: CeoAssignment) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/work/ceo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "ceo_cascade_to_agents", assignment_id: asg.assignment_id }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      onNotify(`CEO đã phân công ${res.tasks_created.length} đầu việc xuống Agent phòng ${asg.department_name} (${res.runtime_label}).`);
+      await loadCeoBoard();
+      await loadDeptBoard(asg.department_id);
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi CEO gọi phân công", true);
     } finally {
       setBusy(false);
     }
@@ -520,6 +569,39 @@ export default function WorkDelegationPanel({
             </div>
           </div>
 
+          {/* CEO DISPATCH BRAIN BAR (1-CEO MODE OR MULTI-MODEL AUTO-FALLBACK) */}
+          {ceoPolicy && (
+            <div className="card" style={{ padding: "14px 18px" }}>
+              <div className="row-head" style={{ alignItems: "center" }}>
+                <div>
+                  <b style={{ fontSize: "0.94rem" }}>Bộ não điều phối Phòng CEO: </b>
+                  <code>{effectiveCeoBrain?.provider || ceoPolicy.ceo_master_provider}/{effectiveCeoBrain?.model || ceoPolicy.ceo_master_model}</code>
+                  <div className="muted" style={{ marginTop: 2 }}>
+                    {ceoPolicy.mode === "SINGLE_CEO_HUB"
+                      ? "Đang chạy chế độ 1 CEO gọi phân công tập trung cho toàn bộ Agent bên dưới (không yêu cầu đủ mọi hãng AI)."
+                      : "Đang chạy Đa Model theo Setting — nếu thiếu Key/Model chuyên biệt, CEO tự động thế thân điều phối."}
+                  </div>
+                </div>
+                <div className="btn-row">
+                  <button
+                    className={`btn btn-sm ${ceoPolicy.mode === "SINGLE_CEO_HUB" ? "btn-primary" : "btn-secondary"}`}
+                    disabled={busy}
+                    onClick={() => handleToggleCeoMode("SINGLE_CEO_HUB")}
+                  >
+                    Chỉ dùng 1 CEO phân công
+                  </button>
+                  <button
+                    className={`btn btn-sm ${ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "btn-primary" : "btn-secondary"}`}
+                    disabled={busy}
+                    onClick={() => handleToggleCeoMode("MULTI_MODEL_AUTO_FALLBACK")}
+                  >
+                    Đa Model (Thiếu tự về CEO)
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* CHAIRMAN REQUESTS CARD */}
           <div className="card">
             <div className="card-head">
@@ -638,6 +720,9 @@ export default function WorkDelegationPanel({
                         </td>
                         <td>
                           <div className="btn-row">
+                            <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
+                              CEO gọi Agent
+                            </button>
                             <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
                               <SlidersHorizontal size={12} /> Cập nhật
                             </button>
@@ -702,14 +787,17 @@ export default function WorkDelegationPanel({
                     {a.escalation_note && <div className="issue-note-box">{a.escalation_note}</div>}
 
                     <div className="btn-row">
+                      <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleCeoCascadeToAgents(a)}>
+                        CEO gọi phân công Agent
+                      </button>
                       <button className="btn btn-secondary btn-sm" onClick={() => setEditingCeoAsg({ ...a })}>
-                        <SlidersHorizontal size={13} /> Cập nhật tiến độ
+                        <SlidersHorizontal size={13} /> Cập nhật
                       </button>
                       <button
-                        className={`btn btn-sm ${deptIssues > 0 ? "btn-danger-soft" : "btn-primary"}`}
+                        className={`btn btn-sm ${deptIssues > 0 ? "btn-danger-soft" : "btn-ghost"}`}
                         onClick={() => jumpToDeptBoard(a.department_id, deptIssues > 0)}
                       >
-                        {deptIssues > 0 ? `Xử lý ${deptIssues} sự cố phòng` : "Xem việc từng Agent"} <ArrowUpRight size={13} />
+                        {deptIssues > 0 ? `Xử lý ${deptIssues} sự cố` : "Xem phòng"} <ArrowUpRight size={13} />
                       </button>
                     </div>
                   </div>
@@ -1124,6 +1212,14 @@ export default function WorkDelegationPanel({
                       ))}
                   </div>
                 </div>
+                <label className="dept-check-item" style={{ background: "#ffffff" }}>
+                  <input
+                    type="checkbox"
+                    checked={chReqForm.auto_cascade_to_agents}
+                    onChange={(e) => setChReqForm({ ...chReqForm, auto_cascade_to_agents: e.target.checked })}
+                  />
+                  <span>CEO tự gọi phân công thẳng xuống các Agent bên dưới (tự dùng model khả dụng / 1-CEO nếu thiếu Key)</span>
+                </label>
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setShowChairmanReqModal(false)}>Hủy</button>

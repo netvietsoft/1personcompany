@@ -1,43 +1,43 @@
 :root {
-  /* Apple Executive Light Mode — Strict Neutral Base */
-  --bg-canvas: #f5f5f7;
+  /* Crisp Bright Apple Executive Light — Pure White, High-Contrast Razor Ink */
+  --bg-canvas: #ffffff;
   --bg-surface: #ffffff;
-  --bg-subtle: #f2f2f5;
-  --bg-sidebar: rgba(255, 255, 255, 0.88);
-  --border-hairline: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.14);
+  --bg-subtle: #f4f6f9;
+  --bg-sidebar: #f8fafc;
+  --border-hairline: #dde3ec;
+  --border-strong: #b8c4d4;
 
-  /* Typography Ink */
-  --text-primary: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-tertiary: #86868b;
+  /* Razor-Sharp High-Contrast Typography Ink (WCAG AAA on White) */
+  --text-primary: #09090b;
+  --text-secondary: #27303f;
+  --text-tertiary: #475569;
 
   /* Intentional Signal Colors ONLY (Important buttons, icons & alerts) */
-  --accent-blue: #0071e3;
-  --accent-blue-hover: #0077ed;
-  --accent-blue-soft: rgba(0, 113, 227, 0.09);
+  --accent-blue: #0066cc;
+  --accent-blue-hover: #0052a3;
+  --accent-blue-soft: #eaf3ff;
 
-  --signal-ok: #1e8e3e;
-  --signal-ok-soft: rgba(30, 142, 62, 0.1);
+  --signal-ok: #15803d;
+  --signal-ok-soft: #ecfdf3;
 
-  --signal-warn: #b26a00;
-  --signal-warn-soft: rgba(178, 106, 0, 0.11);
+  --signal-warn: #a15c07;
+  --signal-warn-soft: #fff8eb;
 
-  --signal-danger: #d93025;
-  --signal-danger-hover: #b8231a;
-  --signal-danger-soft: rgba(217, 48, 37, 0.09);
+  --signal-danger: #c81e1e;
+  --signal-danger-hover: #a61414;
+  --signal-danger-soft: #fef2f2;
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.07);
-  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --shadow-sheet: 0 24px 64px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(15, 23, 42, 0.08);
 
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-sheet: 18px;
+  --radius-lg: 14px;
+  --radius-sheet: 16px;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Consolas, Menlo, monospace;
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
 }
 
 * {
@@ -52,9 +52,9 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
+  font-size: 14.5px;
+  line-height: 1.55;
+  text-rendering: optimizeLegibility;
 }
 
 button,
@@ -90,8 +90,6 @@ a:focus-visible {
 
 .sidebar {
   background: var(--bg-sidebar);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   border-right: 1px solid var(--border-hairline);
   padding: 20px 14px;
   display: flex;
@@ -133,7 +131,8 @@ a:focus-visible {
 }
 
 .chairman-box {
-  background: var(--bg-subtle);
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   padding: 10px 12px;
   display: flex;
@@ -167,12 +166,12 @@ a:focus-visible {
   width: 100%;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: #1e293b;
   padding: 9px 11px;
   border-radius: 10px;
   cursor: pointer;
-  font-weight: 500;
-  font-size: 0.88rem;
+  font-weight: 600;
+  font-size: 0.89rem;
   text-align: left;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -547,10 +546,11 @@ a:focus-visible {
   gap: 5px;
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 600;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  background: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #d8e0eb;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -558,18 +558,22 @@ a:focus-visible {
 .pill-ok {
   background: var(--signal-ok-soft);
   color: var(--signal-ok);
+  border-color: #bbf7d0;
 }
 .pill-warn {
   background: var(--signal-warn-soft);
   color: var(--signal-warn);
+  border-color: #fde68a;
 }
 .pill-danger {
   background: var(--signal-danger-soft);
   color: var(--signal-danger);
+  border-color: #fecaca;
 }
 .pill-blue {
   background: var(--accent-blue-soft);
   color: var(--accent-blue);
+  border-color: #bfdbfe;
 }
 
 .status-dot {
@@ -773,10 +777,10 @@ td {
 }
 
 th {
-  color: var(--text-secondary);
-  font-size: 0.76rem;
-  font-weight: 600;
-  background: var(--bg-subtle);
+  color: #09090b;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #f4f6f9;
   white-space: nowrap;
 }
 
@@ -793,15 +797,17 @@ tbody tr:hover {
 
 code {
   font-family: var(--font-mono);
-  font-size: 0.77rem;
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+  font-size: 0.79rem;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #09090b;
+  border: 1px solid #dce3ec;
   padding: 1px 6px;
   border-radius: 5px;
   overflow-wrap: anywhere;
 }
 
-/* Segmented Control (Apple macOS style — wraps/scrolls cleanly on mobile) */
+/* Segmented Control (Crisp Bright Light Style) */
 .segmented-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -811,7 +817,8 @@ code {
 
 .segmented {
   display: inline-flex;
-  background: #e8e8ed;
+  background: #eef2f7;
+  border: 1px solid #d8e0eb;
   padding: 3px;
   border-radius: 10px;
   gap: 2px;
@@ -821,10 +828,10 @@ code {
 .segmented-btn {
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: #27303f;
   padding: 6px 13px;
   border-radius: 8px;
-  font-size: 0.82rem;
+  font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -834,9 +841,9 @@ code {
 }
 
 .segmented-btn.active {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  background: #ffffff;
+  color: #09090b;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
 }
 
 /* Department chip strip (wraps cleanly on desktop, swipes smoothly on mobile) */
@@ -1058,15 +1065,15 @@ textarea:focus {
 }
 
 .terminal-box {
-  background: #f5f5f7;
+  background: #f8fafc;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   padding: 14px;
   font-family: var(--font-mono);
-  font-size: 0.79rem;
+  font-size: 0.81rem;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--text-primary);
+  color: #09090b;
   min-height: 120px;
 }
 

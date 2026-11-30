@@ -11,6 +11,14 @@
     ".github/copilot-instructions.md"
   ],
   "shared_skills_directory": ".agents/skills",
+  "ceo_dispatch_policy": {
+    "mode": "MULTI_MODEL_AUTO_FALLBACK",
+    "ceo_master_provider": "anthropic",
+    "ceo_master_model": "claude-opus-4-6",
+    "auto_fallback_to_ceo_when_missing": true,
+    "auto_cascade_to_department_agents": true,
+    "description": "Chế độ SINGLE_CEO_HUB: chỉ cần 1 model CEO gọi phân công cho toàn bộ Agent bên dưới. Chế độ MULTI_MODEL_AUTO_FALLBACK: ưu tiên bảng Setting đa model (Claude, Codex, Gemini Image, Veo 3...), nếu chưa đủ Key/Model thì CEO tự động thế thân điều phối để công ty chạy liên tục."
+  },
   "providers": [
     {
       "id": "anthropic",

@@ -20,8 +20,11 @@ import {
 import type { AiProviderInfo, DepartmentSummary } from "@/lib/types";
 import type {
   CapabilityRoute,
+  CeoDispatchMode,
+  CeoDispatchPolicy,
   DepartmentAutonomyPermission,
   DepartmentModelProfile,
+  EffectiveModelResolution,
   InstalledRepoRecord,
   InstalledSkillRecord,
 } from "@/lib/autonomy-service";
@@ -70,9 +73,18 @@ export default function SmartAutonomyPanel({
   const [busy, setBusy] = useState(false);
 
   // Routing state
-  const [capRoutes, setCapRoutes] = useState<CapabilityRoute[]>([]);
-  const [deptProfiles, setDeptProfiles] = useState<Record<string, DepartmentModelProfile>>({});
+  const [capRoutes, setCapRoutes] = useState<Array<CapabilityRoute & { resolution?: EffectiveModelResolution }>>([]);
+  const [deptProfiles, setDeptProfiles] = useState<
+    Record<string, DepartmentModelProfile & { resolution?: EffectiveModelResolution }>
+  >({});
   const [routingProviders, setRoutingProviders] = useState<AiProviderInfo[]>(providers);
+  const [ceoPolicy, setCeoPolicy] = useState<CeoDispatchPolicy | null>(null);
+  const [effectiveCeoBrain, setEffectiveCeoBrain] = useState<{
+    provider: string;
+    model: string;
+    is_configured_ceo_healthy: boolean;
+  } | null>(null);
+  const [healthyProviders, setHealthyProviders] = useState<Array<{ id: string; name: string; default_model: string }>>([]);
 
   // Connectors state
   const [connectors, setConnectors] = useState<
@@ -145,6 +157,9 @@ export default function SmartAutonomyPanel({
         setCapRoutes(r.capability_routing || []);
         setDeptProfiles(r.department_model_profiles || {});
         if (r.providers?.length) setRoutingProviders(r.providers);
+        if (r.ceo_dispatch_policy) setCeoPolicy(r.ceo_dispatch_policy);
+        if (r.effective_ceo_brain) setEffectiveCeoBrain(r.effective_ceo_brain);
+        if (r.healthy_providers) setHealthyProviders(r.healthy_providers);
       }
     } catch {}
   }, []);
@@ -206,6 +221,33 @@ export default function SmartAutonomyPanel({
   }, [departments]);
 
   // Handlers
+  const handleUpdateCeoPolicy = async (patch: Partial<CeoDispatchPolicy>) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/routing", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "ceo_policy", ...patch }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      if (res.ceo_dispatch_policy) setCeoPolicy(res.ceo_dispatch_policy);
+      if (res.effective_ceo_brain) setEffectiveCeoBrain(res.effective_ceo_brain);
+      if (res.capability_routing) setCapRoutes(res.capability_routing);
+      if (res.department_model_profiles) setDeptProfiles(res.department_model_profiles);
+      onNotify(
+        patch.mode === "SINGLE_CEO_HUB"
+          ? "Đã bật chế độ 1 CEO gọi phân công tập trung cho toàn bộ Agent bên dưới."
+          : patch.mode === "MULTI_MODEL_AUTO_FALLBACK"
+          ? "Đã bật chế độ Đa Model theo Setting (thiếu model chuyên biệt tự động lùi về CEO)."
+          : "Đã cập nhật cấu hình CEO trung tâm."
+      );
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi cập nhật chế độ CEO", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCapRoute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCap) return;
@@ -471,47 +513,182 @@ export default function SmartAutonomyPanel({
       </div>
 
       {/* ================================================================
-          SUBVIEW 1: FLEXIBLE MULTI-MODEL ROUTING (CLAUDE · CODEX · GEMINI · VEO 3)
+          SUBVIEW 1: FLEXIBLE MULTI-MODEL ROUTING (1-CEO HUB OR MULTI-MODEL AUTO-FALLBACK)
           ================================================================ */}
       {subView === "routing" && (
         <>
+          {/* 1-CEO DISPATCH MODE & GRACEFUL FALLBACK PANEL */}
+          {ceoPolicy && (
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Chế độ Điều hành CEO &amp; Tự động hạ cánh khi không đủ Model</h2>
+                  <div className="muted">
+                    Các Agent đã nằm sẵn phía dưới — bạn có thể chỉ cần 1 CEO gọi phân công toàn Tập đoàn, hoặc quy định bảng Setting đa model rồi để CEO tự phân công &amp; tự thế thân nếu chưa đủ Key.
+                  </div>
+                </div>
+                <span className="pill pill-ok">
+                  CEO thực chạy: <b>{effectiveCeoBrain?.provider}/{effectiveCeoBrain?.model}</b>
+                </span>
+              </div>
+
+              <div className="grid-2" style={{ marginBottom: 14 }}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleUpdateCeoPolicy({ mode: "SINGLE_CEO_HUB" as CeoDispatchMode })}
+                  style={{
+                    textAlign: "left",
+                    padding: "14px 16px",
+                    borderRadius: 12,
+                    cursor: "pointer",
+                    background: ceoPolicy.mode === "SINGLE_CEO_HUB" ? "var(--accent-blue-soft)" : "#ffffff",
+                    border: ceoPolicy.mode === "SINGLE_CEO_HUB" ? "2px solid var(--accent-blue)" : "1px solid var(--border-strong)",
+                  }}
+                >
+                  <div className="row-head" style={{ marginBottom: 4 }}>
+                    <b style={{ color: "var(--text-primary)" }}>Chế độ 1: Chỉ dùng 1 CEO gọi phân công</b>
+                    {ceoPolicy.mode === "SINGLE_CEO_HUB" && <span className="pill pill-blue">Đang bật</span>}
+                  </div>
+                  <div className="muted">
+                    Không cần nạp đủ nhiều hãng AI. Chỉ cần 1 model CEO đang hoạt động để trực tiếp phân công và điều phối toàn bộ 10 phòng / 80+ Agent phía dưới.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleUpdateCeoPolicy({ mode: "MULTI_MODEL_AUTO_FALLBACK" as CeoDispatchMode })}
+                  style={{
+                    textAlign: "left",
+                    padding: "14px 16px",
+                    borderRadius: 12,
+                    cursor: "pointer",
+                    background: ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "var(--accent-blue-soft)" : "#ffffff",
+                    border: ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" ? "2px solid var(--accent-blue)" : "1px solid var(--border-strong)",
+                  }}
+                >
+                  <div className="row-head" style={{ marginBottom: 4 }}>
+                    <b style={{ color: "var(--text-primary)" }}>Chế độ 2: Đa Model theo Setting (Thiếu tự lùi về CEO)</b>
+                    {ceoPolicy.mode === "MULTI_MODEL_AUTO_FALLBACK" && <span className="pill pill-blue">Đang bật</span>}
+                  </div>
+                  <div className="muted">
+                    Ưu tiên model chuyên biệt đã cài (Claude CEO, Codex Code, Gemini Ảnh, Veo 3 Video...). Nếu hãng nào thiếu Key/hết Token, CEO tự động thế thân xử lý không bị dừng công ty.
+                  </div>
+                </button>
+              </div>
+
+              <div className="form-row-2" style={{ marginBottom: 12 }}>
+                <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: "0.82rem", fontWeight: 600 }}>
+                  Hãng AI chạy CEO Trung tâm
+                  <select
+                    value={ceoPolicy.ceo_master_provider}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      const ms = getModelsFor(p);
+                      handleUpdateCeoPolicy({ ceo_master_provider: p, ceo_master_model: ms[0]?.id || "" });
+                    }}
+                  >
+                    {effectiveProviders.filter((p) => p.id !== "local").map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} {healthyProviders.some((h) => h.id === p.id) ? "✓ (Đang có Key/Sẵn sàng)" : "(Chưa có Key)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: "0.82rem", fontWeight: 600 }}>
+                  Model CEO Trung tâm
+                  <select
+                    value={ceoPolicy.ceo_master_model}
+                    disabled={busy}
+                    onChange={(e) => handleUpdateCeoPolicy({ ceo_master_model: e.target.value })}
+                  >
+                    {getModelsFor(ceoPolicy.ceo_master_provider).map((m) => (
+                      <option key={m.id} value={m.id}>{m.id} — {m.tier}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="btn-row">
+                <label className="dept-check-item" style={{ background: "#ffffff" }}>
+                  <input
+                    type="checkbox"
+                    checked={ceoPolicy.auto_fallback_to_ceo_when_missing}
+                    disabled={busy}
+                    onChange={(e) => handleUpdateCeoPolicy({ auto_fallback_to_ceo_when_missing: e.target.checked })}
+                  />
+                  <span>Tự động lùi về CEO khi không đủ Key / Model chuyên biệt</span>
+                </label>
+                <label className="dept-check-item" style={{ background: "#ffffff" }}>
+                  <input
+                    type="checkbox"
+                    checked={ceoPolicy.auto_cascade_to_department_agents}
+                    disabled={busy}
+                    onChange={(e) => handleUpdateCeoPolicy({ auto_cascade_to_department_agents: e.target.checked })}
+                  />
+                  <span>CEO tự phân công thẳng xuống Agent thực thi bên dưới</span>
+                </label>
+              </div>
+            </div>
+          )}
+
           <div className="card">
             <div className="card-head">
               <div>
                 <h2>Định tuyến Model theo Chức năng chuyên biệt (Đa phương thức)</h2>
                 <div className="muted">
-                  Tùy biến mềm dẻo model mạnh nhất cho từng loại việc: CEO dùng Claude, Code dùng Codex, Gen Ảnh dùng Gemini Image, Gen Video dùng Veo 3...
+                  Setting ưu tiên cho từng loại việc (Claude · Codex · Gemini Image · Veo 3...) kèm trạng thái thực chạy hiện tại.
                 </div>
               </div>
             </div>
 
             <div className="provider-grid">
-              {capRoutes.map((r) => (
-                <div key={r.capability_id} className="provider-card">
-                  <div>
-                    <div className="row-head" style={{ marginBottom: 6 }}>
-                      <b>{r.label}</b>
-                      <span className="pill pill-blue">{MODALITY_LABELS[r.modality] || r.modality}</span>
+              {capRoutes.map((r) => {
+                const res = r.resolution;
+                const isSpec = res?.runtime_mode === "SPECIALIST_ACTIVE";
+                return (
+                  <div key={r.capability_id} className="provider-card">
+                    <div>
+                      <div className="row-head" style={{ marginBottom: 6 }}>
+                        <b>{r.label}</b>
+                        <span className="pill pill-blue">{MODALITY_LABELS[r.modality] || r.modality}</span>
+                      </div>
+                      <div className="muted" style={{ marginBottom: 10 }}>{r.description}</div>
+                      <div className="kv-list">
+                        <div className="kv-row">
+                          <span className="kv-label">Setting mong muốn</span>
+                          <span className="kv-value"><code>{r.primary_provider}/{r.primary_model}</code></span>
+                        </div>
+                        <div className="kv-row">
+                          <span className="kv-label">Dự phòng</span>
+                          <span className="kv-value"><code>{r.fallback_provider}/{r.fallback_model}</code></span>
+                        </div>
+                        {res && (
+                          <div className="kv-row">
+                            <span className="kv-label">Thực chạy hiện tại</span>
+                            <span className="kv-value">
+                              <span className={`pill ${isSpec ? "pill-ok" : "pill-warn"}`}>
+                                {res.effective_provider}/{res.effective_model}
+                              </span>
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      {res && !isSpec && (
+                        <div className="muted" style={{ fontSize: "0.77rem", marginTop: 6 }}>{res.runtime_note}</div>
+                      )}
                     </div>
-                    <div className="muted" style={{ marginBottom: 10 }}>{r.description}</div>
-                    <div className="kv-list">
-                      <div className="kv-row">
-                        <span className="kv-label">Model chính</span>
-                        <span className="kv-value"><code>{r.primary_provider}/{r.primary_model}</code></span>
-                      </div>
-                      <div className="kv-row">
-                        <span className="kv-label">Dự phòng tự động</span>
-                        <span className="kv-value"><code>{r.fallback_provider}/{r.fallback_model}</code></span>
-                      </div>
+                    <div className="btn-row">
+                      <button className="btn btn-secondary btn-sm" onClick={() => setEditingCap({ ...r })}>
+                        <SlidersHorizontal size={13} /> Đổi Setting Model
+                      </button>
                     </div>
                   </div>
-                  <div className="btn-row">
-                    <button className="btn btn-secondary btn-sm" onClick={() => setEditingCap({ ...r })}>
-                      <SlidersHorizontal size={13} /> Đổi Model
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
