@@ -41,11 +41,13 @@
       "display_name": "Kim Oanh",
       "job_title": "Giám đốc Vận hành AI (COO Orchestrator)",
       "level": "C-Level / Director",
+      "ai_provider": "anthropic",
+      "ai_model": "claude-opus-4",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#14b8a6",
       "work_status": "WORKING",
       "current_task": "Bảo đảm 3 mảng Triển khai, CSKH và Pháp chế vận hành đồng bộ không đứt gãy.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -17.6,
         "y": 0.0,
@@ -65,11 +67,13 @@
       "display_name": "Tuấn Anh",
       "job_title": "Trưởng bộ phận Triển khai & Chuẩn hóa Quy trình",
       "level": "Manager / Lead",
+      "ai_provider": "qwen",
+      "ai_model": "qwen3-coder-plus",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#14b8a6",
       "work_status": "IDLE",
       "current_task": "Đang chờ đầu việc mới từ Orchestrator",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -15.2,
         "y": 0.0,
@@ -89,11 +93,13 @@
       "display_name": "Hải Yến",
       "job_title": "Trưởng phòng Chăm sóc Khách hàng (CSKH)",
       "level": "Manager / Lead",
+      "ai_provider": "qwen",
+      "ai_model": "qwen-max",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#14b8a6",
       "work_status": "WORKING",
       "current_task": "Hướng dẫn sử dụng sản phẩm NextAI, tiếp nhận phản hồi lỗi và chuyển yêu cầu cải tiến về SP&CN.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -12.8,
         "y": 0.0,
@@ -113,11 +119,13 @@
       "display_name": "Hoàng Phúc",
       "job_title": "Trưởng bộ phận Pháp chế & Sở hữu trí tuệ",
       "level": "Manager / Lead",
+      "ai_provider": "openai",
+      "ai_model": "gpt-4.1",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#14b8a6",
       "work_status": "ON_BREAK",
       "current_task": "Đang nghỉ giữa ca theo lịch tiết kiệm token",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -10.4,
         "y": 0.0,
@@ -126,5 +134,5 @@
       }
     }
   ],
-  "updated_at": "2026-11-30 11:46:43"
+  "updated_at": "2026-11-30 12:01:28"
 }

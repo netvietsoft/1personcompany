@@ -1,7 +1,7 @@
-# CLAUDE.md — Quy chuẩn thực thi Tập đoàn NextAI
+# CLAUDE.md — Quy chuẩn dùng chung cho Anthropic Claude Agents (`NextAI`)
 
-Đọc [AGENTS.md](AGENTS.md) trước khi thực hiện bất kỳ nhiệm vụ nào.
-- Xác định đúng phòng ban bạn đang phụ trách (`<PHONG>/AGENTS.md` và `<PHONG>/department.manifest.json`).
-- Không sửa trực tiếp thư mục thuộc quyền sở hữu của phòng khác; dùng phiếu bàn giao trong `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
-- Tuân thủ toàn bộ rào chắn lỗi tại `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md` (`ERR-001` đến `ERR-008` và mọi lỗi mới chưng cất).
-- Không hardcode đường dẫn máy tính; mọi script phải chạy được trên mọi thư mục đích khi nhân bản công ty mẫu.
+Đọc [AGENTS.md](AGENTS.md) trước khi thực hiện bất kỳ nhiệm vụ nào (dùng chung cho Google, ChatGPT, Claude, DeepSeek, Muse, Grok, Qwen, Local).
+- Danh mục Đa-Model: `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`.
+- Skills dùng chung: `.agents/skills/` (bao gồm `hr-staffing-requisition/SKILL.md`).
+- Không tự tạo nhân sự AI ngoài sổ bộ: khi phòng ban cần thêm người / bổ nhiệm / điều chuyển / đổi model AI, gửi Phiếu Yêu Cầu sang **PHÒNG NHÂN SỰ (`orch-nhan-su`)**.
+- Tuân thủ tuyệt đối `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.

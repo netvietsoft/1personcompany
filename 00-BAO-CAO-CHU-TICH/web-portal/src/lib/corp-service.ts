@@ -3,7 +3,7 @@ import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { getPool, probeMySql } from "./db";
-import type { ActivityLogEntry, AgentRecord, WorkStatus } from "./types";
+import type { ActivityLogEntry, AgentRecord, AiProviderInfo, HrRequisition, RequisitionType, WorkStatus } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -80,6 +80,8 @@ export function getAllAgentsMaster(): AgentRecord[] {
         role: ag.role || ag.job_title || "Chuyên viên AI",
         level: ag.level || "Specialist",
         team: ag.team || "Chung",
+        ai_provider: ag.ai_provider || "google",
+        ai_model: ag.ai_model || "gemini-2.5-flash",
         model_tier: ag.model_tier || "Haiku / Flash",
         status: ag.status === "PAUSED" ? "PAUSED" : "ACTIVE",
         work_status: (ag.work_status || (ag.status === "PAUSED" ? "PAUSED" : "WORKING")) as WorkStatus,
@@ -274,12 +276,13 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
   // 3. Agents (HR Master Roster)
   for (const ag of allAgents) {
     await pool.execute(
-      `INSERT INTO agents (id, employee_code, department_id, display_name, codename, job_title, level, team, model_tier,
+      `INSERT INTO agents (id, employee_code, department_id, display_name, codename, job_title, level, team, ai_provider, ai_model, model_tier,
         account_status, work_status, task_description, current_task, avatar_color, desk_x, desk_y, desk_z, desk_zone, managed_by_hr, last_action_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE department_id=VALUES(department_id), display_name=VALUES(display_name),
         codename=VALUES(codename), job_title=VALUES(job_title), level=VALUES(level), team=VALUES(team),
-        model_tier=VALUES(model_tier), account_status=VALUES(account_status), work_status=VALUES(work_status),
+        ai_provider=VALUES(ai_provider), ai_model=VALUES(ai_model), model_tier=VALUES(model_tier),
+        account_status=VALUES(account_status), work_status=VALUES(work_status),
         current_task=VALUES(current_task), desk_x=VALUES(desk_x), desk_y=VALUES(desk_y), desk_z=VALUES(desk_z),
         desk_zone=VALUES(desk_zone), last_action_at=VALUES(last_action_at)`,
       [
@@ -291,6 +294,8 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
         ag.job_title,
         ag.level,
         ag.team,
+        ag.ai_provider || "google",
+        ag.ai_model || "gemini-2.5-flash",
         ag.model_tier,
         ag.status,
         ag.work_status,
@@ -303,6 +308,37 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
         ag.desk_position?.zone || "",
         ag.managed_by_hr || "orch-nhan-su",
         ag.last_action_at || nowStr(),
+      ]
+    );
+  }
+
+  // 3b. HR Requisitions
+  for (const r of getHrRequisitions()) {
+    await pool.execute(
+      `INSERT INTO hr_requisitions (req_id, request_type, requesting_department, target_department, target_agent_id,
+        requested_job_title, requested_level, preferred_provider, preferred_model, quantity, justification, status,
+        fulfilled_agent_id, fulfilled_employee_code, hr_note, created_at, processed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status=VALUES(status), fulfilled_agent_id=VALUES(fulfilled_agent_id),
+        fulfilled_employee_code=VALUES(fulfilled_employee_code), hr_note=VALUES(hr_note), processed_at=VALUES(processed_at)`,
+      [
+        r.req_id,
+        r.request_type,
+        r.requesting_department,
+        r.target_department,
+        r.target_agent_id,
+        r.requested_job_title,
+        r.requested_level,
+        r.preferred_provider,
+        r.preferred_model,
+        Number(r.quantity || 1),
+        r.justification || "",
+        r.status,
+        r.fulfilled_agent_id,
+        r.fulfilled_employee_code,
+        r.hr_note || "",
+        r.created_at || nowStr(),
+        r.processed_at || null,
       ]
     );
   }
@@ -393,6 +429,8 @@ export async function hrHireAgent(payload: {
   job_title: string;
   level?: string;
   team?: string;
+  ai_provider?: string;
+  ai_model?: string;
   model_tier?: string;
   task?: string;
   work_status?: WorkStatus;
@@ -405,7 +443,11 @@ export async function hrHireAgent(payload: {
   const manifestPath = path.join(root, dept.path, "department.manifest.json");
   const manifest = readJsonSafe<Record<string, any>>(manifestPath, { agents: [] });
   const existingAll = getAllAgentsMaster();
-  const nextEmpNum = existingAll.length + 1;
+  const maxEmpNum = existingAll.reduce((acc, item) => {
+    const m = String(item.employee_code || "").match(/(\d+)$/);
+    return Math.max(acc, m ? Number(m[1]) : 0);
+  }, existingAll.length);
+  const nextEmpNum = maxEmpNum + 1;
   const deptAgents = Array.isArray(manifest.agents) ? manifest.agents : [];
   const zone = manifest.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: dept.name };
   const idx = deptAgents.length;
@@ -424,7 +466,9 @@ export async function hrHireAgent(payload: {
     role: payload.job_title.trim(),
     level: payload.level || "Specialist",
     team: payload.team?.trim() || "Mở rộng",
-    model_tier: payload.model_tier || "Haiku / Flash",
+    ai_provider: payload.ai_provider || "google",
+    ai_model: payload.ai_model || "gemini-2.5-flash",
+    model_tier: payload.model_tier || `${payload.ai_provider || "google"} / ${payload.ai_model || "gemini-2.5-flash"}`,
     status: ws === "PAUSED" ? "PAUSED" : "ACTIVE",
     work_status: ws,
     task: payload.task?.trim() || payload.job_title.trim(),
@@ -454,7 +498,7 @@ export async function hrHireAgent(payload: {
     department_name: dept.name,
     previous_status: "NEW_HIRE",
     new_status: ws,
-    action_note: `Phòng Nhân sự tuyển dụng & bổ nhiệm '${newAgent.display_name}' chức vụ '${newAgent.job_title}' vào ${dept.name}.`,
+    action_note: `Phòng Nhân sự cấp mã ${newAgent.employee_code}, đặt tên '${newAgent.display_name}', bổ nhiệm '${newAgent.job_title}' (${newAgent.ai_provider}/${newAgent.ai_model}) vào ${dept.name}.`,
     actor: "Phòng Nhân sự (orch-nhan-su)",
   });
 
@@ -464,7 +508,7 @@ export async function hrHireAgent(payload: {
 }
 
 /**
- * HR Operation: Rename Agent, Change Job Title / Level / Team / Model, Transfer Department, or Change Work Status
+ * HR Operation: Rename Agent, Change Job Title / Level / Team / Model / Provider, Transfer Department, or Change Work Status
  */
 export async function hrUpdateAgent(
   agentId: string,
@@ -474,6 +518,8 @@ export async function hrUpdateAgent(
     job_title?: string;
     level?: string;
     team?: string;
+    ai_provider?: string;
+    ai_model?: string;
     model_tier?: string;
     task?: string;
     current_task?: string;
@@ -517,6 +563,8 @@ export async function hrUpdateAgent(
   }
   if (updates.level !== undefined && updates.level.trim()) ag.level = updates.level.trim();
   if (updates.team !== undefined && updates.team.trim()) ag.team = updates.team.trim();
+  if (updates.ai_provider !== undefined && updates.ai_provider.trim()) ag.ai_provider = updates.ai_provider.trim();
+  if (updates.ai_model !== undefined && updates.ai_model.trim()) ag.ai_model = updates.ai_model.trim();
   if (updates.model_tier !== undefined && updates.model_tier.trim()) ag.model_tier = updates.model_tier.trim();
   if (updates.task !== undefined) ag.task = updates.task.trim();
   if (updates.current_task !== undefined) ag.current_task = updates.current_task.trim();
@@ -581,4 +629,160 @@ export async function hrUpdateAgent(
     department_name: finalDept.name,
     department_code: finalDept.code || "",
   };
+}
+
+export function getAiProvidersRegistry(): { policy: string; providers: AiProviderInfo[]; cross_model_governance_rules: string[] } {
+  const root = getGroupRoot();
+  return readJsonSafe(
+    path.join(root, "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "ai_providers_registry.json"),
+    { policy: "MODEL_AGNOSTIC_UNIVERSAL_STANDARD", providers: [], cross_model_governance_rules: [] }
+  );
+}
+
+function getHrRequisitionsPath(): string {
+  return path.join(getGroupRoot(), "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "YEU-CAU", "hr_requisitions.json");
+}
+
+export function getHrRequisitions(): HrRequisition[] {
+  const data = readJsonSafe<{ requisitions: HrRequisition[] }>(getHrRequisitionsPath(), { requisitions: [] });
+  return data.requisitions || [];
+}
+
+/**
+ * Step 1 of CT-08: Any Department Orchestrator submits a staffing requisition to PHÒNG NHÂN SỰ
+ */
+export async function submitHrRequisition(payload: {
+  request_type?: RequisitionType;
+  requesting_department: string;
+  target_department?: string | null;
+  target_agent_id?: string | null;
+  requested_job_title: string;
+  requested_level?: string;
+  preferred_provider?: string;
+  preferred_model?: string;
+  quantity?: number;
+  justification?: string;
+}): Promise<HrRequisition> {
+  const reqPath = getHrRequisitionsPath();
+  const data = readJsonSafe<{ schema_version: string; owner_department: string; requisitions: HrRequisition[] }>(reqPath, {
+    schema_version: "1.0.0",
+    owner_department: "orch-nhan-su",
+    requisitions: [],
+  });
+  const list = data.requisitions || [];
+  const nextNum = list.length + 1;
+  const item: HrRequisition = {
+    req_id: `HR-REQ-${String(nextNum).padStart(4, "0")}`,
+    request_type: payload.request_type || "REQUEST_HIRE",
+    requesting_department: payload.requesting_department,
+    target_department: payload.target_department || payload.requesting_department,
+    target_agent_id: payload.target_agent_id || null,
+    requested_job_title: payload.requested_job_title.trim(),
+    requested_level: payload.requested_level || "Specialist",
+    preferred_provider: payload.preferred_provider || "google",
+    preferred_model: payload.preferred_model || "gemini-2.5-flash",
+    quantity: Math.max(1, Number(payload.quantity || 1)),
+    justification: (payload.justification || "").trim(),
+    status: "PENDING",
+    fulfilled_agent_id: null,
+    fulfilled_employee_code: null,
+    hr_note: "",
+    created_at: nowStr(),
+    processed_at: null,
+  };
+  data.requisitions = [item, ...list];
+  writeJsonSafe(reqPath, data);
+  await syncAllToMySql();
+  return item;
+}
+
+/**
+ * Step 2 of CT-08: PHÒNG NHÂN SỰ (orch-nhan-su) fulfills or rejects a Department's Staffing Requisition
+ * -> Issues NV-AI-* employee code, official display_name, job_title, level, ai_provider/ai_model, 3D seat & Action tracking!
+ */
+export async function processHrRequisition(
+  reqId: string,
+  decision: "FULFILL" | "REJECT",
+  hrPayload: {
+    display_name?: string;
+    codename?: string;
+    job_title?: string;
+    level?: string;
+    team?: string;
+    ai_provider?: string;
+    ai_model?: string;
+    work_status?: WorkStatus;
+    target_department_id?: string;
+    hr_note?: string;
+  }
+): Promise<{ requisition: HrRequisition; agent: AgentRecord | null }> {
+  const reqPath = getHrRequisitionsPath();
+  const data = readJsonSafe<{ schema_version: string; owner_department: string; requisitions: HrRequisition[] }>(reqPath, {
+    schema_version: "1.0.0",
+    owner_department: "orch-nhan-su",
+    requisitions: [],
+  });
+  const target = (data.requisitions || []).find((r) => r.req_id === reqId);
+  if (!target) throw new Error(`Không tìm thấy phiếu yêu cầu nhân sự '${reqId}'`);
+
+  let affectedAgent: AgentRecord | null = null;
+
+  if (decision === "REJECT") {
+    target.status = "REJECTED";
+    target.hr_note = hrPayload.hr_note || "Phòng Nhân sự từ chối phiếu yêu cầu.";
+    target.processed_at = nowStr();
+    writeJsonSafe(reqPath, data);
+    await syncAllToMySql();
+    return { requisition: target, agent: null };
+  }
+
+  // FULFILL
+  const provider = hrPayload.ai_provider || target.preferred_provider || "google";
+  const model = hrPayload.ai_model || target.preferred_model || "gemini-2.5-flash";
+  const title = hrPayload.job_title?.trim() || target.requested_job_title;
+  const level = hrPayload.level || target.requested_level || "Specialist";
+  const destDept = hrPayload.target_department_id || target.target_department || target.requesting_department;
+
+  if (target.request_type === "REQUEST_HIRE") {
+    const autoName = hrPayload.display_name?.trim() || `Nhân sự ${target.req_id}`;
+    affectedAgent = await hrHireAgent({
+      department_id: destDept,
+      display_name: autoName,
+      codename: hrPayload.codename?.trim() || `${provider}_${model.replace(/[^a-z0-9]+/gi, "_")}_Agent`,
+      job_title: title,
+      level,
+      team: hrPayload.team || "Cấp phát theo HR Requisition",
+      ai_provider: provider,
+      ai_model: model,
+      model_tier: `${provider} / ${model}`,
+      task: target.justification || title,
+      work_status: hrPayload.work_status || "WORKING",
+    });
+  } else if (target.target_agent_id) {
+    affectedAgent = await hrUpdateAgent(target.target_agent_id, {
+      display_name: hrPayload.display_name,
+      job_title: title,
+      level,
+      ai_provider: provider,
+      ai_model: model,
+      model_tier: `${provider} / ${model}`,
+      target_department_id: destDept,
+      work_status: hrPayload.work_status,
+      actor: `Phòng Nhân sự xử lý phiếu ${reqId}`,
+    });
+  }
+
+  target.status = "FULFILLED";
+  target.fulfilled_agent_id = affectedAgent?.id || null;
+  target.fulfilled_employee_code = affectedAgent?.employee_code || null;
+  target.hr_note =
+    hrPayload.hr_note ||
+    (affectedAgent
+      ? `Phòng Nhân sự đã cấp mã ${affectedAgent.employee_code} (${affectedAgent.display_name} — ${affectedAgent.job_title}, ${provider}/${model}) bàn giao về ${destDept}.`
+      : "Đã hoàn tất xử lý phiếu.");
+  target.processed_at = nowStr();
+  writeJsonSafe(reqPath, data);
+  await syncAllToMySql();
+
+  return { requisition: target, agent: affectedAgent };
 }

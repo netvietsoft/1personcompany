@@ -41,11 +41,13 @@
       "display_name": "Ánh Tuyết",
       "job_title": "Giám đốc Tài chính AI (CFO Orchestrator)",
       "level": "C-Level / Director",
+      "ai_provider": "deepseek",
+      "ai_model": "deepseek-reasoner",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#10b981",
       "work_status": "WORKING",
       "current_task": "Quản trị dòng tiền, P&L theo từng phòng/sản phẩm, cảnh báo đốt ngân sách token/ads bất thường.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -3.6,
         "y": 0.0,
@@ -65,11 +67,13 @@
       "display_name": "Thái Sơn",
       "job_title": "Kế toán trưởng & Sổ cái Tổng hợp",
       "level": "Senior Specialist",
+      "ai_provider": "deepseek",
+      "ai_model": "deepseek-reasoner",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#10b981",
       "work_status": "WORKING",
       "current_task": "Ghi nhận doanh thu, chi phí, thuế và lập báo cáo tài chính định kỳ.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -1.2,
         "y": 0.0,
@@ -89,11 +93,13 @@
       "display_name": "Khả Hân",
       "job_title": "Chuyên viên Đối soát AdSense / AdMob / Affiliate / Direct Payment",
       "level": "Specialist",
+      "ai_provider": "deepseek",
+      "ai_model": "deepseek-chat",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#10b981",
       "work_status": "IDLE",
       "current_task": "Đang chờ đầu việc mới từ Orchestrator",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 1.2,
         "y": 0.0,
@@ -113,11 +119,13 @@
       "display_name": "Tiến Dũng",
       "job_title": "Chuyên viên Kế hoạch Ngân sách & Tối ưu Chi phí AI (PB-005)",
       "level": "Specialist",
+      "ai_provider": "deepseek",
+      "ai_model": "deepseek-chat",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#10b981",
       "work_status": "WORKING",
       "current_task": "Theo dõi chi phí API từng Orchestrator để đảm bảo tuân thủ chiến lược phân tầng Model.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 3.6,
         "y": 0.0,
@@ -126,5 +134,5 @@
       }
     }
   ],
-  "updated_at": "2026-11-30 11:46:43"
+  "updated_at": "2026-11-30 12:01:28"
 }

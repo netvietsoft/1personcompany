@@ -1,0 +1,17 @@
+{
+  "interventions": [
+    {
+      "department_id": "orch-marketing",
+      "department_name": "CMO Orchestrator & Joey (Distribution Director)",
+      "agent_id": "ESC-001",
+      "action": "ESCALATION_APPROVED",
+      "adapter": "local",
+      "message": "[ESC-001] APPROVED — Duyệt kết nối Token/Proxy đăng tự động 4 kênh MXH (FB Reels / YT Shorts / Threads / X)",
+      "dispatch_result": {
+        "dispatch_status": "EXECUTED_LOCALLY"
+      },
+      "timestamp": "2026-11-30 12:01:04",
+      "intervention_id": "INT-0001"
+    }
+  ]
+}

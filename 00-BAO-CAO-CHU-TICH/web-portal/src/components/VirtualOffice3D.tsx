@@ -397,11 +397,11 @@ export default function VirtualOffice3D({
           <div className="muted" style={{ marginBottom: 6 }}>
             {selectedAgent.job_title} · <b>{selectedAgent.department_name}</b>
           </div>
-          <div style={{ marginBottom: 8 }}>
+          <div style={{ marginBottom: 8, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
             <span className={`pill pill-${selectedAgent.work_status === "WORKING" ? "working" : selectedAgent.work_status === "IDLE" ? "idle" : selectedAgent.work_status === "ON_BREAK" ? "break" : selectedAgent.work_status === "PAUSED" ? "err" : "offline"}`}>
               {STATUS_LABEL[selectedAgent.work_status]}
-            </span>{" "}
-            <code>{selectedAgent.model_tier}</code>
+            </span>
+            <span className="pill pill-info">{selectedAgent.ai_provider} / {selectedAgent.ai_model}</span>
           </div>
           <div className="item-box" style={{ fontSize: "0.8rem" }}>
             <b>Công việc hiện tại:</b> {selectedAgent.current_task || selectedAgent.task}

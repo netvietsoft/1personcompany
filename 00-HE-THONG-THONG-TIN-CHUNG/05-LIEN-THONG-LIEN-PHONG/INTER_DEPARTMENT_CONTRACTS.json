@@ -60,11 +60,11 @@
     },
     {
       "contract_id": "CT-08",
-      "from_department": "orch-nhan-su",
-      "to_department": "ALL_DEPARTMENTS",
-      "artifact_type": "HR_ROSTER_NAMING_TITLE_AND_ACTION_STATUS",
-      "description": "Phòng Nhân sự kiểm soát toàn bộ Sổ bộ Nhân sự AI Tập đoàn: cấp mã nhân viên (NV-AI-*), đặt tên chính thức cho nhân sự Agent, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng ban, theo dõi trạng thái Action (Đang làm việc / Nghỉ / Tạm dừng) và bố trí vị trí bàn Văn phòng 3D ảo.",
-      "no_overlap_rule": "Mọi phòng ban có quyền đề xuất tăng/giảm nhân sự AI, nhưng việc cấp mã, đặt tên chuẩn, bổ nhiệm chức vụ và chấm trạng thái biên chế phải đồng bộ qua Phòng Nhân sự (HR_AGENT_ROSTER_MASTER.json & MySQL DB)."
+      "from_department": "ALL_DEPARTMENTS",
+      "to_department": "orch-nhan-su",
+      "artifact_type": "HR_STAFFING_REQUISITION_AND_ROSTER_CONTROL",
+      "description": "Quy trình 2 chiều chuẩn: Khi bất kỳ Orchestrator phòng ban nào cần thêm nhân sự AI, bổ nhiệm chức vụ/cấp bậc, đổi Model AI (Google/ChatGPT/Claude/DeepSeek/Muse/Grok/Qwen/Local) hoặc điều chuyển phòng ban → gửi Phiếu Yêu Cầu Nhân Sự (HR Requisition) sang Phòng Nhân sự. Phòng Nhân sự thẩm định và thực hiện cấp mã NV-AI-*, đặt tên nhân sự, bổ nhiệm chức vụ/cấp bậc, điều chuyển phòng, bố trí bàn 3D và theo dõi trạng thái Làm việc / Nghỉ.",
+      "no_overlap_rule": "Các phòng ban KHÔNG tự cấp mã nhân viên hay tự tạo Agent ngoài sổ bộ; chỉ Phòng Nhân sự (orch-nhan-su) có thẩm quyền cấp phát biên chế AI chính thức và đồng bộ lên HR_AGENT_ROSTER_MASTER.json & MySQL DB."
     }
   ]
 }

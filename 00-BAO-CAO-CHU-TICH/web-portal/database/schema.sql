@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS agents (
   job_title VARCHAR(220) NOT NULL,
   level VARCHAR(80) NOT NULL DEFAULT 'Specialist',
   team VARCHAR(140) DEFAULT 'Chung',
+  ai_provider VARCHAR(40) NOT NULL DEFAULT 'google',
+  ai_model VARCHAR(100) NOT NULL DEFAULT 'gemini-2.5-flash',
   model_tier VARCHAR(100) DEFAULT 'Haiku / Flash',
   account_status ENUM('ACTIVE', 'PAUSED') NOT NULL DEFAULT 'ACTIVE',
   work_status ENUM('WORKING', 'IDLE', 'ON_BREAK', 'OFFLINE', 'PAUSED') NOT NULL DEFAULT 'WORKING',
@@ -212,4 +214,27 @@ CREATE TABLE IF NOT EXISTS proven_playbooks (
   reusable_for_future_companies TINYINT(1) NOT NULL DEFAULT 1,
   status VARCHAR(40) NOT NULL DEFAULT 'PROVEN_BLUEPRINT',
   recorded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. Phieu Yeu Cau Nhan Su (Orchestrator phong ban gui sang PHONG NHAN SU cap ma/chuc vu/dieu chuyen)
+CREATE TABLE IF NOT EXISTS hr_requisitions (
+  req_id VARCHAR(60) PRIMARY KEY,
+  request_type ENUM('REQUEST_HIRE', 'REQUEST_TRANSFER', 'REQUEST_PROMOTE') NOT NULL DEFAULT 'REQUEST_HIRE',
+  requesting_department VARCHAR(80) NOT NULL,
+  target_department VARCHAR(80) DEFAULT NULL,
+  target_agent_id VARCHAR(80) DEFAULT NULL,
+  requested_job_title VARCHAR(220) NOT NULL,
+  requested_level VARCHAR(80) DEFAULT 'Specialist',
+  preferred_provider VARCHAR(40) DEFAULT 'google',
+  preferred_model VARCHAR(100) DEFAULT 'gemini-2.5-flash',
+  quantity INT NOT NULL DEFAULT 1,
+  justification TEXT,
+  status ENUM('PENDING', 'FULFILLED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+  fulfilled_agent_id VARCHAR(80) DEFAULT NULL,
+  fulfilled_employee_code VARCHAR(40) DEFAULT NULL,
+  hr_note TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  processed_at DATETIME NULL,
+  INDEX idx_hr_req_status (status),
+  INDEX idx_hr_req_dept (requesting_department)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -45,11 +45,13 @@
       "display_name": "Ngọc Hân",
       "job_title": "Tổng Giám Đốc Điều Hành AI",
       "level": "C-Level / Director",
+      "ai_provider": "openai",
+      "ai_model": "gpt-5",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#38bdf8",
       "work_status": "WORKING",
       "current_task": "Điều phối nhịp độ hoạt động giữa Marketing, Kinh doanh, Tài chính, SP&CN, Vận hành và Ban Đầu tư.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 14.4,
         "y": 0.0,
@@ -69,11 +71,13 @@
       "display_name": "Đức Anh",
       "job_title": "Điều phối viên Liên thông Liên phòng",
       "level": "Specialist",
+      "ai_provider": "qwen",
+      "ai_model": "qwen3-coder-plus",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#38bdf8",
       "work_status": "WORKING",
       "current_task": "Theo dõi mọi phiếu Handoff (CT-01..CT-07) để không bị tắc nghẽn giữa các khối/phòng.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 16.8,
         "y": 0.0,
@@ -93,11 +97,13 @@
       "display_name": "Phương Linh",
       "job_title": "Chuyên viên Cân đối KPI & Tài nguyên Phòng ban",
       "level": "Specialist",
+      "ai_provider": "muse",
+      "ai_model": "muse-fast",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#38bdf8",
       "work_status": "IDLE",
       "current_task": "Đang chờ đầu việc mới từ Orchestrator",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": 19.2,
         "y": 0.0,
@@ -106,5 +112,5 @@
       }
     }
   ],
-  "updated_at": "2026-11-30 11:46:43"
+  "updated_at": "2026-11-30 12:01:28"
 }

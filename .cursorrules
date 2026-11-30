@@ -1,0 +1,7 @@
+# .cursorrules — Universal Rules for Cursor / Muse / Grok / DeepSeek / ChatGPT / Claude / Gemini Agents
+Always read and follow `AGENTS.md` (single source of truth for NextAI Group OS v5.2).
+1. Multi-model provider registry: `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`.
+2. Shared skills: `.agents/skills/` (including `hr-staffing-requisition/SKILL.md`).
+3. Department isolation: edit ONLY within your department's `owns` scope; coordinate across departments via `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
+4. Staffing protocol (CT-08): when any Department Orchestrator needs more AI agents, title promotion, model reassignment, or transfer, submit an HR Requisition to `TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/YEU-CAU/hr_requisitions.json` (or `POST /api/hr/requisitions`) for HR (`orch-nhan-su`) to issue `NV-AI-*` code, name, job title, 3D desk, and track Action status.
+5. Never repeat distilled errors in `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.

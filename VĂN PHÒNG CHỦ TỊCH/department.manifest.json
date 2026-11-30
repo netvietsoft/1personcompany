@@ -43,15 +43,17 @@
       "display_name": "Minh Quân",
       "job_title": "Chánh Văn Phòng Chủ Tịch (Orchestrator)",
       "level": "C-Level / Director",
+      "ai_provider": "openai",
+      "ai_model": "gpt-5",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#f59e0b",
       "work_status": "WORKING",
       "current_task": "Tổng hợp báo cáo toàn Tập đoàn mỗi ngày để Chủ tịch nắm trọn trong 10–15 phút.",
-      "last_action_at": "2026-11-30 11:56:55",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -21.6,
-        "y": 0,
-        "z": -16,
+        "y": 0.0,
+        "z": -16.0,
         "zone": "Văn Phòng Chủ Tịch"
       }
     },
@@ -67,15 +69,17 @@
       "display_name": "Bảo Ngọc",
       "job_title": "Thư ký Phân loại Quyết định Vượt cấp",
       "level": "Specialist",
+      "ai_provider": "google",
+      "ai_model": "gemini-2.5-flash",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#f59e0b",
       "work_status": "WORKING",
       "current_task": "Sắp xếp ưu tiên Escalation (Live Keys, Ngân sách, Phát hành, Công ty mới) trình Chủ tịch.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -19.2,
-        "y": 0,
-        "z": -16,
+        "y": 0.0,
+        "z": -16.0,
         "zone": "Văn Phòng Chủ Tịch"
       }
     },
@@ -91,15 +95,17 @@
       "display_name": "Tuấn Kiệt",
       "job_title": "Chuyên viên Theo dõi Chỉ thị Can thiệp",
       "level": "Specialist",
+      "ai_provider": "anthropic",
+      "ai_model": "claude-haiku-3.5",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#f59e0b",
       "work_status": "WORKING",
       "current_task": "Đảm bảo 100% lệnh can thiệp từ Web Portal / ao / paseo được phòng ban xử lý đúng hạn.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -16.8,
-        "y": 0,
-        "z": -16,
+        "y": 0.0,
+        "z": -16.0,
         "zone": "Văn Phòng Chủ Tịch"
       }
     },
@@ -115,18 +121,20 @@
       "display_name": "Lan Anh",
       "job_title": "Thủ thư Hệ thống Thông tin Chung & Chưng cất",
       "level": "Specialist",
+      "ai_provider": "anthropic",
+      "ai_model": "claude-sonnet-4",
       "managed_by_hr": "orch-nhan-su",
       "avatar_color": "#f59e0b",
       "work_status": "WORKING",
       "current_task": "Chưng cất Lỗi & Quy trình hiệu quả để sẵn sàng nhân bản cho các Công ty 1 Người tương lai.",
-      "last_action_at": "2026-11-30 11:46:43",
+      "last_action_at": "2026-11-30 12:01:28",
       "desk_position": {
         "x": -14.4,
-        "y": 0,
-        "z": -16,
+        "y": 0.0,
+        "z": -16.0,
         "zone": "Văn Phòng Chủ Tịch"
       }
     }
   ],
-  "updated_at": "2026-11-30 11:56:55"
+  "updated_at": "2026-11-30 12:01:28"
 }

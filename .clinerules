@@ -1,5 +1,5 @@
-# .clinerules — Unified Rules for NextAI Multi-Orchestrator Corporation
-1. Read `AGENTS.md`, `00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/company.config.json`, and `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
-2. Respect Department Orchestrator boundaries (`department.manifest.json` `owns`); communicate across departments strictly through `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
-3. Never overwrite user input files (`inbox_links.txt`, `directives.json`), never hardcode local drive paths, never fake QA pass reports, and never switch AdMob/AdSense test keys to live keys without Chairman Escalation approval.
-4. Distill newly discovered errors into `02-CHUNG-CAT-LOI/` and proven workflows into `03-CHUNG-CAT-QUY-TRINH/`.
+# .clinerules — Unified Multi-Model Rules (Google, ChatGPT, Claude, DeepSeek, Muse, Grok, Qwen, Local)
+1. Read `AGENTS.md`, `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`, `00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/company.config.json`, and `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md`.
+2. Shared skills live at `.agents/skills/` for ALL AI models and agent harnesses.
+3. Respect Department Orchestrator `owns` boundaries (`department.manifest.json`).
+4. When any Department Orchestrator needs new AI staff, title promotion, model change, or transfer, submit an HR Requisition to `TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/YEU-CAU/hr_requisitions.json` (or `POST /api/hr/requisitions`) so HR (`orch-nhan-su`) issues the `NV-AI-*` code, name, title, 3D seat, and tracks Action status.

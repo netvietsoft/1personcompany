@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import VirtualOffice3D from "./VirtualOffice3D";
-import type { ActivityLogEntry, AgentRecord, DbStatus, DepartmentSummary, WorkStatus } from "@/lib/types";
+import type { ActivityLogEntry, AgentRecord, AiProviderInfo, DbStatus, DepartmentSummary, HrRequisition, RequisitionType, WorkStatus } from "@/lib/types";
 
 type TabKey =
   | "executive"
@@ -34,12 +34,15 @@ export default function ChairmanPortalApp() {
   const [allAgents, setAllAgents] = useState<AgentRecord[]>([]);
   const [actionSummary, setActionSummary] = useState<any>(null);
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+  const [providers, setProviders] = useState<AiProviderInfo[]>([]);
+  const [requisitions, setRequisitions] = useState<HrRequisition[]>([]);
 
   // Filters for Action & HR
   const [actionDeptFilter, setActionDeptFilter] = useState("");
   const [actionStatusFilter, setActionStatusFilter] = useState("");
   const [actionSearch, setActionSearch] = useState("");
   const [hrDeptFilter, setHrDeptFilter] = useState("");
+  const [hrProviderFilter, setHrProviderFilter] = useState("");
   const [hrSearch, setHrSearch] = useState("");
 
   // Department drill-down
@@ -51,9 +54,34 @@ export default function ChairmanPortalApp() {
   const [knowledgeData, setKnowledgeData] = useState<any>(null);
   const [knowSubtab, setKnowSubtab] = useState<"vision" | "errors" | "playbooks">("vision");
 
-  // Modals: HR Edit & HR Hire
+  // Modals: HR Edit, HR Hire, Department Requisition Request, HR Process Requisition
   const [editingAgent, setEditingAgent] = useState<AgentRecord | null>(null);
   const [showHireModal, setShowHireModal] = useState(false);
+  const [showReqModal, setShowReqModal] = useState(false);
+  const [fulfillingReq, setFulfillingReq] = useState<HrRequisition | null>(null);
+  const [fulfillForm, setFulfillForm] = useState({
+    display_name: "",
+    codename: "",
+    job_title: "",
+    level: "Specialist",
+    ai_provider: "google",
+    ai_model: "gemini-2.5-flash",
+    work_status: "WORKING" as WorkStatus,
+    target_department_id: "orch-marketing",
+    hr_note: "",
+  });
+  const [reqForm, setReqForm] = useState({
+    request_type: "REQUEST_HIRE" as RequisitionType,
+    requesting_department: "orch-marketing",
+    target_department: "orch-marketing",
+    target_agent_id: "",
+    requested_job_title: "",
+    requested_level: "Specialist",
+    preferred_provider: "google",
+    preferred_model: "gemini-2.5-flash",
+    quantity: 1,
+    justification: "",
+  });
 
   // Intervene form
   const [ivDept, setIvDept] = useState("orch-marketing");
@@ -82,10 +110,15 @@ export default function ChairmanPortalApp() {
     job_title: "",
     level: "Specialist",
     team: "Mở rộng chuyên sâu",
-    model_tier: "Haiku / Flash",
+    ai_provider: "google",
+    ai_model: "gemini-2.5-flash",
+    model_tier: "google / gemini-2.5-flash",
     task: "",
     work_status: "WORKING" as WorkStatus,
   });
+
+  const getModelsForProvider = (providerId: string) =>
+    providers.find((p) => p.id === providerId)?.models || [];
 
   const notify = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
@@ -94,9 +127,11 @@ export default function ChairmanPortalApp() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes] = await Promise.all([
+      const [ovRes, actRes, provRes, reqRes] = await Promise.all([
         fetch("/api/overview").then((r) => r.json()),
         fetch("/api/action").then((r) => r.json()),
+        fetch("/api/providers").then((r) => r.json()),
+        fetch("/api/hr/requisitions").then((r) => r.json()),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
@@ -108,6 +143,8 @@ export default function ChairmanPortalApp() {
         setActionSummary(actRes.summary || null);
         setActivityLogs(actRes.logs || []);
       }
+      if (provRes.ok) setProviders(provRes.providers || []);
+      if (reqRes.ok) setRequisitions(reqRes.requisitions || []);
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -191,7 +228,9 @@ export default function ChairmanPortalApp() {
           job_title: editingAgent.job_title,
           level: editingAgent.level,
           team: editingAgent.team,
-          model_tier: editingAgent.model_tier,
+          ai_provider: editingAgent.ai_provider,
+          ai_model: editingAgent.ai_model,
+          model_tier: `${editingAgent.ai_provider} / ${editingAgent.ai_model}`,
           current_task: editingAgent.current_task,
           work_status: editingAgent.work_status,
           target_department_id: editingAgent.department_id,
@@ -227,6 +266,70 @@ export default function ChairmanPortalApp() {
       await loadDepartmentDetail(selectedDeptId);
     } catch (err: any) {
       notify(err?.message || "Lỗi tuyển nhân sự AI", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitRequisition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/hr/requisitions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reqForm),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(`Đã gửi phiếu ${res.requisition.req_id} sang PHÒNG NHÂN SỰ chờ cấp mã NV & bổ nhiệm.`);
+      setShowReqModal(false);
+      setReqForm({ ...reqForm, requested_job_title: "", justification: "", target_agent_id: "" });
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi gửi yêu cầu nhân sự", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openFulfillModal = (r: HrRequisition) => {
+    setFulfillingReq(r);
+    setFulfillForm({
+      display_name: "",
+      codename: `${r.preferred_provider || "google"}_${(r.preferred_model || "agent").replace(/[^a-z0-9]+/gi, "_")}`,
+      job_title: r.requested_job_title,
+      level: r.requested_level || "Specialist",
+      ai_provider: r.preferred_provider || "google",
+      ai_model: r.preferred_model || "gemini-2.5-flash",
+      work_status: "WORKING",
+      target_department_id: r.target_department || r.requesting_department,
+      hr_note: "",
+    });
+  };
+
+  const handleProcessRequisition = async (reqId: string, decision: "FULFILL" | "REJECT") => {
+    setBusy(true);
+    try {
+      const payload =
+        decision === "REJECT"
+          ? { decision: "REJECT", hr_note: window.prompt("Lý do Phòng Nhân sự từ chối phiếu:", "Chưa đủ chỉ tiêu ngân sách") || "Từ chối" }
+          : { decision: "FULFILL", ...fulfillForm };
+      const res = await fetch(`/api/hr/requisitions/${encodeURIComponent(reqId)}/process`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(
+        decision === "FULFILL"
+          ? `Phòng Nhân sự đã cấp mã ${res.agent?.employee_code || ""} (${res.agent?.display_name || ""}) bàn giao về ${res.agent?.department_name || ""}!`
+          : `Đã từ chối phiếu ${reqId}.`
+      );
+      setFulfillingReq(null);
+      await loadAll();
+      await loadDepartmentDetail(selectedDeptId);
+    } catch (err: any) {
+      notify(err?.message || "Lỗi xử lý phiếu nhân sự", true);
     } finally {
       setBusy(false);
     }
@@ -300,12 +403,15 @@ export default function ChairmanPortalApp() {
 
   const filteredHrAgents = allAgents.filter((a) => {
     if (hrDeptFilter && a.department_id !== hrDeptFilter) return false;
+    if (hrProviderFilter && a.ai_provider !== hrProviderFilter) return false;
     if (hrSearch.trim()) {
       const q = hrSearch.toLowerCase();
-      if (!`${a.employee_code} ${a.id} ${a.display_name} ${a.name} ${a.job_title} ${a.level} ${a.department_name} ${a.team}`.toLowerCase().includes(q)) return false;
+      if (!`${a.employee_code} ${a.id} ${a.display_name} ${a.name} ${a.job_title} ${a.level} ${a.department_name} ${a.team} ${a.ai_provider} ${a.ai_model}`.toLowerCase().includes(q)) return false;
     }
     return true;
   });
+
+  const pendingReqs = requisitions.filter((r) => r.status === "PENDING");
 
   const tabTitles: Record<TabKey, string> = {
     executive: "👑 Báo Cáo Điều Hành Riêng Của Chủ Tịch",
@@ -366,7 +472,9 @@ export default function ChairmanPortalApp() {
           </button>
           <button className={`nav-btn ${tab === "hr" ? "active" : ""}`} onClick={() => setTab("hr")}>
             <span>👥 Phòng Nhân Sự</span>
-            <span className="pill pill-info">{allAgents.length}</span>
+            <span className={`pill ${pendingReqs.length > 0 ? "pill-idle" : "pill-info"}`}>
+              {pendingReqs.length > 0 ? `${pendingReqs.length} phiếu` : allAgents.length}
+            </span>
           </button>
           <button className={`nav-btn ${tab === "departments" ? "active" : ""}`} onClick={() => setTab("departments")}>
             <span>🏢 10 Phòng / Khối</span>
@@ -675,65 +783,130 @@ export default function ChairmanPortalApp() {
           </div>
         )}
 
-        {/* TAB 4: PHÒNG NHÂN SỰ (HR CONTROL CENTER) */}
+        {/* TAB 4: PHÒNG NHÂN SỰ (HR CONTROL CENTER + REQUISITIONS + MULTI-MODEL) */}
         {tab === "hr" && (
-          <div className="card card-accent-pink">
-            <div className="card-head">
-              <div>
-                <h2>👥 Phòng Nhân Sự (`orch-nhan-su`) — Sổ Bộ Nhân Sự AI Toàn Tập Đoàn</h2>
-                <div className="muted">Kiểm soát toàn bộ nhân sự AI (không giới hạn số lượng): Cấp mã NV, Đặt tên nhân sự, Bổ nhiệm chức vụ/cấp bậc, Điều chuyển phòng &amp; Tọa độ 3D.</div>
+          <>
+            <div className="card card-accent-amber">
+              <div className="card-head">
+                <div>
+                  <h2>📥 Phiếu Yêu Cầu Nhân Sự Từ Các Orchestrator Phòng Ban (Hợp đồng `CT-08`)</h2>
+                  <div className="muted">Orchestrator phòng ban gửi phiếu xin cấp người / bổ nhiệm / điều chuyển ➔ Phòng Nhân sự trực tiếp cấp mã NV, đặt tên, gán Model AI &amp; theo dõi Action.</div>
+                </div>
+                <div className="btn-row">
+                  <span className={`pill ${pendingReqs.length > 0 ? "pill-idle" : "pill-working"}`}>{pendingReqs.length} phiếu chờ xử lý</span>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(true)}>📩 Tạo Phiếu Yêu Cầu Từ Phòng Ban</button>
+                </div>
+              </div>
+              {requisitions.length === 0 ? (
+                <p className="muted">Chưa có phiếu yêu cầu nhân sự nào.</p>
+              ) : (
+                requisitions.map((r) => (
+                  <div className="item-box" key={r.req_id}>
+                    <div className="item-box-head">
+                      <div>
+                        <code>{r.req_id}</code> <span className="pill pill-info">{r.request_type}</span>{" "}
+                        <b>{r.requested_job_title}</b> ({r.requested_level})
+                      </div>
+                      <span className={`pill ${r.status === "FULFILLED" ? "pill-working" : r.status === "REJECTED" ? "pill-err" : "pill-idle"}`}>{r.status}</span>
+                    </div>
+                    <div className="muted">
+                      Phòng yêu cầu: <b>{r.requesting_department}</b> · Model đề xuất: <code>{r.preferred_provider} / {r.preferred_model}</code> · Ngày gửi: {r.created_at}
+                    </div>
+                    <div style={{ margin: "5px 0" }}>{r.justification}</div>
+                    {r.hr_note && <div style={{ color: "#86efac", fontSize: "0.82rem" }}>📝 Phòng Nhân sự: {r.hr_note}</div>}
+                    {r.status === "PENDING" && (
+                      <div className="btn-row" style={{ marginTop: 8 }}>
+                        <button className="btn btn-success btn-sm" onClick={() => openFulfillModal(r)}>✓ Phòng Nhân Sự Cấp Mã NV, Đặt Tên &amp; Bổ Nhiệm</button>
+                        <button className="btn btn-danger btn-sm" onClick={() => handleProcessRequisition(r.req_id, "REJECT")}>✕ Từ Chối</button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="card card-accent-blue">
+              <div className="card-head">
+                <h2>🤖 Phân Bổ Hệ Sinh Thái Đa-Model Dùng Chung ({providers.length} Nhà Cung Cấp)</h2>
+                <span className="muted">Cấu hình chung: <code>ai_providers_registry.json</code></span>
               </div>
               <div className="btn-row">
-                <select value={hrDeptFilter} onChange={(e) => setHrDeptFilter(e.target.value)}>
-                  <option value="">Tất cả 10 phòng ban</option>
-                  {departments.map((d) => (
-                    <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                  ))}
-                </select>
-                <input placeholder="Tìm mã NV, tên, chức vụ..." value={hrSearch} onChange={(e) => setHrSearch(e.target.value)} />
-                <button className="btn btn-primary" onClick={() => setShowHireModal(true)}>➕ Tuyển Nhân Sự AI Mới</button>
+                <button className={`btn btn-sm ${hrProviderFilter === "" ? "btn-primary" : "btn-secondary"}`} onClick={() => setHrProviderFilter("")}>
+                  Tất cả ({allAgents.length})
+                </button>
+                {providers.map((p) => {
+                  const cnt = allAgents.filter((a) => a.ai_provider === p.id).length;
+                  return (
+                    <button
+                      key={p.id}
+                      className={`btn btn-sm ${hrProviderFilter === p.id ? "btn-primary" : "btn-secondary"}`}
+                      onClick={() => setHrProviderFilter(p.id)}
+                    >
+                      {p.name} ({cnt})
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div style={{ overflowX: "auto" }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã NV</th>
-                    <th>Tên Nhân Sự &amp; Codename</th>
-                    <th>Chức Vụ &amp; Cấp Bậc</th>
-                    <th>Phòng Ban</th>
-                    <th>Model</th>
-                    <th>Trạng Thái Action</th>
-                    <th>Vị Trí 3D</th>
-                    <th>Thao Tác Phòng Nhân Sự</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredHrAgents.map((a) => {
-                    const meta = WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
-                    return (
-                      <tr key={a.id}>
-                        <td><code>{a.employee_code}</code><div className="muted" style={{ fontSize: "0.72rem" }}>{a.id}</div></td>
-                        <td><b>{a.display_name}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.name}</div></td>
-                        <td><b>{a.job_title}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.level} · {a.team}</div></td>
-                        <td>{a.department_name}</td>
-                        <td><code>{a.model_tier}</code></td>
-                        <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
-                        <td><code>({a.desk_position?.x}, {a.desk_position?.z})</code></td>
-                        <td>
-                          <div className="btn-row">
-                            <button className="btn btn-primary btn-sm" onClick={() => setEditingAgent(a)}>✏️ Đặt Tên / Chức Vụ</button>
-                            <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(a.department_id, a.id)}>⚡ Lệnh</button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="card card-accent-pink">
+              <div className="card-head">
+                <div>
+                  <h2>👥 Sổ Bộ Nhân Sự AI Toàn Tập Đoàn (`HR_AGENT_ROSTER_MASTER.json`)</h2>
+                  <div className="muted">Hiển thị {filteredHrAgents.length}/{allAgents.length} nhân sự — Không giới hạn số lượng.</div>
+                </div>
+                <div className="btn-row">
+                  <select value={hrDeptFilter} onChange={(e) => setHrDeptFilter(e.target.value)}>
+                    <option value="">Tất cả 10 phòng ban</option>
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                    ))}
+                  </select>
+                  <input placeholder="Tìm mã NV, tên, chức vụ, model..." value={hrSearch} onChange={(e) => setHrSearch(e.target.value)} />
+                  <button className="btn btn-primary" onClick={() => setShowHireModal(true)}>➕ Cấp Trực Tiếp (HR)</button>
+                </div>
+              </div>
+
+              <div style={{ overflowX: "auto" }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã NV</th>
+                      <th>Tên Nhân Sự &amp; Codename</th>
+                      <th>Chức Vụ &amp; Cấp Bậc</th>
+                      <th>Phòng Ban</th>
+                      <th>Nhà Cung Cấp &amp; Model AI</th>
+                      <th>Trạng Thái Action</th>
+                      <th>Vị Trí 3D</th>
+                      <th>Thao Tác Phòng Nhân Sự</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredHrAgents.map((a) => {
+                      const meta = WORK_STATUS_META[a.work_status] || WORK_STATUS_META.WORKING;
+                      return (
+                        <tr key={a.id}>
+                          <td><code>{a.employee_code}</code><div className="muted" style={{ fontSize: "0.72rem" }}>{a.id}</div></td>
+                          <td><b>{a.display_name}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.name}</div></td>
+                          <td><b>{a.job_title}</b><div className="muted" style={{ fontSize: "0.76rem" }}>{a.level} · {a.team}</div></td>
+                          <td>{a.department_name}</td>
+                          <td><span className="pill pill-info">{a.ai_provider}</span> <code>{a.ai_model}</code></td>
+                          <td><span className={`pill ${meta.cls}`}>{meta.label}</span></td>
+                          <td><code>({a.desk_position?.x}, {a.desk_position?.z})</code></td>
+                          <td>
+                            <div className="btn-row">
+                              <button className="btn btn-primary btn-sm" onClick={() => setEditingAgent(a)}>✏️ Sửa HR</button>
+                              <button className="btn btn-secondary btn-sm" onClick={() => jumpIntervene(a.department_id, a.id)}>⚡ Lệnh</button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          </>
         )}
 
         {/* TAB 5: DEPARTMENTS DRILL-DOWN */}
@@ -769,7 +942,19 @@ export default function ChairmanPortalApp() {
                       </div>
                       <div className="btn-row">
                         <button className="btn btn-primary btn-sm" onClick={() => jumpIntervene(deptDetail.manifest.id)}>⚡ Can Thiệp Phòng Này</button>
-                        <button className="btn btn-success btn-sm" onClick={() => { setHireForm({ ...hireForm, department_id: deptDetail.manifest.id }); setShowHireModal(true); }}>➕ Tuyển Agent Vào Phòng</button>
+                        <button
+                          className="btn btn-success btn-sm"
+                          onClick={() => {
+                            setReqForm({
+                              ...reqForm,
+                              requesting_department: deptDetail.manifest.id,
+                              target_department: deptDetail.manifest.id,
+                            });
+                            setShowReqModal(true);
+                          }}
+                        >
+                          📩 Gửi Yêu Cầu Xin Cấp Nhân Sự Sang Phòng Nhân Sự
+                        </button>
                       </div>
                     </div>
                     <p>{deptDetail.manifest?.mission}</p>
@@ -1077,17 +1262,42 @@ export default function ChairmanPortalApp() {
               </div>
               <div className="form-row-2">
                 <label>
-                  Trạng thái Action
-                  <select value={editingAgent.work_status} onChange={(e) => setEditingAgent({ ...editingAgent, work_status: e.target.value as WorkStatus })}>
-                    <option value="WORKING">🟢 Đang làm việc (WORKING)</option>
-                    <option value="IDLE">🟡 Chờ việc (IDLE)</option>
-                    <option value="ON_BREAK">🟣 Đang nghỉ (ON_BREAK)</option>
-                    <option value="OFFLINE">⚪ Ngoại tuyến (OFFLINE)</option>
-                    <option value="PAUSED">🔴 Tạm dừng (PAUSED)</option>
+                  Nhà cung cấp AI (Google / ChatGPT / Claude / DeepSeek / Muse / Grok...)
+                  <select
+                    value={editingAgent.ai_provider || "google"}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      const ms = getModelsForProvider(p);
+                      setEditingAgent({ ...editingAgent, ai_provider: p, ai_model: ms[0]?.id || "" });
+                    }}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
                   </select>
                 </label>
-                <label>Tầng Model <input value={editingAgent.model_tier} onChange={(e) => setEditingAgent({ ...editingAgent, model_tier: e.target.value })} /></label>
+                <label>
+                  Model AI cụ thể
+                  <select
+                    value={editingAgent.ai_model || ""}
+                    onChange={(e) => setEditingAgent({ ...editingAgent, ai_model: e.target.value })}
+                  >
+                    {getModelsForProvider(editingAgent.ai_provider || "google").map((m) => (
+                      <option key={m.id} value={m.id}>{m.id} — {m.tier}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
+              <label>
+                Trạng thái Action (Làm việc / Nghỉ / Tạm dừng)
+                <select value={editingAgent.work_status} onChange={(e) => setEditingAgent({ ...editingAgent, work_status: e.target.value as WorkStatus })}>
+                  <option value="WORKING">🟢 Đang làm việc (WORKING)</option>
+                  <option value="IDLE">🟡 Chờ việc (IDLE)</option>
+                  <option value="ON_BREAK">🟣 Đang nghỉ (ON_BREAK)</option>
+                  <option value="OFFLINE">⚪ Ngoại tuyến (OFFLINE)</option>
+                  <option value="PAUSED">🔴 Tạm dừng (PAUSED)</option>
+                </select>
+              </label>
               <label>Công việc hiện tại <textarea rows={2} value={editingAgent.current_task} onChange={(e) => setEditingAgent({ ...editingAgent, current_task: e.target.value })} /></label>
               <div className="btn-row">
                 <button type="button" className="btn btn-secondary" onClick={() => setEditingAgent(null)}>Hủy</button>
@@ -1120,7 +1330,32 @@ export default function ChairmanPortalApp() {
                 <label>Codename kỹ thuật <input required placeholder="VD: TikTok_Live_Bot" value={hireForm.codename} onChange={(e) => setHireForm({ ...hireForm, codename: e.target.value })} /></label>
               </div>
               <label>Chức vụ bổ nhiệm <input required placeholder="VD: Chuyên viên Tối ưu Livestream TikTok" value={hireForm.job_title} onChange={(e) => setHireForm({ ...hireForm, job_title: e.target.value })} /></label>
-              <div className="form-row-3">
+              <div className="form-row-2">
+                <label>
+                  Nhà cung cấp AI
+                  <select
+                    value={hireForm.ai_provider}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      const ms = getModelsForProvider(p);
+                      setHireForm({ ...hireForm, ai_provider: p, ai_model: ms[0]?.id || "" });
+                    }}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Model AI
+                  <select value={hireForm.ai_model} onChange={(e) => setHireForm({ ...hireForm, ai_model: e.target.value })}>
+                    {getModelsForProvider(hireForm.ai_provider).map((m) => (
+                      <option key={m.id} value={m.id}>{m.id} — {m.tier}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="form-row-2">
                 <label>
                   Cấp bậc
                   <select value={hireForm.level} onChange={(e) => setHireForm({ ...hireForm, level: e.target.value })}>
@@ -1131,20 +1366,11 @@ export default function ChairmanPortalApp() {
                   </select>
                 </label>
                 <label>
-                  Tầng Model
-                  <select value={hireForm.model_tier} onChange={(e) => setHireForm({ ...hireForm, model_tier: e.target.value })}>
-                    <option value="Opus / Pro">Opus / Pro</option>
-                    <option value="Sonnet / Standard">Sonnet / Standard</option>
-                    <option value="Haiku / Flash">Haiku / Flash</option>
-                    <option value="Local GPU (0-Token)">Local GPU (0-Token)</option>
-                  </select>
-                </label>
-                <label>
                   Trạng thái khởi tạo
                   <select value={hireForm.work_status} onChange={(e) => setHireForm({ ...hireForm, work_status: e.target.value as WorkStatus })}>
-                    <option value="WORKING">Đang làm việc</option>
-                    <option value="IDLE">Chờ việc</option>
-                    <option value="ON_BREAK">Đang nghỉ</option>
+                    <option value="WORKING">🟢 Đang làm việc</option>
+                    <option value="IDLE">🟡 Chờ việc</option>
+                    <option value="ON_BREAK">🟣 Đang nghỉ</option>
                   </select>
                 </label>
               </div>
@@ -1152,6 +1378,189 @@ export default function ChairmanPortalApp() {
               <div className="btn-row">
                 <button type="button" className="btn btn-secondary" onClick={() => setShowHireModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary" disabled={busy}>Cấp Mã NV &amp; Tuyển Vào Văn Phòng 3D</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ORCHESTRATOR PHÒNG BAN GỬI PHIẾU YÊU CẦU NHÂN SỰ SANG PHÒNG NHÂN SỰ */}
+      {showReqModal && (
+        <div className="modal">
+          <div className="modal-card">
+            <div className="card-head">
+              <h2>📩 Gửi Phiếu Yêu Cầu Nhân Sự Sang Phòng Nhân Sự (`CT-08`)</h2>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(false)}>✕</button>
+            </div>
+            <form className="form-stack" onSubmit={handleSubmitRequisition}>
+              <div className="form-row-2">
+                <label>
+                  Loại yêu cầu
+                  <select value={reqForm.request_type} onChange={(e) => setReqForm({ ...reqForm, request_type: e.target.value as RequisitionType })}>
+                    <option value="REQUEST_HIRE">Xin cấp thêm Nhân sự AI mới</option>
+                    <option value="REQUEST_PROMOTE">Xin bổ nhiệm chức vụ / đổi Model AI</option>
+                    <option value="REQUEST_TRANSFER">Xin điều chuyển nhân sự sang phòng khác</option>
+                  </select>
+                </label>
+                <label>
+                  Phòng ban gửi yêu cầu
+                  <select value={reqForm.requesting_department} onChange={(e) => setReqForm({ ...reqForm, requesting_department: e.target.value, target_department: e.target.value })}>
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {reqForm.request_type !== "REQUEST_HIRE" && (
+                <div className="form-row-2">
+                  <label>
+                    Nhân sự AI cần bổ nhiệm / điều chuyển
+                    <select value={reqForm.target_agent_id} onChange={(e) => setReqForm({ ...reqForm, target_agent_id: e.target.value })}>
+                      <option value="">— Chọn nhân sự —</option>
+                      {allAgents.map((a) => (
+                        <option key={a.id} value={a.id}>{a.employee_code} — {a.display_name} ({a.department_name})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Phòng ban đích
+                    <select value={reqForm.target_department} onChange={(e) => setReqForm({ ...reqForm, target_department: e.target.value })}>
+                      {departments.map((d) => (
+                        <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              <div className="form-row-2">
+                <label>Chức vụ đề xuất <input required placeholder="VD: Chuyên viên SEO & Traffic YouTube" value={reqForm.requested_job_title} onChange={(e) => setReqForm({ ...reqForm, requested_job_title: e.target.value })} /></label>
+                <label>
+                  Cấp bậc đề xuất
+                  <select value={reqForm.requested_level} onChange={(e) => setReqForm({ ...reqForm, requested_level: e.target.value })}>
+                    <option value="C-Level / Director">C-Level / Director</option>
+                    <option value="Manager / Lead">Manager / Lead</option>
+                    <option value="Senior Specialist">Senior Specialist</option>
+                    <option value="Specialist">Specialist</option>
+                  </select>
+                </label>
+              </div>
+              <div className="form-row-2">
+                <label>
+                  Hãng AI đề xuất (Google / ChatGPT / Claude / DeepSeek / Muse / Grok...)
+                  <select
+                    value={reqForm.preferred_provider}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      const ms = getModelsForProvider(p);
+                      setReqForm({ ...reqForm, preferred_provider: p, preferred_model: ms[0]?.id || "" });
+                    }}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Model đề xuất
+                  <select value={reqForm.preferred_model} onChange={(e) => setReqForm({ ...reqForm, preferred_model: e.target.value })}>
+                    {getModelsForProvider(reqForm.preferred_provider).map((m) => (
+                      <option key={m.id} value={m.id}>{m.id}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label>Lý do / Nhiệm vụ cần bổ sung <textarea rows={3} required value={reqForm.justification} onChange={(e) => setReqForm({ ...reqForm, justification: e.target.value })} /></label>
+              <div className="btn-row">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowReqModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Gửi Phiếu Sang Phòng Nhân Sự</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PHÒNG NHÂN SỰ DUYỆT & CẤP MÃ NV / ĐẶT TÊN / BỔ NHIỆM TỪ PHIẾU YÊU CẦU */}
+      {fulfillingReq && (
+        <div className="modal">
+          <div className="modal-card">
+            <div className="card-head">
+              <h2>✓ Phòng Nhân Sự Cấp Phát Theo Phiếu {fulfillingReq.req_id}</h2>
+              <button className="btn btn-secondary btn-sm" onClick={() => setFulfillingReq(null)}>✕</button>
+            </div>
+            <div className="item-box">
+              <b>Phòng yêu cầu:</b> {fulfillingReq.requesting_department} · <b>Loại:</b> {fulfillingReq.request_type}<br />
+              <span className="muted">{fulfillingReq.justification}</span>
+            </div>
+            <form
+              className="form-stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleProcessRequisition(fulfillingReq.req_id, "FULFILL");
+              }}
+            >
+              <div className="form-row-2">
+                <label>Đặt tên nhân sự chính thức <input required placeholder="VD: Thiên Ân" value={fulfillForm.display_name} onChange={(e) => setFulfillForm({ ...fulfillForm, display_name: e.target.value })} /></label>
+                <label>Codename kỹ thuật <input required value={fulfillForm.codename} onChange={(e) => setFulfillForm({ ...fulfillForm, codename: e.target.value })} /></label>
+              </div>
+              <div className="form-row-2">
+                <label>Bổ nhiệm chức vụ <input required value={fulfillForm.job_title} onChange={(e) => setFulfillForm({ ...fulfillForm, job_title: e.target.value })} /></label>
+                <label>
+                  Cấp bậc
+                  <select value={fulfillForm.level} onChange={(e) => setFulfillForm({ ...fulfillForm, level: e.target.value })}>
+                    <option value="C-Level / Director">C-Level / Director</option>
+                    <option value="Manager / Lead">Manager / Lead</option>
+                    <option value="Senior Specialist">Senior Specialist</option>
+                    <option value="Specialist">Specialist</option>
+                  </select>
+                </label>
+              </div>
+              <div className="form-row-2">
+                <label>
+                  Gán Nhà cung cấp AI
+                  <select
+                    value={fulfillForm.ai_provider}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      const ms = getModelsForProvider(p);
+                      setFulfillForm({ ...fulfillForm, ai_provider: p, ai_model: ms[0]?.id || "" });
+                    }}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Gán Model AI
+                  <select value={fulfillForm.ai_model} onChange={(e) => setFulfillForm({ ...fulfillForm, ai_model: e.target.value })}>
+                    {getModelsForProvider(fulfillForm.ai_provider).map((m) => (
+                      <option key={m.id} value={m.id}>{m.id}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="form-row-2">
+                <label>
+                  Phòng bàn giao
+                  <select value={fulfillForm.target_department_id} onChange={(e) => setFulfillForm({ ...fulfillForm, target_department_id: e.target.value })}>
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Trạng thái Action ban đầu
+                  <select value={fulfillForm.work_status} onChange={(e) => setFulfillForm({ ...fulfillForm, work_status: e.target.value as WorkStatus })}>
+                    <option value="WORKING">🟢 Đang làm việc</option>
+                    <option value="IDLE">🟡 Chờ việc</option>
+                    <option value="ON_BREAK">🟣 Đang nghỉ</option>
+                  </select>
+                </label>
+              </div>
+              <label>Ghi chú quyết định bổ nhiệm <input value={fulfillForm.hr_note} onChange={(e) => setFulfillForm({ ...fulfillForm, hr_note: e.target.value })} placeholder="VD: Đã duyệt cấp mã NV-AI mới & bàn giao về phòng" /></label>
+              <div className="btn-row">
+                <button type="button" className="btn btn-secondary" onClick={() => setFulfillingReq(null)}>Hủy</button>
+                <button type="submit" className="btn btn-success" disabled={busy}>✓ Cấp Mã NV, Bổ Nhiệm &amp; Đẩy MySQL</button>
               </div>
             </form>
           </div>

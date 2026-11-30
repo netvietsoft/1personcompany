@@ -1,36 +1,41 @@
 # HIẾN PHÁP TẬP ĐOÀN CÔNG TY MẪU 1 NGƯỜI — `NEXTAI` (`AGENTS.md`)
 
-Phiên bản: **5.0 — Multi-Orchestrator Autonomous Corporation OS (`Web Portal` + `ao` + `paseo` + `CLI`)**
+Phiên bản: **5.2 — Universal Multi-Model & Multi-Orchestrator Autonomous Corporation OS**
+Tương thích 100% mọi AI Agents & Models: **Google Gemini · ChatGPT/OpenAI/Codex · Claude · DeepSeek · Muse · Grok · Qwen · Local/Ollama**
 Chủ tịch Tập đoàn: **Tony Phạm (01 người duy nhất điều hành toàn Tập đoàn)**
 
 ---
 
-## 1. KIẾN TRÚC PHÂN TẦNG & ĐỘC LẬP ORCHESTRATOR
+## 1. CHUẨN DÙNG CHUNG CHO TẤT CẢ CÁC AI AGENTS & MODELS
 
-1. **Mỗi Khối/Phòng là 1 Orchestrator độc lập (`department.manifest.json`)** với số lượng AI Agents **KHÔNG GIỚI HẠN**, tuân thủ khuôn mẫu 8 ngăn đồng nhất:
-   `TAI-NGUYEN/` · `TOOLS/` · `YEU-CAU/` · `KPI/` · `SAN-PHAM/` · `BAO-CAO/` · `PHAN-BIEN/` · `LAM-LAI/`.
+1. **Một bộ luật duy nhất (`Single Source of Truth`):** Mọi AI Agent từ bất kỳ nền tảng/model nào (`Google`, `ChatGPT/OpenAI`, `Claude`, `DeepSeek`, `Muse`, `Grok`, `Qwen`, `Local`) đều đọc chung file `AGENTS.md` này, danh mục nhà cung cấp `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json`, và kho Skills chung tại `.agents/skills/`.
 2. **Thứ tự đọc bắt buộc khi bất kỳ Orchestrator hoặc AI Agent nào khởi động:**
    1. `00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md` & `company.config.json`
    2. `00-HE-THONG-THONG-TIN-CHUNG/02-CHUNG-CAT-LOI/CORPORATE_ERRORS.md` (cấm lặp lại mọi lỗi `ERR-*`)
    3. `00-HE-THONG-THONG-TIN-CHUNG/03-CHUNG-CAT-QUY-TRINH/PROVEN_PLAYBOOKS.md`
-   4. `00-TAI-NGUYEN-TAP-DOAN/YEU-CAU/CORPORATE_GOALS.md`
+   4. `00-TAI-NGUYEN-TAP-DOAN/TOOLS/ai_providers_registry.json` & `00-TAI-NGUYEN-TAP-DOAN/YEU-CAU/CORPORATE_GOALS.md`
    5. `AGENTS.md`, `department.manifest.json`, `KPI/kpi.json`, `YEU-CAU/directives.json` của **chính phòng ban mình**.
-3. **Quy tắc KHÔNG DẪM CHÂN NHAU (`05-LIEN-THONG-LIEN-PHONG/INTER_DEPARTMENT_CONTRACTS.json`):**
-   - Mỗi phòng chỉ được ghi/sửa trong phạm vi thư mục sở hữu (`owns`).
-   - Phối hợp liên phòng bắt buộc đi qua phiếu bàn giao JSON tại `00-HE-THONG-THONG-TIN-CHUNG/05-LIEN-THONG-LIEN-PHONG/handoffs/`.
-   - **Ban Giám sát & Kiểm soát nội bộ (`orch-ban-giam-sat`)** độc lập tuyệt đối, báo thẳng Chủ tịch, không ai được tự duyệt sản phẩm của chính mình.
+3. **10 Orchestrator độc lập — Không giới hạn AI Agents — Không dẫm chân nhau (`INTER_DEPARTMENT_CONTRACTS.json`):**
+   - Mỗi phòng chỉ ghi/sửa trong phạm vi thư mục sở hữu (`owns`).
+   - **Ban Giám sát & Kiểm soát nội bộ (`orch-ban-giam-sat`)** độc lập tuyệt đối, báo thẳng Chủ tịch (khuyến nghị kiểm toán chéo bằng model khác hãng với phòng thực thi).
 
-## 2. QUYỀN CAN THIỆP TỨC THỜI CỦA CHỦ TỊCH & ESCALATION
+## 2. QUY TRÌNH YÊU CẦU & CẤP PHÁT NHÂN SỰ AI (HỢP ĐỒNG `CT-08` — PHÒNG NHÂN SỰ)
 
-* **Bắt buộc Escalation (`00-BAO-CAO-CHU-TICH/ESCALATIONS_CHU_TICH.json` + `ao report --needs-input`):**
-  Trước khi bật Live AdSense/AdMob keys, chi ngân sách vượt hạn mức, phát hành App Store/Play Store, đăng loạt cụm kênh mới, hoặc thành lập công ty con mới.
-* **Can thiệp trực tiếp từ Chủ tịch:** Mọi lệnh từ Web Portal (`MO_WEB_PORTAL_CHU_TICH.bat`), `ao`, `paseo` hoặc CLI được ghi vào `<PHONG>/YEU-CAU/directives.json` và `00-BAO-CAO-CHU-TICH/INTERVENTION_HISTORY.json` — phòng nhận phải ưu tiên xử lý ngay (`PRIORITY: CHAIRMAN_OVERRIDE`).
-* **Cấm báo cáo ảo (`ERR-003`):** Mọi trạng thái công cụ/KPI/QA phải đo thực tế; nếu kẹt công cụ hoặc thiết bị offline, báo ngay trạng thái `STANDBY`/`OFFLINE` hoặc `ao report --stuck`.
+* **Nguyên tắc cấm tự ý đẻ Agent ngoài sổ bộ:** Khi bất kỳ Orchestrator phòng ban nào cần **thêm nhân sự AI**, **bổ nhiệm/đổi chức vụ**, **đổi model AI**, hoặc **điều chuyển phòng ban**:
+  1. Orchestrator phòng gửi **Phiếu Yêu Cầu Nhân Sự (`HR Requisition`)** tới `TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/YEU-CAU/hr_requisitions.json` (hoặc gọi API `POST /api/hr/requisitions`, hoặc làm theo skill `.agents/skills/hr-staffing-requisition/SKILL.md`).
+  2. **PHÒNG NHÂN SỰ (`orch-nhan-su`)** tiếp nhận, thẩm định và trực tiếp thực hiện:
+     - **Cấp mã nhân viên chính thức (`NV-AI-*`)**
+     - **Đặt tên nhân sự chính thức (`display_name` + `codename`)**
+     - **Bổ nhiệm chức vụ & cấp bậc (`job_title`, `level`)**
+     - **Gán nhà cung cấp & Model AI (`ai_provider` / `ai_model` từ `ai_providers_registry.json`)**
+     - **Điều chuyển phòng ban & cấp tọa độ bàn Văn phòng 3D ảo**
+     - **Giám sát trạng thái `Action` (`WORKING` / `IDLE` / `ON_BREAK` / `OFFLINE` / `PAUSED`)** đồng bộ lên Web Portal Next.js & MySQL DB.
 
-## 3. LỆNH VẬN HÀNH NHANH TOÀN TẬP ĐOÀN
+## 3. QUYỀN CAN THIỆP TỨC THỜI CỦA CHỦ TỊCH & VẬN HÀNH NHANH
 
-* Mở **Web Portal Điều Hành Chủ Tịch**: chạy `MO_WEB_PORTAL_CHU_TICH.bat` hoặc `python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/web_portal_server.py`.
-* Đồng bộ toàn bộ 9 Orchestrator + Kiểm toán độc lập + Báo cáo Chủ tịch: chạy `CHAY_TOAN_TAP_DOAN.bat` hoặc `python 00-TAI-NGUYEN-TAP-DOAN/TOOLS/corporate_engine.py`.
-* Điều phối qua **Paseo**: `paseo script ls`, `paseo script start portal`, `paseo script start sync-all`, `paseo run "<chỉ thị>"`.
-* Điều phối qua **Agent Orchestrator (`ao`)**: chạy `KHOI_DONG_ORCHESTRATORS.bat`, sau đó `ao spawn` / `ao send` / `ao report`.
-* Nhân bản sang công ty 1 người mới: `python 00-HE-THONG-THONG-TIN-CHUNG/04-MAU-NHAN-BAN-CONG-TY/company_blueprint_generator.py --name "<Tên>" --preset <preset> --output "<Đường dẫn>"`.
+* **Web Portal (Node.js + Next.js + MySQL + 3D Virtual Office + Cloudflare Tunnel):** chạy `MO_WEB_PORTAL_CHU_TICH.bat` (`http://127.0.0.1:3000`).
+* **Bật MySQL 8.4 + Adminer:** chạy `BAT_MYSQL_DOCKER.bat`.
+* **Mở Cloudflare Tunnel ra domain thật:** chạy `BAT_CLOUDFLARE_TUNNEL.bat`.
+* **Đồng bộ 10 Orchestrators + Kiểm toán độc lập + Sổ bộ Nhân sự:** chạy `CHAY_TOAN_TAP_DOAN.bat` hoặc `paseo script start sync-all`.
+* **Bắt buộc Escalation (`00-BAO-CAO-CHU-TICH/ESCALATIONS_CHU_TICH.json`):** Trước khi bật Live AdSense/AdMob keys, chi ngân sách vượt định mức, phát hành Store, đăng loạt cụm kênh mới hoặc lập công ty con mới.
+* **Cấm báo cáo ảo (`ERR-003`):** Mọi trạng thái DB/Công cụ/KPI/Action phải phản ánh trung thực kết quả đo thực tế.

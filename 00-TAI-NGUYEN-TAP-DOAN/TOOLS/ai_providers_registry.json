@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "policy": "MODEL_AGNOSTIC_UNIVERSAL_STANDARD",
+  "description": "Cấu hình dùng chung toàn Tập đoàn NextAI (và mọi Công ty 1 Người nhân bản) cho TẤT CẢ các loại AI Agents & Models: Google Gemini, ChatGPT/OpenAI, Claude, DeepSeek, Muse, Grok, Qwen và Local/0-Token.",
+  "shared_rules_entrypoints": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".clinerules",
+    ".cursorrules",
+    ".github/copilot-instructions.md"
+  ],
+  "shared_skills_directory": ".agents/skills",
+  "providers": [
+    {
+      "id": "google",
+      "name": "Google Gemini",
+      "api_protocol": "gemini_or_openai_compat",
+      "env_key": "GEMINI_API_KEY",
+      "cli_command": "gemini",
+      "models": [
+        { "id": "gemini-2.5-pro", "tier": "Orchestrator / Reasoning", "recommended_for": "Chỉ huy phòng, kiến trúc, tổng hợp chiến lược" },
+        { "id": "gemini-2.5-flash", "tier": "Standard / Coding", "recommended_for": "Chuyên viên kỹ thuật, nội dung, phân tích nhanh" },
+        { "id": "gemini-2.5-flash-lite", "tier": "Fast / Economy", "recommended_for": "Tác vụ lặp khối lượng lớn, phân loại, đóng gói JSON" }
+      ]
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI (ChatGPT / Codex)",
+      "api_protocol": "openai_compat",
+      "env_key": "OPENAI_API_KEY",
+      "cli_command": "codex",
+      "models": [
+        { "id": "gpt-5", "tier": "Orchestrator / Reasoning", "recommended_for": "Điều hành CEO/Chủ tịch, lập kế hoạch phức tạp" },
+        { "id": "gpt-4.1", "tier": "Standard / Coding", "recommended_for": "Phát triển phần mềm, kinh doanh, biên tập" },
+        { "id": "o3", "tier": "Deep Reasoning / Audit", "recommended_for": "Thẩm định ROI đầu tư & kiểm toán độc lập" },
+        { "id": "gpt-4.1-mini", "tier": "Fast / Economy", "recommended_for": "Hỗ trợ bán hàng, CSKH, xử lý batch" }
+      ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic Claude",
+      "api_protocol": "anthropic",
+      "env_key": "ANTHROPIC_API_KEY",
+      "cli_command": "claude",
+      "models": [
+        { "id": "claude-opus-4", "tier": "Orchestrator / Reasoning", "recommended_for": "Chánh Văn Phòng Chủ tịch, CTO, kiểm toán cấp cao" },
+        { "id": "claude-sonnet-4", "tier": "Standard / Coding", "recommended_for": "Lập trình Full-Stack Kotlin/Next.js, QA Gate" },
+        { "id": "claude-haiku-3.5", "tier": "Fast / Economy", "recommended_for": "Soạn thảo nhanh, tóm tắt, chăm sóc khách hàng" }
+      ]
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "api_protocol": "openai_compat",
+      "base_url": "https://api.deepseek.com/v1",
+      "env_key": "DEEPSEEK_API_KEY",
+      "cli_command": "",
+      "models": [
+        { "id": "deepseek-reasoner", "tier": "Deep Reasoning / Cost-Effective", "recommended_for": "Phân tích tài chính, tối ưu thuật toán, thẩm định dự án" },
+        { "id": "deepseek-chat", "tier": "Fast / Economy", "recommended_for": "Xử lý nội dung, SEO, chuyển đổi text chi phí siêu thấp" }
+      ]
+    },
+    {
+      "id": "muse",
+      "name": "Muse AI",
+      "api_protocol": "openai_compat",
+      "base_url": "${MUSE_API_BASE_URL}",
+      "env_key": "MUSE_API_KEY",
+      "cli_command": "",
+      "models": [
+        { "id": "muse-pro", "tier": "Creative / Strategy", "recommended_for": "Sáng tạo kịch bản viral, định hướng thương hiệu, thiết kế ý tưởng" },
+        { "id": "muse-fast", "tier": "Fast / Creative", "recommended_for": "Biên kịch video ngắn, biến thể caption đa kênh" }
+      ]
+    },
+    {
+      "id": "xai",
+      "name": "xAI Grok",
+      "api_protocol": "openai_compat",
+      "base_url": "https://api.x.ai/v1",
+      "env_key": "XAI_API_KEY",
+      "cli_command": "",
+      "models": [
+        { "id": "grok-3", "tier": "Realtime Trend / X Research", "recommended_for": "Bắt trend thời gian thực trên X/MXH, phân tích thị trường & đối thủ" },
+        { "id": "grok-3-mini", "tier": "Fast / Social", "recommended_for": "Viết chuỗi bài X/Threads, seeding & cộng đồng" }
+      ]
+    },
+    {
+      "id": "qwen",
+      "name": "Alibaba Qwen",
+      "api_protocol": "openai_compat",
+      "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "env_key": "DASHSCOPE_API_KEY",
+      "cli_command": "qwen",
+      "models": [
+        { "id": "qwen3-coder-plus", "tier": "Standard / Coding", "recommended_for": "Tái dựng mã nguồn, viết script tự động hóa" },
+        { "id": "qwen-max", "tier": "Multilingual / Asia", "recommended_for": "Bản địa hóa đa ngôn ngữ châu Á (Việt/Trung/Nhật)" }
+      ]
+    },
+    {
+      "id": "local",
+      "name": "Local GPU / 0-Token Script & Ollama",
+      "api_protocol": "local_runtime",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "env_key": "",
+      "cli_command": "python",
+      "models": [
+        { "id": "local-whisper-ffmpeg", "tier": "0-Token Local Media", "recommended_for": "Tải video yt-dlp, tách phụ đề Whisper CUDA (fp16=False), FFmpeg Anti-Copyright" },
+        { "id": "ollama-local-llm", "tier": "0-Token Local LLM", "recommended_for": "Chạy model mở nội bộ bảo mật dữ liệu tuyệt đối" }
+      ]
+    }
+  ],
+  "cross_model_governance_rules": [
+    "Mọi AI Agent bất kể chạy trên Google, ChatGPT, Claude, DeepSeek, Muse, Grok, Qwen hay Local đều PHẢI đọc chung AGENTS.md và CORPORATE_ERRORS.md.",
+    "Ban Giám sát (orch-ban-giam-sat) khuyến nghị dùng nhà cung cấp KHÁC với phòng thực thi (Cross-Model Audit) để soi lỗi khách quan.",
+    "Chỉ Phòng Nhân sự (orch-nhan-su) có thẩm quyền cấp mã NV-AI-*, đặt tên, bổ nhiệm chức vụ và gán Provider/Model chính thức cho nhân sự mới thông qua Phiếu Yêu Cầu Nhân Sự (HR Requisition)."
+  ]
+}

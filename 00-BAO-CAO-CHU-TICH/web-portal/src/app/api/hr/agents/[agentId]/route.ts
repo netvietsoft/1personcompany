@@ -16,6 +16,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ agentId: 
       job_title: body.job_title,
       level: body.level,
       team: body.team,
+      ai_provider: body.ai_provider,
+      ai_model: body.ai_model,
       model_tier: body.model_tier,
       task: body.task,
       current_task: body.current_task,

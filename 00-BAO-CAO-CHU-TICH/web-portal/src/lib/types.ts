@@ -19,6 +19,8 @@ export interface AgentRecord {
   role: string;
   level: string;
   team: string;
+  ai_provider: string;
+  ai_model: string;
   model_tier: string;
   status: "ACTIVE" | "PAUSED";
   work_status: WorkStatus;
@@ -92,4 +94,42 @@ export interface DbStatus {
   database: string;
   mode: "MYSQL_LIVE" | "JSON_FALLBACK";
   detail: string;
+}
+
+export interface AiModelOption {
+  id: string;
+  tier: string;
+  recommended_for: string;
+}
+
+export interface AiProviderInfo {
+  id: string;
+  name: string;
+  api_protocol: string;
+  env_key: string;
+  cli_command: string;
+  models: AiModelOption[];
+}
+
+export type RequisitionType = "REQUEST_HIRE" | "REQUEST_TRANSFER" | "REQUEST_PROMOTE";
+export type RequisitionStatus = "PENDING" | "FULFILLED" | "REJECTED";
+
+export interface HrRequisition {
+  req_id: string;
+  request_type: RequisitionType;
+  requesting_department: string;
+  target_department: string | null;
+  target_agent_id: string | null;
+  requested_job_title: string;
+  requested_level: string;
+  preferred_provider: string;
+  preferred_model: string;
+  quantity: number;
+  justification: string;
+  status: RequisitionStatus;
+  fulfilled_agent_id: string | null;
+  fulfilled_employee_code: string | null;
+  hr_note: string;
+  created_at: string;
+  processed_at: string | null;
 }

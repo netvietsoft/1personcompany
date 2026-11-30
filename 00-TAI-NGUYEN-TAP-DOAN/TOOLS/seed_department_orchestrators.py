@@ -427,6 +427,39 @@ def _infer_level(role: str, idx: int) -> str:
     return "Specialist"
 
 
+def _infer_provider_model(dept_id: str, role: str, model_tier: str, emp_num: int) -> tuple[str, str]:
+    low_tier = (model_tier or "").lower()
+    low_role = (role or "").lower()
+    if "local" in low_tier or "0-token" in low_tier:
+        return ("local", "local-whisper-ffmpeg")
+    if "grok" in low_role or "threads" in low_role or "trend" in low_role or "đối thủ" in low_role:
+        return ("xai", "grok-3" if emp_num % 2 == 0 else "grok-3-mini")
+    if "sáng tạo" in low_role or "kịch bản" in low_role or "giọng điệu" in low_role or "khát vọng" in low_role or "ui/ux" in low_role:
+        return ("muse", "muse-pro" if "trưởng" in low_role or "giám đốc" in low_role else "muse-fast")
+    if dept_id == "orch-ban-giam-sat":
+        # Cross-model independent audit
+        return ("openai", "o3") if emp_num % 2 == 1 else ("anthropic", "claude-opus-4")
+    if dept_id == "orch-tai-chinh" or "roi" in low_role or "ngân sách" in low_role or "dữ liệu" in low_role:
+        return ("deepseek", "deepseek-reasoner") if "giám đốc" in low_role or "kế toán trưởng" in low_role or "roi" in low_role else ("deepseek", "deepseek-chat")
+    if "opus" in low_tier or "pro" in low_tier:
+        cycle = [("google", "gemini-2.5-pro"), ("openai", "gpt-5"), ("anthropic", "claude-opus-4")]
+        return cycle[emp_num % len(cycle)]
+    if "sonnet" in low_tier or "codex" in low_tier or "standard" in low_tier:
+        cycle = [("anthropic", "claude-sonnet-4"), ("openai", "gpt-4.1"), ("google", "gemini-2.5-flash"), ("qwen", "qwen3-coder-plus")]
+        return cycle[emp_num % len(cycle)]
+    # Fast / economy workers across all providers
+    fast_cycle = [
+        ("google", "gemini-2.5-flash-lite"),
+        ("deepseek", "deepseek-chat"),
+        ("openai", "gpt-4.1-mini"),
+        ("anthropic", "claude-haiku-3.5"),
+        ("xai", "grok-3-mini"),
+        ("muse", "muse-fast"),
+        ("qwen", "qwen-max"),
+    ]
+    return fast_cycle[emp_num % len(fast_cycle)]
+
+
 def enrich_agents_with_hr_profile(dept_id: str, agents: List[Dict[str, Any]], start_emp_num: int) -> List[Dict[str, Any]]:
     zone = ZONE_LAYOUT_3D.get(dept_id, {"x": 0, "z": 0, "color": "#38bdf8", "label": dept_id})
     cols = 6 if len(agents) > 12 else 4
@@ -435,10 +468,13 @@ def enrich_agents_with_hr_profile(dept_id: str, agents: List[Dict[str, Any]], st
         a = dict(raw)
         emp_num = start_emp_num + idx
         hr_name = HR_NAME_POOL[(emp_num - 1) % len(HR_NAME_POOL)]
+        prov, mdl = _infer_provider_model(dept_id, a.get("role", ""), a.get("model_tier", ""), emp_num)
         a.setdefault("employee_code", f"NV-AI-{emp_num:03d}")
         a.setdefault("display_name", f"{hr_name}")
         a.setdefault("job_title", a.get("role", "Chuyên viên AI"))
         a.setdefault("level", _infer_level(a["job_title"], idx))
+        a.setdefault("ai_provider", prov)
+        a.setdefault("ai_model", mdl)
         a.setdefault("managed_by_hr", "orch-nhan-su")
         a.setdefault("avatar_color", zone["color"])
         # Realistic initial Action status mix so Action & 3D Office show live working vs resting staff
@@ -608,6 +644,58 @@ def seed_all(force: bool = True) -> None:
             {"department_id": dept_id, "updated_at": NOW_STR, "items": []},
             force=False,
         )
+
+    # Seed initial HR Requisitions queue inside PHONG NHAN SU (preserve if already exists)
+    hr_req_path = GROUP_ROOT / "TỔNG GIÁM ĐỐC (CEO)" / "PHÒNG NHÂN SỰ" / "YEU-CAU" / "hr_requisitions.json"
+    save_json(
+        hr_req_path,
+        {
+            "schema_version": "1.0.0",
+            "owner_department": "orch-nhan-su",
+            "policy": "Orchestrator phòng ban gửi yêu cầu tuyển mới / bổ nhiệm / điều chuyển tại đây; Phòng Nhân sự thẩm định, cấp mã NV-AI-*, đặt tên, gán Model AI & theo dõi Action.",
+            "requisitions": [
+                {
+                    "req_id": "HR-REQ-0001",
+                    "request_type": "REQUEST_HIRE",
+                    "requesting_department": "orch-marketing",
+                    "target_department": "orch-marketing",
+                    "target_agent_id": None,
+                    "requested_job_title": "Chuyên viên Bắt Trend X & TikTok Thời Gian Thực",
+                    "requested_level": "Specialist",
+                    "preferred_provider": "xai",
+                    "preferred_model": "grok-3-mini",
+                    "quantity": 1,
+                    "justification": "Phòng Marketing mở rộng tốc độ bắt trend nóng trên X & TikTok Shorts để tăng traffic về nextai.global.",
+                    "status": "PENDING",
+                    "fulfilled_agent_id": None,
+                    "fulfilled_employee_code": None,
+                    "hr_note": "",
+                    "created_at": NOW_STR,
+                    "processed_at": None,
+                },
+                {
+                    "req_id": "HR-REQ-0002",
+                    "request_type": "REQUEST_HIRE",
+                    "requesting_department": "orch-san-pham-cong-nghe",
+                    "target_department": "orch-san-pham-cong-nghe",
+                    "target_agent_id": None,
+                    "requested_job_title": "Kỹ sư Tối ưu Hiệu năng & Bảo mật Backend API",
+                    "requested_level": "Senior Specialist",
+                    "preferred_provider": "deepseek",
+                    "preferred_model": "deepseek-reasoner",
+                    "quantity": 1,
+                    "justification": "Khối SP&CN cần bổ sung nhân sự chuyên sâu rà soát bảo mật & tối ưu truy vấn MySQL khi mở Cloudflare Tunnel.",
+                    "status": "PENDING",
+                    "fulfilled_agent_id": None,
+                    "fulfilled_employee_code": None,
+                    "hr_note": "",
+                    "created_at": NOW_STR,
+                    "processed_at": None,
+                },
+            ],
+        },
+        force=False,
+    )
 
     print(f"[OK] Seeded all {len(cfg.get('departments_registry', []))} Department Orchestrators cleanly.")
 

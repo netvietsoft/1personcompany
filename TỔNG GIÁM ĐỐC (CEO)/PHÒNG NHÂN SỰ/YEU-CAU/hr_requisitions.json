@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0.0",
+  "owner_department": "orch-nhan-su",
+  "policy": "Orchestrator phòng ban gửi yêu cầu tuyển mới / bổ nhiệm / điều chuyển tại đây; Phòng Nhân sự thẩm định, cấp mã NV-AI-*, đặt tên, gán Model AI & theo dõi Action.",
+  "requisitions": [
+    {
+      "req_id": "HR-REQ-0001",
+      "request_type": "REQUEST_HIRE",
+      "requesting_department": "orch-marketing",
+      "target_department": "orch-marketing",
+      "target_agent_id": null,
+      "requested_job_title": "Chuyên viên Bắt Trend X & TikTok Thời Gian Thực",
+      "requested_level": "Specialist",
+      "preferred_provider": "xai",
+      "preferred_model": "grok-3-mini",
+      "quantity": 1,
+      "justification": "Phòng Marketing mở rộng tốc độ bắt trend nóng trên X & TikTok Shorts để tăng traffic về nextai.global.",
+      "status": "PENDING",
+      "fulfilled_agent_id": null,
+      "fulfilled_employee_code": null,
+      "hr_note": "",
+      "created_at": "2026-11-30 12:01:28",
+      "processed_at": null
+    },
+    {
+      "req_id": "HR-REQ-0002",
+      "request_type": "REQUEST_HIRE",
+      "requesting_department": "orch-san-pham-cong-nghe",
+      "target_department": "orch-san-pham-cong-nghe",
+      "target_agent_id": null,
+      "requested_job_title": "Kỹ sư Tối ưu Hiệu năng & Bảo mật Backend API",
+      "requested_level": "Senior Specialist",
+      "preferred_provider": "deepseek",
+      "preferred_model": "deepseek-reasoner",
+      "quantity": 1,
+      "justification": "Khối SP&CN cần bổ sung nhân sự chuyên sâu rà soát bảo mật & tối ưu truy vấn MySQL khi mở Cloudflare Tunnel.",
+      "status": "PENDING",
+      "fulfilled_agent_id": null,
+      "fulfilled_employee_code": null,
+      "hr_note": "",
+      "created_at": "2026-11-30 12:01:28",
+      "processed_at": null
+    }
+  ]
+}
