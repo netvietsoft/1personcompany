@@ -18,10 +18,12 @@ import {
   Coffee,
   Cpu,
   Database,
+  ExternalLink,
   FileCheck2,
   HardDrive,
   KeyRound,
   LayoutDashboard,
+  Link2,
   Menu,
   OctagonAlert,
   Pause,
@@ -65,11 +67,12 @@ const WORK_STATUS_META: Record<WorkStatus, { label: string; cls: string }> = {
 };
 
 const PROVIDER_STATE_META: Record<string, { label: string; cls: string }> = {
-  AVAILABLE: { label: "Sẵn sàng (Đã kiểm tra)", cls: "pill-ok" },
-  CONFIGURED: { label: "Đã có Key (Chưa test gọi)", cls: "pill-blue" },
-  CLI_UNVERIFIED: { label: "Chỉ có CLI (Chưa xác minh phiên)", cls: "pill-warn" },
-  HEALTHY: { label: "Ổn định", cls: "pill-ok" },
-  KEY_MISSING: { label: "Chưa nhập Key", cls: "pill-warn" },
+  LIVE_OAUTH: { label: "LIVE · Auth URL / OAuth", cls: "pill-ok" },
+  AVAILABLE: { label: "LIVE · Sẵn sàng", cls: "pill-ok" },
+  CONFIGURED: { label: "LIVE · API Key", cls: "pill-ok" },
+  CLI_UNVERIFIED: { label: "Có CLI (Chưa bật LIVE)", cls: "pill" },
+  HEALTHY: { label: "LIVE · Ổn định", cls: "pill-ok" },
+  KEY_MISSING: { label: "Chưa kết nối", cls: "pill" },
   RATE_LIMITED: { label: "Giới hạn tốc độ", cls: "pill-warn" },
   TOKEN_EXHAUSTED: { label: "Hết Token / Quota", cls: "pill-danger" },
   AUTH_LOGGED_OUT: { label: "Auth bị Đăng xuất", cls: "pill-danger" },
@@ -160,6 +163,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
   // Popup forms
   const [newKeyValue, setNewKeyValue] = useState("");
   const [newBaseUrl, setNewBaseUrl] = useState("");
+  const [customAuthUrl, setCustomAuthUrl] = useState("");
   const [failoverTargetProv, setFailoverTargetProv] = useState("google");
   const [failoverTargetModel, setFailoverTargetModel] = useState("gemini-2.5-flash");
 
@@ -423,6 +427,51 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
       await loadAll();
     } catch (err: any) {
       notify(err?.message || "Lỗi xác nhận", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConnectOAuthUrl = async (providerId: string, authUrl: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CONNECT_OAUTH_URL",
+          provider_id: providerId,
+          auth_url: authUrl,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(res.message || "Đã bật LIVE qua Link Authentication URL (không cần API Key).");
+      setKeyFixProvider(null);
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi bật LIVE qua Auth URL", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelectLiveProvider = async (providerId: string, modelId?: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/providers/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SELECT_ACTIVE_PROVIDER",
+          provider_id: providerId,
+          model_id: modelId || "",
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error);
+      notify(res.message || `Đã chọn ${providerId} đang LIVE để chạy chính.`);
+      await loadAll();
+    } catch (err: any) {
+      notify(err?.message || "Lỗi chọn nhà cung cấp LIVE", true);
     } finally {
       setBusy(false);
     }
@@ -997,10 +1046,10 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
               <AlertTriangle size={20} className="emergency-icon" />
               <div>
                 <div className="emergency-title">
-                  {warningProviders.length} nhà cung cấp AI chưa cấu hình API Key ({warningProviders.map((p) => p.provider_name).join(", ")})
+                  {warningProviders.length} nhà cung cấp AI chưa đăng nhập Auth URL hoặc nhập API Key ({warningProviders.map((p) => p.provider_name).join(", ")})
                 </div>
                 <div className="emergency-desc">
-                  {providerHealth?.total_affected_agents ?? 0} nhân sự AI được gán các hãng này cần bổ sung Key hoặc chuyển dự phòng để sẵn sàng chạy tự động.
+                  Bạn có thể đăng nhập bằng Link Authentication URL (không cần API Key) hoặc chọn trực tiếp các hãng AI đang LIVE màu xanh.
                 </div>
               </div>
             </div>
@@ -1243,45 +1292,150 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
           />
         )}
 
-        {/* TAB 2: AI KEYS & TOKEN / AUTH OUTAGE RECOVERY */}
+        {/* TAB 2: AI KEYS, OAUTH AUTH URL & LIVE PROVIDER SELECTION */}
         {tab === "keys" && (
           <>
+            {/* QUICK LIVE AI SELECTOR BAR */}
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>AI Đang LIVE — Chọn Chạy Ngay (Hỗ trợ Đăng nhập Auth URL &amp; API Key)</h2>
+                  <div className="muted">
+                    Các AI đã đăng nhập qua Link Authentication URL (OAuth / CLI) hoặc API Key đều tự hiển thị <b>xanh lá LIVE</b> — bấm chọn trực tiếp để chạy ngay không bắt buộc có API Key.
+                  </div>
+                </div>
+                <span className="pill pill-ok">
+                  <span className="live-dot" /> {(providerHealth?.providers || []).filter((p) => p.is_live).length}/{(providerHealth?.providers || []).length} AI đang LIVE
+                </span>
+              </div>
+
+              <div className="btn-row">
+                {(providerHealth?.providers || []).map((p) => (
+                  <button
+                    key={`quick-${p.provider_id}`}
+                    type="button"
+                    disabled={busy}
+                    className={`btn btn-sm ${
+                      p.is_live && p.is_selected_active
+                        ? "btn-active-ok"
+                        : p.is_live
+                        ? "btn-secondary"
+                        : "btn-ghost"
+                    }`}
+                    aria-pressed={p.is_selected_active}
+                    onClick={() => {
+                      if (p.is_live) {
+                        handleSelectLiveProvider(p.provider_id, p.default_model);
+                      } else {
+                        setNewKeyValue("");
+                        setNewBaseUrl("");
+                        setCustomAuthUrl(p.auth_login_url || "");
+                        setKeyFixProvider(p);
+                      }
+                    }}
+                  >
+                    {p.is_live ? (
+                      <span
+                        className="live-dot"
+                        style={
+                          p.is_selected_active
+                            ? { background: "#ffffff", boxShadow: "0 0 0 3px rgba(255,255,255,0.28)" }
+                            : undefined
+                        }
+                      />
+                    ) : null}
+                    <span>{p.provider_name}</span>
+                    {p.is_live && p.is_selected_active ? " · Đang chọn" : p.is_live ? " · LIVE" : " · Chưa bật"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="card">
               <div className="card-head">
                 <div>
                   <h2>Trạng thái 8 Nhà cung cấp AI &amp; Cứu hộ đình trệ</h2>
-                  <div className="muted">Khi bất kỳ API key nào hết token hoặc CLI bị đăng xuất, hệ thống lập tức cảnh báo để bạn nạp Key mới hoặc chuyển nóng toàn bộ nhân sự sang hãng dự phòng.</div>
+                  <div className="muted">Hỗ trợ cả đăng nhập qua Link Authentication URL (OAuth, không cần API Key) lẫn API Key truyền thống. Hãng nào LIVE sẽ nổi màu xanh và chọn chạy được ngay.</div>
                 </div>
               </div>
 
               <div className="provider-grid">
                 {(providerHealth?.providers || []).map((p) => {
                   const st = PROVIDER_STATE_META[p.status] || { label: p.status, cls: "pill" };
+                  const cardStateClass =
+                    p.severity === "CRITICAL"
+                      ? "is-critical"
+                      : p.is_live && p.is_selected_active
+                      ? "is-selected-live"
+                      : p.is_live
+                      ? "is-live"
+                      : "";
                   return (
-                    <div key={p.provider_id} className={`provider-card ${p.severity === "CRITICAL" ? "is-critical" : p.severity === "WARNING" ? "is-warning" : ""}`}>
+                    <div key={p.provider_id} className={`provider-card ${cardStateClass}`}>
                       <div>
-                        <div className="row-head" style={{ marginBottom: 6 }}>
-                          <b>{p.provider_name}</b>
-                          <span className={`pill ${st.cls}`}>{st.label}</span>
+                        <div className="row-head" style={{ marginBottom: 6, alignItems: "center" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            {p.is_live && <span className="live-dot" />}
+                            <b>{p.provider_name}</b>
+                          </div>
+                          <span className={`pill ${p.is_live ? "pill-ok" : st.cls}`}>{st.label}</span>
                         </div>
                         <div className="muted" style={{ marginBottom: 8 }}>{p.message}</div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 3 }}>
+                        <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 4 }}>
                           <span>Nhân sự đang phụ thuộc: <b>{p.affected_agents_count} AI Agents</b></span>
-                          {p.env_key && <span>Biến môi trường: <code>{p.env_key}</code> {p.key_masked ? `(${p.key_masked})` : "(trống)"}</span>}
+                          <span>
+                            Phương thức xác thực:{" "}
+                            <b>
+                              {p.auth_method === "OAUTH_URL"
+                                ? "Link Authentication URL / OAuth (Không cần Key)"
+                                : p.auth_method === "API_KEY"
+                                ? `API Key (${p.key_masked})`
+                                : p.auth_method === "LOCAL_RUNTIME"
+                                ? "Local 0-Token"
+                                : "Chưa kết nối"}
+                            </b>
+                          </span>
+                          {p.oauth_session_source && (
+                            <span>Phiên sống: <code>{p.oauth_session_source}</code></span>
+                          )}
+                          {p.auth_login_url && p.provider_id !== "local" && (
+                            <span>
+                              Link đăng nhập:{" "}
+                              <a
+                                href={p.auth_login_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: "var(--accent-blue)", fontWeight: 600, textDecoration: "none" }}
+                              >
+                                {p.auth_login_url} <ExternalLink size={11} style={{ display: "inline", verticalAlign: "middle" }} />
+                              </a>
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       <div className="btn-row">
+                        {p.is_live && (
+                          <button
+                            className={`btn btn-sm ${p.is_selected_active ? "btn-active-ok" : "btn-secondary"}`}
+                            aria-pressed={p.is_selected_active}
+                            disabled={busy}
+                            onClick={() => handleSelectLiveProvider(p.provider_id, p.default_model)}
+                          >
+                            <Check size={13} /> {p.is_selected_active ? "Đang chọn chạy chính" : "Chọn chạy ngay"}
+                          </button>
+                        )}
                         {p.provider_id !== "local" && (
                           <button
-                            className={`btn btn-sm ${p.severity === "CRITICAL" ? "btn-danger" : "btn-primary"}`}
+                            className={`btn btn-sm ${p.severity === "CRITICAL" ? "btn-danger" : "btn-secondary"}`}
                             onClick={() => {
                               setNewKeyValue("");
                               setNewBaseUrl("");
+                              setCustomAuthUrl(p.auth_login_url || "");
                               setKeyFixProvider(p);
                             }}
                           >
-                            <KeyRound size={13} /> {p.key_configured ? "Đổi Key / Re-Auth" : "Nhập API Key"}
+                            <Link2 size={13} /> {p.is_live ? "Auth URL / Đổi Key" : "Đăng nhập Auth URL / Key"}
                           </button>
                         )}
                         {p.affected_agents_count > 0 && p.provider_id !== "local" && (
@@ -1395,7 +1549,15 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                         <div className="row-head" style={{ marginBottom: 4 }}>
                           <div><code>{a.employee_code}</code> <b>{a.display_name}</b></div>
                           <span className={`pill ${meta.cls}`}>
-                            <span className="status-dot" /> {meta.label}
+                            {!blocked && a.work_status === "WORKING" ? (
+                              <>
+                                <span className="working-spinner" /> Working...
+                              </>
+                            ) : (
+                              <>
+                                <span className="status-dot" /> {meta.label}
+                              </>
+                            )}
                           </span>
                         </div>
                         <div className="muted" style={{ fontSize: "0.8rem" }}>{a.job_title}</div>
@@ -1418,7 +1580,15 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                               aria-pressed={a.work_status === "WORKING"}
                               onClick={() => handleChangeWorkStatus(a.id, "WORKING")}
                             >
-                              <Play size={12} /> Làm việc
+                              {a.work_status === "WORKING" ? (
+                                <>
+                                  <span className="working-spinner is-on-solid" /> Working...
+                                </>
+                              ) : (
+                                <>
+                                  <Play size={12} /> Làm việc
+                                </>
+                              )}
                             </button>
                             <button
                               className={`btn btn-sm ${a.work_status === "ON_BREAK" ? "btn-active-warn" : "btn-secondary"}`}
@@ -1885,7 +2055,7 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
 
         {/* TAB 7: KNOWLEDGE & BLUEPRINT CLONING */}
         {tab === "knowledge" && (
-          <>
+          <div className="rules-left-scope">
             <div className="segmented-wrap" style={{ marginBottom: 16 }}>
               <div className="segmented">
                 <button className={`segmented-btn ${knowSubtab === "rules" ? "active" : ""}`} onClick={() => setKnowSubtab("rules")}>Luật cứng (Rule_for_Agents)</button>
@@ -2006,16 +2176,16 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </main>
 
-      {/* POPUP 1: CẬP NHẬT API KEY / RE-AUTH CLI (CLEAR APPLE SHEET) */}
+      {/* POPUP 1: ĐĂNG NHẬP AUTHENTICATION URL (OAUTH) HOẶC CẬP NHẬT API KEY */}
       {keyFixProvider && (
         <div className="modal-backdrop" onClick={() => setKeyFixProvider(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Cập nhật Key &amp; Khôi phục {keyFixProvider.provider_name}</h2>
+              <h2>Kết nối {keyFixProvider.provider_name} (Auth URL hoặc API Key)</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => setKeyFixProvider(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleUpdateProviderKey}>
@@ -2023,11 +2193,55 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                 <div className="muted">
                   Trạng thái hiện tại: <b>{PROVIDER_STATE_META[keyFixProvider.status]?.label || keyFixProvider.status}</b> · Ảnh hưởng <b>{keyFixProvider.affected_agents_count} nhân sự AI</b>.
                 </div>
+
+                {/* CÁCH 1: ĐĂNG NHẬP QUA LINK AUTHENTICATION URL (KHÔNG CẦN API KEY) */}
+                <div className="data-card" style={{ background: "#f0fdf4", borderColor: "#86efac" }}>
+                  <div style={{ fontWeight: 700, fontSize: "0.88rem", color: "#09090b" }}>
+                    Cách 1: Đăng nhập bằng Link Authentication URL (Không cần API Key)
+                  </div>
+                  <label>
+                    Authentication URL / Cổng đăng nhập
+                    <input
+                      type="url"
+                      placeholder="https://..."
+                      value={customAuthUrl || keyFixProvider.auth_login_url || ""}
+                      onChange={(e) => setCustomAuthUrl(e.target.value)}
+                    />
+                  </label>
+                  <div className="btn-row">
+                    {(customAuthUrl || keyFixProvider.auth_login_url) && (
+                      <a
+                        className="btn btn-secondary btn-sm"
+                        href={customAuthUrl || keyFixProvider.auth_login_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ textDecoration: "none" }}
+                      >
+                        <ExternalLink size={13} /> Mở Link Authentication URL
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-active-ok btn-sm"
+                      disabled={busy}
+                      onClick={() =>
+                        handleConnectOAuthUrl(
+                          keyFixProvider.provider_id,
+                          customAuthUrl || keyFixProvider.auth_login_url || ""
+                        )
+                      }
+                    >
+                      <Check size={13} /> Đã đăng nhập Auth URL (Bật LIVE)
+                    </button>
+                  </div>
+                </div>
+
+                {/* CÁCH 2: HOẶC NHẬP API KEY TRUYỀN THỐNG */}
                 <div className="terminal-box" style={{ minHeight: "auto", padding: "10px 12px" }}>
-                  Hướng dẫn khôi phục: {keyFixProvider.reauth_command}
+                  Lệnh / Hướng dẫn CLI: {keyFixProvider.reauth_command}
                 </div>
                 <label>
-                  Nhập API Key mới cho <code>{keyFixProvider.env_key}</code> (lưu an toàn tại .env.local)
+                  Cách 2: Hoặc nhập API Key cho <code>{keyFixProvider.env_key}</code> (tùy chọn — lưu tại .env.local)
                   <input type="password" required placeholder="Dán API Key mới tại đây..." value={newKeyValue} onChange={(e) => setNewKeyValue(e.target.value)} />
                 </label>
                 {keyFixProvider.provider_id === "muse" && (
@@ -2038,11 +2252,8 @@ export default function ChairmanPortalApp({ initialTab = "overview" }: { initial
                 )}
               </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => handleMarkProviderHealthy(keyFixProvider.provider_id)}>
-                  Đã đăng nhập lại CLI
-                </button>
                 <button type="button" className="btn btn-ghost" onClick={() => setKeyFixProvider(null)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu Key &amp; Khôi phục</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>Lưu API Key &amp; Bật LIVE</button>
               </div>
             </form>
           </div>

@@ -604,8 +604,8 @@ export default function WorkDelegationPanel({
             </div>
           )}
 
-          {/* CHAIRMAN REQUESTS CARD */}
-          <div className="card">
+          {/* CHAIRMAN REQUESTS BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
+          <div className="bulletin-board">
             <div className="card-head">
               <div>
                 <h2>Yêu cầu từ Chủ tịch gửi Tổng Giám Đốc (CEO)</h2>
@@ -650,8 +650,8 @@ export default function WorkDelegationPanel({
             </div>
           </div>
 
-          {/* CEO MASTER ASSIGNMENT BOARD — DESKTOP TABLE + MOBILE CARDS */}
-          <div className="card">
+          {/* CEO MASTER ASSIGNMENT BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
+          <div className="bulletin-board">
             <div className="card-head">
               <div>
                 <h2>Bảng phân công công việc của Phòng CEO xuống từng đơn vị</h2>
@@ -956,8 +956,8 @@ export default function WorkDelegationPanel({
             </div>
           )}
 
-          {/* DEPARTMENT PER-AGENT TASK BOARD — DESKTOP TABLE + MOBILE CARDS */}
-          <div className="card">
+          {/* DEPARTMENT PER-AGENT BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
+          <div className="bulletin-board">
             <div className="card-head">
               <div>
                 <h2>Bảng phân công từng Agent — {deptName} ({filteredDeptTasks.length})</h2>

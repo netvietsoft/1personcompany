@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin, getAiProvidersRegistry } from "@/lib/corp-service";
 import {
+  connectProviderOAuthUrl,
   failoverProviderAgents,
   inspectAllProvidersHealth,
   reportProviderIncident,
   saveEnvKeySecurely,
+  selectActiveLiveProvider,
   type ProviderHealthState,
 } from "@/lib/provider-health";
 
@@ -27,6 +29,32 @@ export async function POST(req: Request) {
     const body = await req.json();
     const action = String(body.action || "").toUpperCase();
 
+    if (action === "CONNECT_OAUTH_URL") {
+      const providerId = String(body.provider_id || "");
+      const authUrl = String(body.auth_url || "").trim();
+      const note = String(body.note || "").trim();
+      await connectProviderOAuthUrl(providerId, authUrl, note);
+      const health = await inspectAllProvidersHealth();
+      return NextResponse.json({
+        ok: true,
+        message: `Đã bật LIVE qua Link Authentication URL cho ${providerId} (không cần API Key).`,
+        health,
+      });
+    }
+
+    if (action === "SELECT_ACTIVE_PROVIDER") {
+      const providerId = String(body.provider_id || "");
+      const modelId = String(body.model_id || "").trim();
+      const selected = await selectActiveLiveProvider(providerId, modelId);
+      const health = await inspectAllProvidersHealth();
+      return NextResponse.json({
+        ok: true,
+        selected,
+        message: `Đã chọn ${selected.provider_name} (${selected.model_id}) làm AI điều hành chính đang LIVE.`,
+        health,
+      });
+    }
+
     if (action === "UPDATE_KEY") {
       const providerId = String(body.provider_id || "");
       const apiKey = String(body.api_key || "").trim();
@@ -45,7 +73,7 @@ export async function POST(req: Request) {
       }
       await reportProviderIncident(providerId, "HEALTHY", `Chủ tịch đã cập nhật mới ${prov.env_key} và khôi phục hoạt động.`);
       const health = await inspectAllProvidersHealth();
-      return NextResponse.json({ ok: true, message: `Đã lưu an toàn ${prov.env_key} vào .env.local và khôi phục ${prov.name}.`, health });
+      return NextResponse.json({ ok: true, message: `Đã lưu an toàn ${prov.env_key} vào .env.local và bật LIVE cho ${prov.name}.`, health });
     }
 
     if (action === "FAILOVER") {
@@ -71,7 +99,7 @@ export async function POST(req: Request) {
       const message =
         String(body.message || "").trim() ||
         (status === "AUTH_LOGGED_OUT"
-          ? "Phiên đăng nhập (OAuth / CLI Auth) đã bị đăng xuất — cần Chủ tịch đăng nhập lại ngay."
+          ? "Phiên đăng nhập (OAuth / Auth URL) đã bị đăng xuất — cần Chủ tịch đăng nhập lại ngay."
           : "API Key đã hết token / vượt hạn mức quota — nhân sự AI đang tạm ngưng.");
       const inc = await reportProviderIncident(providerId, status, message);
       const health = await inspectAllProvidersHealth();

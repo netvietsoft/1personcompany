@@ -339,10 +339,10 @@ export async function getModelRoutingConfig(): Promise<{
   const policy = getCeoDispatchPolicy();
   const health = await inspectAllProvidersHealth();
   const statusByProv = new Map((health.providers || []).map((p) => [p.provider_id, p.status]));
-  // Only AVAILABLE or CONFIGURED (with actual API key or verified local runtime) count as usable — CLI_UNVERIFIED is NOT treated as verified available!
+  // Providers that are LIVE (via OAuth/Auth URL session, API Key, or verified Local Runtime) count as usable
   const usableSet = new Set(
     (health.providers || [])
-      .filter((p) => p.status === "AVAILABLE" || p.status === "CONFIGURED" || p.status === "HEALTHY")
+      .filter((p) => p.is_live || p.status === "LIVE_OAUTH" || p.status === "AVAILABLE" || p.status === "CONFIGURED" || p.status === "HEALTHY")
       .map((p) => p.provider_id)
   );
   const providersList: any[] = reg.providers || [];

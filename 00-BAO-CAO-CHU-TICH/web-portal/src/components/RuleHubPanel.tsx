@@ -163,7 +163,7 @@ export default function RuleHubPanel({
     : deptRules.find((d) => `dept:${d.code}` === selectedRuleKey);
 
   return (
-    <>
+    <div className="rules-left-scope">
       <div className="metric-grid">
         <div className="metric-card">
           <div className="metric-label">Luật lõi toàn Tập đoàn</div>
@@ -383,7 +383,7 @@ export default function RuleHubPanel({
                 </div>
               </div>
 
-              <div className="kv-list">
+              <div className="kv-list kv-left">
                 <div className="kv-row">
                   <span className="kv-label">1. Log thực thi</span>
                   <span className="kv-value">{l.summary}</span>
@@ -506,6 +506,6 @@ export default function RuleHubPanel({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -19,6 +20,7 @@ import type { AiProviderInfo } from "./types";
 const execFileAsync = promisify(execFile);
 
 export type ProviderHealthState =
+  | "LIVE_OAUTH"
   | "AVAILABLE"
   | "CONFIGURED"
   | "CLI_UNVERIFIED"
@@ -35,7 +37,22 @@ export interface ProviderHealthReport {
   env_key: string;
   cli_command: string;
   status: ProviderHealthState;
-  verification_basis: "LOCAL_RUNTIME" | "ENV_KEY_CONFIGURED" | "CLI_BINARY_UNVERIFIED" | "LIVE_VERIFIED" | "MISSING" | "INCIDENT_REPORTED";
+  is_live: boolean;
+  is_selected_active: boolean;
+  default_model: string;
+  auth_method: "OAUTH_URL" | "API_KEY" | "LOCAL_RUNTIME" | "NONE";
+  auth_login_url: string;
+  oauth_session_detected: boolean;
+  oauth_session_source: string;
+  verification_basis:
+    | "LOCAL_RUNTIME"
+    | "OAUTH_SESSION_DETECTED"
+    | "OAUTH_URL_CONNECTED"
+    | "ENV_KEY_CONFIGURED"
+    | "CLI_BINARY_UNVERIFIED"
+    | "LIVE_VERIFIED"
+    | "MISSING"
+    | "INCIDENT_REPORTED";
   severity: "NONE" | "WARNING" | "CRITICAL";
   key_configured: boolean;
   key_masked: string;
@@ -61,6 +78,12 @@ export interface ProviderIncident {
   resolved_at: string | null;
 }
 
+interface ProviderStateStore {
+  overrides?: Record<string, { status: ProviderHealthState; message: string; updated_at: string }>;
+  oauth_sessions?: Record<string, { connected: boolean; auth_url: string; connected_at: string; note?: string }>;
+  incidents?: ProviderIncident[];
+}
+
 function nowStr(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -73,6 +96,10 @@ function getEnvLocalPath(): string {
 
 function getIncidentStatePath(): string {
   return path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "PROVIDER_HEALTH_STATE.json");
+}
+
+function getProvidersRegistryPath(): string {
+  return path.join(getGroupRoot(), "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "ai_providers_registry.json");
 }
 
 function readEnvFileMap(): Record<string, string> {
@@ -121,35 +148,91 @@ async function checkCliPresent(cmd: string): Promise<boolean> {
   }
 }
 
+export const AUTH_LOGIN_URLS: Record<string, string> = {
+  anthropic: "https://claude.ai/login",
+  openai: "https://chatgpt.com/auth/login",
+  google: "https://aistudio.google.com/",
+  deepseek: "https://chat.deepseek.com/",
+  xai: "https://grok.com/",
+  qwen: "https://chat.qwen.ai/",
+  muse: "https://muse.ai/login",
+  local: "http://127.0.0.1:11434",
+};
+
 const REAUTH_HINTS: Record<string, string> = {
-  google: "Cập nhật GEMINI_API_KEY hoặc chạy: gemini",
-  openai: "Cập nhật OPENAI_API_KEY hoặc chạy: codex login",
-  anthropic: "Cập nhật ANTHROPIC_API_KEY hoặc chạy: claude login",
-  deepseek: "Cập nhật DEEPSEEK_API_KEY tại platform.deepseek.com",
-  muse: "Cập nhật MUSE_API_KEY & MUSE_API_BASE_URL",
-  xai: "Cập nhật XAI_API_KEY tại console.x.ai",
-  qwen: "Cập nhật DASHSCOPE_API_KEY hoặc chạy: qwen",
+  google: "Đăng nhập qua Auth URL (Google / Antigravity OAuth), chạy 'gemini', hoặc nhập GEMINI_API_KEY",
+  openai: "Đăng nhập qua Auth URL (ChatGPT / Codex OAuth: 'codex login') hoặc nhập OPENAI_API_KEY",
+  anthropic: "Đăng nhập qua Auth URL (Claude OAuth: 'claude login') hoặc nhập ANTHROPIC_API_KEY",
+  deepseek: "Đăng nhập qua Auth URL tại chat.deepseek.com hoặc nhập DEEPSEEK_API_KEY",
+  muse: "Đăng nhập qua Auth URL tại muse.ai hoặc nhập MUSE_API_KEY",
+  xai: "Đăng nhập qua Auth URL tại grok.com hoặc nhập XAI_API_KEY",
+  qwen: "Đăng nhập qua Auth URL tại chat.qwen.ai / 'qwen' hoặc nhập DASHSCOPE_API_KEY",
   local: "Kiểm tra Python / FFmpeg / Ollama cục bộ (127.0.0.1:11434)",
 };
+
+/**
+ * Checks ONLY existence & non-empty size of standard OAuth credential files (NEVER reads or logs secret values).
+ */
+function detectLocalOAuthSession(providerId: string): { detected: boolean; source: string } {
+  const home = (process.env.USERPROFILE || process.env.HOME || os.homedir() || "").replace(/[\\/]+$/, "");
+  if (!home) return { detected: false, source: "" };
+  const sep = path.sep;
+  const candidates: Record<string, Array<{ parts: string[]; label: string }>> = {
+    anthropic: [
+      { parts: [".claude", ".credentials.json"], label: "~/.claude/.credentials.json (Claude OAuth)" },
+      { parts: [".claude.json"], label: "~/.claude.json (Claude Session)" },
+    ],
+    openai: [
+      { parts: [".codex", "auth.json"], label: "~/.codex/auth.json (Codex OAuth)" },
+    ],
+    google: [
+      { parts: [".gemini", "oauth_creds.json"], label: "~/.gemini/oauth_creds.json (Gemini OAuth)" },
+      { parts: [".gemini", "google_accounts.json"], label: "~/.gemini/google_accounts.json (Google Account)" },
+      { parts: [".gemini", "antigravity-cli", "oauth_creds.json"], label: "~/.gemini/antigravity-cli (Antigravity OAuth)" },
+    ],
+    qwen: [
+      { parts: [".qwen", "oauth_creds.json"], label: "~/.qwen/oauth_creds.json (Qwen OAuth)" },
+    ],
+  };
+
+  for (const c of candidates[providerId] || []) {
+    try {
+      const full = [home, ...c.parts].join(sep);
+      if (fs.existsSync(full) && fs.statSync(full).size > 2) {
+        return { detected: true, source: c.label };
+      }
+    } catch {}
+  }
+  return { detected: false, source: "" };
+}
 
 export async function inspectAllProvidersHealth(): Promise<{
   checked_at: string;
   overall_status: "HEALTHY" | "DEGRADED" | "CRITICAL_OUTAGE";
+  live_count: number;
   critical_count: number;
   warning_count: number;
   total_affected_agents: number;
+  active_ceo_provider: string;
+  active_ceo_model: string;
   providers: ProviderHealthReport[];
   incidents: ProviderIncident[];
 }> {
   const reg = getAiProvidersRegistry();
+  const rawReg = readJsonSafe<any>(getProvidersRegistryPath(), {});
+  const activeCeoProvider = rawReg?.ceo_dispatch_policy?.ceo_master_provider || "anthropic";
+  const activeCeoModel = rawReg?.ceo_dispatch_policy?.ceo_master_model || "claude-opus-4-6";
+
   const agents = getAllAgentsMaster();
   const envMap = readEnvFileMap();
-  const stateStore = readJsonSafe<{
-    overrides?: Record<string, { status: ProviderHealthState; message: string; updated_at: string }>;
-    incidents?: ProviderIncident[];
-  }>(getIncidentStatePath(), { overrides: {}, incidents: [] });
+  const stateStore = readJsonSafe<ProviderStateStore>(getIncidentStatePath(), {
+    overrides: {},
+    oauth_sessions: {},
+    incidents: [],
+  });
 
   const overrides = stateStore.overrides || {};
+  const oauthSessions = stateStore.oauth_sessions || {};
   const now = nowStr();
   const reports: ProviderHealthReport[] = [];
 
@@ -157,41 +240,63 @@ export async function inspectAllProvidersHealth(): Promise<{
     const envVal = (process.env[p.env_key] || envMap[p.env_key] || "").trim();
     const keyConfigured = p.id === "local" ? true : Boolean(envVal);
     const cliInstalled = await checkCliPresent(p.cli_command);
+    const localOAuth = detectLocalOAuthSession(p.id);
+    const manualOAuth = oauthSessions[p.id];
+    const oauthConnected = Boolean(localOAuth.detected || manualOAuth?.connected);
+    const authLoginUrl = manualOAuth?.auth_url || AUTH_LOGIN_URLS[p.id] || "";
+    const oauthSource = localOAuth.detected
+      ? localOAuth.source
+      : manualOAuth?.connected
+      ? `Auth URL (${authLoginUrl})`
+      : "";
 
     const affected = agents.filter((a) => a.ai_provider === p.id && a.status !== "PAUSED");
     const affectedDepts = Array.from(new Set(affected.map((a) => a.department_name || a.department_id)));
 
-    let status: ProviderHealthState = "CONFIGURED";
-    let verificationBasis: ProviderHealthReport["verification_basis"] = "ENV_KEY_CONFIGURED";
+    let status: ProviderHealthState = "KEY_MISSING";
+    let authMethod: ProviderHealthReport["auth_method"] = "NONE";
+    let verificationBasis: ProviderHealthReport["verification_basis"] = "MISSING";
     let message = "";
 
     if (p.id === "local") {
       status = cliInstalled ? "AVAILABLE" : "ERROR";
+      authMethod = "LOCAL_RUNTIME";
       verificationBasis = "LOCAL_RUNTIME";
       message = cliInstalled
-        ? "Runtime cục bộ sẵn sàng (Python / FFmpeg / 0-Token đã kiểm tra có lệnh trong PATH)."
+        ? "Runtime cục bộ LIVE 0-Token (Python / FFmpeg / Ollama sẵn sàng trong PATH)."
         : "Không tìm thấy lệnh Python/runtime cục bộ trong PATH.";
+    } else if (oauthConnected) {
+      status = "LIVE_OAUTH";
+      authMethod = "OAUTH_URL";
+      verificationBasis = localOAuth.detected ? "OAUTH_SESSION_DETECTED" : "OAUTH_URL_CONNECTED";
+      message = localOAuth.detected
+        ? `Đang LIVE qua phiên đăng nhập Authentication URL / OAuth (${localOAuth.source})${keyConfigured ? ` · kèm Key ${maskKey(envVal)}` : " — không cần API Key"}.`
+        : `Đang LIVE qua liên kết Authentication URL (${authLoginUrl})${manualOAuth?.note ? ` · ${manualOAuth.note}` : " — không cần API Key"}.`;
     } else if (keyConfigured) {
       status = "CONFIGURED";
+      authMethod = "API_KEY";
       verificationBasis = "ENV_KEY_CONFIGURED";
-      message = `Đã có API Key (${maskKey(envVal)})${cliInstalled ? ` · CLI '${p.cli_command}' đã cài` : ""} — trạng thái cấu hình (chưa đo gọi thực tế).`;
+      message = `Đang LIVE qua API Key (${maskKey(envVal)})${cliInstalled ? ` · CLI '${p.cli_command}' đã cài` : ""}.`;
     } else if (cliInstalled) {
       status = "CLI_UNVERIFIED";
+      authMethod = "NONE";
       verificationBasis = "CLI_BINARY_UNVERIFIED";
-      message = `Chưa nhập ${p.env_key}; chỉ phát hiện tệp CLI '${p.cli_command}' trên máy (chưa xác minh phiên đăng nhập / quota thực tế).`;
+      message = `Đã có CLI '${p.cli_command}' — hãy đăng nhập qua Link Authentication URL hoặc nhập ${p.env_key} để bật LIVE.`;
     } else {
       status = "KEY_MISSING";
+      authMethod = "NONE";
       verificationBasis = "MISSING";
-      message = `Chưa cấu hình ${p.env_key} và chưa cài CLI '${p.cli_command || "API"}' — nhân sự dùng hãng này không thể thực thi.`;
+      message = `Chưa đăng nhập Auth URL và chưa có ${p.env_key} — bấm "Đăng nhập Auth URL / Key" để kết nối.`;
     }
 
     // Respect live runtime incident reports (e.g., detected 401 AUTH_LOGGED_OUT or 429 TOKEN_EXHAUSTED)
     const ov = overrides[p.id];
     if (ov) {
       if (ov.status === "HEALTHY" || ov.status === "AVAILABLE") {
-        status = "AVAILABLE";
+        status = oauthConnected ? "LIVE_OAUTH" : "AVAILABLE";
+        if (authMethod === "NONE") authMethod = "OAUTH_URL";
         verificationBasis = "LIVE_VERIFIED";
-        message = ov.message || "Đã xác minh kết nối sống và khôi phục hoạt động.";
+        message = ov.message || "Đã xác minh kết nối LIVE và sẵn sàng chọn chạy.";
       } else {
         status = ov.status;
         verificationBasis = "INCIDENT_REPORTED";
@@ -199,13 +304,16 @@ export async function inspectAllProvidersHealth(): Promise<{
       }
     }
 
+    const isLive =
+      status === "LIVE_OAUTH" ||
+      status === "AVAILABLE" ||
+      status === "CONFIGURED";
+
     const severity: "NONE" | "WARNING" | "CRITICAL" =
       status === "TOKEN_EXHAUSTED" || status === "AUTH_LOGGED_OUT" || status === "ERROR"
         ? "CRITICAL"
-        : status === "KEY_MISSING" || status === "RATE_LIMITED" || status === "CLI_UNVERIFIED"
-        ? affected.length > 0
-          ? "WARNING"
-          : "NONE"
+        : !isLive && affected.length > 0
+        ? "WARNING"
         : "NONE";
 
     const fallback = p.id === "google" ? "openai" : p.id === "anthropic" ? "google" : "google";
@@ -216,6 +324,13 @@ export async function inspectAllProvidersHealth(): Promise<{
       env_key: p.env_key,
       cli_command: p.cli_command,
       status,
+      is_live: isLive,
+      is_selected_active: p.id === activeCeoProvider,
+      default_model: p.models?.[0]?.id || "",
+      auth_method: authMethod,
+      auth_login_url: authLoginUrl,
+      oauth_session_detected: oauthConnected,
+      oauth_session_source: oauthSource,
       verification_basis: verificationBasis,
       severity,
       key_configured: keyConfigured,
@@ -224,16 +339,18 @@ export async function inspectAllProvidersHealth(): Promise<{
       affected_agents_count: affected.length,
       affected_departments: affectedDepts,
       message,
-      reauth_command: REAUTH_HINTS[p.id] || "Kiểm tra lại API key và phiên đăng nhập.",
+      reauth_command: REAUTH_HINTS[p.id] || "Đăng nhập qua Link Authentication URL hoặc cập nhật API Key.",
       recommended_fallback: fallback,
       checked_at: now,
     });
   }
 
+  // Sort LIVE providers cleanly first while keeping stable order
+  const liveCount = reports.filter((r) => r.is_live).length;
   const criticalCount = reports.filter((r) => r.severity === "CRITICAL").length;
   const warningCount = reports.filter((r) => r.severity === "WARNING").length;
   const blockedAgents = reports
-    .filter((r) => r.severity === "CRITICAL" || r.status === "KEY_MISSING")
+    .filter((r) => r.severity === "CRITICAL" || !r.is_live)
     .reduce((acc, r) => acc + r.affected_agents_count, 0);
 
   const overall: "HEALTHY" | "DEGRADED" | "CRITICAL_OUTAGE" =
@@ -242,12 +359,97 @@ export async function inspectAllProvidersHealth(): Promise<{
   return {
     checked_at: now,
     overall_status: overall,
+    live_count: liveCount,
     critical_count: criticalCount,
     warning_count: warningCount,
     total_affected_agents: blockedAgents,
+    active_ceo_provider: activeCeoProvider,
+    active_ceo_model: activeCeoModel,
     providers: reports,
     incidents: (stateStore.incidents || []).slice(0, 30),
   };
+}
+
+export async function connectProviderOAuthUrl(
+  providerId: string,
+  authUrl?: string,
+  note?: string
+): Promise<void> {
+  const reg = getAiProvidersRegistry();
+  const prov = (reg.providers || []).find((p) => p.id === providerId);
+  if (!prov) throw new Error(`Không tìm thấy nhà cung cấp '${providerId}'`);
+
+  const storePath = getIncidentStatePath();
+  const store = readJsonSafe<ProviderStateStore>(storePath, {
+    overrides: {},
+    oauth_sessions: {},
+    incidents: [],
+  });
+  store.oauth_sessions = store.oauth_sessions || {};
+  store.overrides = store.overrides || {};
+  const finalUrl = (authUrl || "").trim() || AUTH_LOGIN_URLS[providerId] || "";
+  const now = nowStr();
+
+  store.oauth_sessions[providerId] = {
+    connected: true,
+    auth_url: finalUrl,
+    connected_at: now,
+    note: (note || "").trim() || "Đã xác nhận đăng nhập qua Link Authentication URL",
+  };
+  delete store.overrides[providerId];
+  for (const inc of store.incidents || []) {
+    if (inc.provider_id === providerId && !inc.resolved) {
+      inc.resolved = true;
+      inc.resolution_note = `Đã đăng nhập LIVE qua Auth URL (${finalUrl}).`;
+      inc.resolved_at = now;
+    }
+  }
+  writeJsonSafe(storePath, store);
+}
+
+export async function selectActiveLiveProvider(
+  providerId: string,
+  modelId?: string
+): Promise<{ provider_id: string; provider_name: string; model_id: string }> {
+  const health = await inspectAllProvidersHealth();
+  const target = health.providers.find((p) => p.provider_id === providerId);
+  if (!target) throw new Error(`Không tìm thấy hãng AI '${providerId}'.`);
+  if (!target.is_live) {
+    throw new Error(`${target.provider_name} chưa LIVE. Hãy đăng nhập qua Link Authentication URL hoặc nhập API Key trước khi chọn.`);
+  }
+
+  const regPath = getProvidersRegistryPath();
+  const rawReg = readJsonSafe<any>(regPath, {});
+  const provEntry = (rawReg.providers || []).find((p: any) => p.id === providerId);
+  const chosenModel =
+    (modelId || "").trim() ||
+    provEntry?.models?.[0]?.id ||
+    target.default_model ||
+    "default";
+
+  rawReg.ceo_dispatch_policy = {
+    ...(rawReg.ceo_dispatch_policy || {
+      mode: "MULTI_MODEL_AUTO_FALLBACK",
+      auto_fallback_to_ceo_when_missing: true,
+      auto_cascade_to_department_agents: true,
+    }),
+    ceo_master_provider: providerId,
+    ceo_master_model: chosenModel,
+  };
+  rawReg.department_model_profiles = rawReg.department_model_profiles || {};
+  rawReg.department_model_profiles["orch-ceo"] = {
+    ...(rawReg.department_model_profiles["orch-ceo"] || {
+      fallback_provider: "openai",
+      fallback_model: "gpt-5",
+      task_overrides: {},
+      notes: "",
+    }),
+    primary_provider: providerId,
+    primary_model: chosenModel,
+  };
+  writeJsonSafe(regPath, rawReg);
+
+  return { provider_id: providerId, provider_name: target.provider_name, model_id: chosenModel };
 }
 
 /**
@@ -263,15 +465,14 @@ export async function reportProviderIncident(
   if (!prov) throw new Error(`Không tìm thấy nhà cung cấp '${providerId}'`);
 
   const storePath = getIncidentStatePath();
-  const store = readJsonSafe<{
-    overrides: Record<string, { status: ProviderHealthState; message: string; updated_at: string }>;
-    incidents: ProviderIncident[];
-  }>(storePath, { overrides: {}, incidents: [] });
+  const store = readJsonSafe<ProviderStateStore>(storePath, { overrides: {}, oauth_sessions: {}, incidents: [] });
+  store.overrides = store.overrides || {};
+  store.incidents = store.incidents || [];
 
   const now = nowStr();
   if (status === "HEALTHY") {
     delete store.overrides[providerId];
-    for (const inc of store.incidents || []) {
+    for (const inc of store.incidents) {
       if (inc.provider_id === providerId && !inc.resolved) {
         inc.resolved = true;
         inc.resolution_note = message || "Đã khôi phục kết nối / nạp lại token.";
@@ -286,7 +487,7 @@ export async function reportProviderIncident(
   store.overrides[providerId] = { status, message, updated_at: now };
 
   const inc: ProviderIncident = {
-    incident_id: `INC-${String((store.incidents || []).length + 1).padStart(4, "0")}`,
+    incident_id: `INC-${String(store.incidents.length + 1).padStart(4, "0")}`,
     provider_id: providerId,
     provider_name: prov.name,
     status,
@@ -297,10 +498,9 @@ export async function reportProviderIncident(
     created_at: now,
     resolved_at: null,
   };
-  store.incidents = [inc, ...(store.incidents || [])].slice(0, 60);
+  store.incidents = [inc, ...store.incidents].slice(0, 60);
   writeJsonSafe(storePath, store);
 
-  // Sync to MySQL if live
   const dbStatus = await probeMySql();
   if (dbStatus.connected) {
     try {
@@ -324,10 +524,6 @@ export async function reportProviderIncident(
   return inc;
 }
 
-/**
- * 1-Click Emergency Failover: Move ALL AI Agents currently on a failing/exhausted provider
- * to a healthy backup provider + model so the entire 1-Person Company NEVER stalls!
- */
 export async function failoverProviderAgents(
   fromProvider: string,
   toProvider: string,

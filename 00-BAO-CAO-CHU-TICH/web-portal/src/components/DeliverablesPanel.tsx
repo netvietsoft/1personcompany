@@ -681,7 +681,7 @@ export default function DeliverablesPanel({
                     </div>
                     <span className={`pill ${l.error && l.error !== "NONE" ? "pill-danger" : "pill-ok"}`}>{l.status}</span>
                   </div>
-                  <div className="kv-list">
+                  <div className="kv-list kv-left">
                     <div className="kv-row">
                       <span className="kv-label">Kết quả thực thi</span>
                       <span className="kv-value">{l.summary}</span>
@@ -742,7 +742,7 @@ export default function DeliverablesPanel({
                       </span>
                     </div>
                   </div>
-                  <div className="kv-list">
+                  <div className="kv-list kv-left">
                     <div className="kv-row">
                       <span className="kv-label">Người nhận / Đích</span>
                       <span className="kv-value"><b>{d.recipient}</b> · {d.timestamp}</span>
