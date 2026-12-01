@@ -69,7 +69,7 @@ function splitMdRow(line: string): string[] {
     .map((c) => c.trim());
 }
 
-function renderFormattedText(text: string) {
+function renderFormattedText(text: string, onOpenImage?: (url: string, name: string) => void) {
   const lines = (text || "").split(/\r?\n/);
   const nodes: React.ReactNode[] = [];
   let i = 0;
@@ -80,6 +80,29 @@ function renderFormattedText(text: string) {
 
     if (!trimmed) {
       nodes.push(<div key={`sp-${i}`} style={{ height: 7 }} />);
+      i++;
+      continue;
+    }
+
+    // Inline Markdown image: ![alt](url)
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      const alt = imgMatch[1].trim() || "Ảnh thiết kế";
+      const src = imgMatch[2].trim();
+      nodes.push(
+        <div key={`img-${i}`} style={{ margin: "10px 0" }}>
+          <button
+            type="button"
+            className="ceo-att-img-btn"
+            style={{ maxWidth: 480 }}
+            onClick={() => onOpenImage?.(src, alt)}
+            title={`Bấm xem phóng to: ${alt}`}
+          >
+            <img src={src} alt={alt} style={{ width: "100%", height: "auto", maxHeight: 310, objectFit: "contain" }} />
+            <span>{alt}</span>
+          </button>
+        </div>
+      );
       i++;
       continue;
     }
@@ -249,7 +272,26 @@ export default function CeoChatCommandBox({
 
   useEffect(() => {
     loadChat();
-  }, [loadChat]);
+    const timer = setInterval(() => {
+      if (!sending) {
+        fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" })
+          .then((r) => r.json())
+          .then((res) => {
+            if (!res.ok || !Array.isArray(res.store?.messages)) return;
+            setMessages((prev) => {
+              const incoming: CeoChatMessage[] = res.store.messages;
+              if (prev.some((m) => m.id.startsWith("TEMP-"))) return prev;
+              const prevLast = prev[prev.length - 1]?.id;
+              const nextLast = incoming[incoming.length - 1]?.id;
+              if (prev.length === incoming.length && prevLast === nextLast) return prev;
+              return incoming;
+            });
+          })
+          .catch(() => {});
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loadChat, scope, sending]);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -575,7 +617,9 @@ export default function CeoChatCommandBox({
                   </div>
                 )}
 
-                <div className="ceo-msg-text">{renderFormattedText(m.content)}</div>
+                <div className="ceo-msg-text">
+                  {renderFormattedText(m.content, (url, name) => setLightboxImg({ url, name }))}
+                </div>
 
                 {/* LIVE DECOMPOSITION RESULT CARD */}
                 {m.dispatch_result && (
@@ -898,13 +942,13 @@ export default function CeoChatCommandBox({
       {/* LIGHTBOX FOR ATTACHED IMAGE PREVIEW */}
       {lightboxImg && (
         <div className="modal-backdrop" onClick={() => setLightboxImg(null)}>
-          <div className="modal-sheet" style={{ width: "min(860px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-sheet" style={{ width: "min(1220px, calc(100vw - 32px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2 style={{ margin: 0 }}>{lightboxImg.name}</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => setLightboxImg(null)}><X size={16} /></button>
             </div>
             <div className="modal-body" style={{ textAlign: "center" }}>
-              <img src={lightboxImg.url} alt={lightboxImg.name} style={{ maxWidth: "100%", maxHeight: "72vh", borderRadius: 10 }} />
+              <img src={lightboxImg.url} alt={lightboxImg.name} style={{ maxWidth: "100%", maxHeight: "80vh", borderRadius: 10 }} />
             </div>
           </div>
         </div>

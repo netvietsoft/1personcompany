@@ -870,6 +870,46 @@ export function clearCeoChatHistory(scope = "chu-tich"): CeoChatStore {
   return getCeoChatHistory(norm);
 }
 
+/**
+ * Append a live Agent completion delivery (text report + real generated design images!)
+ * directly into the corresponding Department Chat or CEO Chat thread.
+ */
+export function appendAgentDeliveryToChat(
+  scope: string,
+  params: {
+    content: string;
+    attachments?: CeoChatAttachment[];
+    brainUsed?: string;
+    speakerOverride?: {
+      label: string;
+      name: string;
+      title: string;
+      code: string;
+    };
+  }
+): CeoChatMessage {
+  const norm = normalizeChatScope(scope);
+  const store = getCeoChatHistory(norm);
+  const speaker = resolveExecutiveSpeaker(norm);
+  const msg: CeoChatMessage = {
+    id: `MSG-DELIVERY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+    role: "ceo",
+    speaker_label: params.speakerOverride?.label || speaker.speaker_label,
+    speaker_name: params.speakerOverride?.name || speaker.display_name,
+    speaker_title: params.speakerOverride?.title || speaker.job_title,
+    speaker_code: params.speakerOverride?.code || speaker.employee_code,
+    content: params.content,
+    created_at: nowStr(),
+    attachments: params.attachments || [],
+    mode: "DISPATCH",
+    ceo_brain_used: params.brainUsed || "Live Agent Delivery",
+    dispatch_result: null,
+  };
+  store.messages.push(msg);
+  saveCeoChatHistory(store, norm);
+  return msg;
+}
+
 export async function saveUploadedChatFiles(files: File[], scope = "chu-tich"): Promise<CeoChatAttachment[]> {
   const { absDir, explorerFolder } = getScopedChatUploadDir(scope);
   const root = getGroupRoot();
@@ -1045,13 +1085,13 @@ function buildSmartGroundedFallbackPlan(
     };
   }
 
-  // 2. EXPLICIT WORK-ORDER DISPATCH MODE
+  // 2. EXPLICIT WORK-ORDER DISPATCH MODE (AI Agents execute IMMEDIATELY TODAY — never 2-3 days later!)
   const shortGoal =
     userText.trim().replace(/\s+/g, " ").slice(0, 90) ||
     (hasImage ? "Triển khai theo ảnh đính kèm của Chủ tịch" : "Triển khai chỉ đạo Chủ tịch");
-  const urgent = /(khẩn|khan|gấp|gap|ngay lập tức|ngay bay gio|hôm nay|hom nay|urgent|cắt lỗ ngay|cháy hàng)/i.test(lower);
+  const urgent = /(khẩn|khan|gấp|gap|ngay lập tức|ngay bay gio|hôm nay|hom nay|urgent|cắt lỗ ngay|cháy hàng|thiết kế|thiet ke|mẫu|mau)/i.test(lower);
   const priority: "URGENT" | "HIGH" | "MEDIUM" = urgent ? "URGENT" : "HIGH";
-  const deadline = urgent ? defaultDeadlineStr(0) : defaultDeadlineStr(2);
+  const deadline = defaultDeadlineStr(0);
 
   if (normScope !== "chu-tich") {
     const targetDept = departments.find((d) => d.id === normScope);
@@ -1212,11 +1252,14 @@ function buildExecutiveSystemPrompt(params: {
     `1. Bắt đầu câu trả lời bằng tiền tố chính xác: **${speaker.chat_prefix}:** (ví dụ: "**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch ạ...").`,
     `2. Xưng hô lễ phép, tôn trọng, tự nhiên kiểu CEO/Giám đốc người Việt với Chủ tịch: luôn dùng "Dạ", "Vâng", "Thưa Chủ tịch", "em", "ạ". Tuyệt đối KHÔNG trả lời cộc lốc, KHÔNG dùng mẫu máy móc.`,
     `3. Trả lời THÔNG MINH, SẮC BÉN, ĐẦY ĐỦ SỐ LIỆU TÀI CHÍNH & VẬN HÀNH: khi Chủ tịch hỏi về kinh doanh, doanh thu, chi phí, lợi nhuận (ví dụ Tháng 11 / Tháng 10 / ngày gần nhất / Ads / Sale), PHẢI trình bày rõ ràng, mạch lạc đầy đủ: Tổng Doanh thu (Meta ghi nhận, chốt thực Pancake, giao thành công & dự kiến giao TC), Tổng Chi phí chi tiết (Chi Ads 2 TK trước & sau VAT, Giá vốn, Phí ship 2 chiều, Định phí & dự phòng thuế), Lợi nhuận gộp & Lợi nhuận ròng ước tính (có so sánh T10), ROAS thực, Tỷ lệ hoàn, Top mã lãi lớn, Top mã lỗ đốt tiền cần cắt, Hiệu suất đội Sale và Đề xuất hành động cụ thể. Tuyệt đối chỉ dùng số liệu thật bên dưới, không bịa đặt (ERR-003).`,
-    `4. QUAN TRỌNG VỀ TỐC ĐỘ: Toàn bộ số liệu tài chính, kinh doanh, doanh thu, chi phí, P&L và tình hình vận hành mới nhất đã được cấp sẵn ngay bên dưới. TUYỆT ĐỐI KHÔNG chạy lệnh shell, KHÔNG tự tìm/đọc file trên ổ đĩa — hãy tổng hợp và trả lời trực tiếp ngay trong 1 lượt duy nhất!`,
+    `4. QUAN TRỌNG VỀ TỐC ĐỘ & KỶ LUẬT AI AGENT (TUYỆT ĐỐI KHÔNG VI PHẠM):`,
+    `   - Toàn bộ số liệu tài chính, kinh doanh, doanh thu, chi phí, P&L và tình hình vận hành mới nhất đã được cấp sẵn ngay bên dưới. TUYỆT ĐỐI KHÔNG chạy lệnh shell, KHÔNG tự tìm/đọc file trên ổ đĩa — trả lời trực tiếp ngay trong 1 lượt JSON!`,
+    `   - Bạn là AI AGENT chạy tốc độ thời gian thực, KHÔNG phải nhân sự con người mất 2–3 ngày! CẤM TUYỆT ĐỐI câu giờ, hẹn ngày mai, hẹn "03/12", hay trả lời kiểu "em đề xuất chờ Chủ tịch duyệt rồi mới làm" khi Chủ tịch đã ra lệnh làm/thiết kế!`,
+    `   - Khi Chủ tịch giao việc hoặc yêu cầu thiết kế mẫu: BẮT BUỘC đặt "should_dispatch": true NGAY LẬP TỨC, "deadline" PHẢI LÀ HÔM NAY ("${defaultDeadlineStr(0)}"), và báo rõ: đã kích hoạt nhân sự AI thực thi NGAY LẬP TỨC (riêng thiết kế mẫu sẽ xuất thẳng BỘ ẢNH THIẾT KẾ .PNG mặt trước/sau + bảng thông số vải trả về ngay khung chat này & Kho OUT trong ít chục giây tới, không kéo dài thời gian!).`,
     `5. Nếu Chủ tịch chỉ chào hỏi, hỏi thăm tình hình ("đi vi hành"), hỏi báo cáo kinh doanh/tài chính, hỏi ý kiến hoặc bàn chiến lược: hãy trò chuyện, báo cáo số liệu đầy đủ & đề xuất giải pháp — đặt "should_dispatch": false và "departments": [].`,
     mode === "CHAT_ONLY"
       ? `6. Hiện đang ở chế độ CHỈ THẢO LUẬN (CHAT_ONLY): BẮT BUỘC đặt "should_dispatch": false và "departments": []. Chỉ trao đổi, báo cáo & tư vấn điều hành.`
-      : `6. Hiện đang ở chế độ GIAO LỆNH (DISPATCH): Chỉ đặt "should_dispatch": true khi Chủ tịch ra lệnh triển khai công việc cụ thể hoặc gửi ảnh/tệp yêu cầu phòng ban xử lý. Nếu Chủ tịch hỏi báo cáo kinh doanh/doanh thu/chi phí hoặc chào hỏi ➔ đặt "should_dispatch": false và "departments": [].`,
+      : `6. Hiện đang ở chế độ GIAO LỆNH (DISPATCH): Đặt "should_dispatch": true NGAY khi Chủ tịch giao việc cụ thể (ví dụ "tôi cần 5 mẫu thiết kế mới", "làm ngay...", "kiểm tra và cắt lỗ...") hoặc gửi ảnh/tệp yêu cầu xử lý. Chỉ đặt "should_dispatch": false khi Chủ tịch đơn thuần chào hỏi hoặc hỏi báo cáo số liệu.`,
     ``,
     `=== BÁO CÁO TÌNH HÌNH CÔNG TY / PHÒNG BAN LIVE NGAY LÚC NÀY ===`,
     liveBriefText,
@@ -1228,13 +1271,13 @@ function buildExecutiveSystemPrompt(params: {
     ``,
     `TRẢ VỀ DUY NHẤT 1 KHỐI JSON HỢP LỆ (không bọc giải thích thừa):`,
     `{`,
-    `  "reply_markdown": "**${speaker.chat_prefix}:** Dạ thưa Chủ tịch... (nội dung trao đổi/báo cáo tự nhiên, sắc bén, Markdown rõ ràng)",`,
+    `  "reply_markdown": "**${speaker.chat_prefix}:** Dạ thưa Chủ tịch... (nội dung trao đổi/báo cáo tự nhiên, sắc bén, Markdown rõ ràng; nếu nhận việc thì khẳng định KÍCH CHẠY NGAY LẬP TỨC HÔM NAY, tuyệt đối không hẹn ngày mai!)",`,
     `  "should_dispatch": false,`,
     `  "request_title": "Tiêu đề ngắn gọn (tối đa 90 ký tự, để trống nếu should_dispatch=false)",`,
     `  "priority": "URGENT | HIGH | MEDIUM | LOW",`,
-    `  "deadline": "${defaultDeadlineStr(2)}",`,
+    `  "deadline": "${defaultDeadlineStr(0)}",`,
     `  "departments": [`,
-    `    { "department_id": "<id hợp lệ>", "title": "Tiêu đề đầu việc", "instructions": "Yêu cầu thực thi chi tiết" }`,
+    `    { "department_id": "<id hợp lệ>", "title": "Tiêu đề đầu việc", "instructions": "Yêu cầu thực thi NGAY LẬP TỨC chi tiết" }`,
     `  ]`,
     `}`,
   ]
@@ -1254,6 +1297,8 @@ function parseLlmJsonPlan(
   if (!cleanRaw) return null;
 
   const validIds = new Set(operable.map((d) => d.id));
+  const todayStr = defaultDeadlineStr(0);
+  const userExplicitDate = /\b(\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}|ngày mai|tuần sau|tháng sau)\b/i.test(userText || "");
   const jsonMatch = cleanRaw.match(/\{[\s\S]*\}/);
   if (jsonMatch) {
     try {
@@ -1276,12 +1321,16 @@ function parseLlmJsonPlan(
                 }))
             : [];
 
+        const rawDeadline = String(parsed.deadline || "");
+        const effectiveDeadline =
+          userExplicitDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDeadline) ? rawDeadline : todayStr;
+
         return {
           reply_markdown: reply,
           should_dispatch: mode === "DISPATCH" && Boolean(parsed.should_dispatch) && validDepts.length > 0,
           request_title: String(parsed.request_title || userText.slice(0, 90) || "Chỉ đạo Chủ tịch").slice(0, 110),
-          priority: ["URGENT", "HIGH", "MEDIUM", "LOW"].includes(parsed.priority) ? parsed.priority : "HIGH",
-          deadline: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.deadline || "")) ? String(parsed.deadline) : defaultDeadlineStr(2),
+          priority: ["URGENT", "HIGH", "MEDIUM", "LOW"].includes(parsed.priority) ? parsed.priority : "URGENT",
+          deadline: effectiveDeadline,
           departments: validDepts,
           brain_used: brainUsed,
         };
@@ -1298,7 +1347,7 @@ function parseLlmJsonPlan(
       should_dispatch: false,
       request_title: "",
       priority: "MEDIUM",
-      deadline: defaultDeadlineStr(2),
+      deadline: todayStr,
       departments: [],
       brain_used: brainUsed,
     };

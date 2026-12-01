@@ -172,6 +172,7 @@ type ParsedBlock =
   | { type: "bullet"; text: string }
   | { type: "paragraph"; text: string }
   | { type: "code"; text: string }
+  | { type: "image"; alt: string; src: string }
   | { type: "table"; headers: string[]; rows: string[][] };
 
 function flattenJsonToTableRows(value: unknown, prefix = "", out: Array<[string, string]> = []): Array<[string, string]> {
@@ -307,6 +308,17 @@ function parseReportBlocks(ext: string, content: string): ParsedBlock[] {
       }
       blocks.push({ type: "table", headers, rows });
       continue;
+    }
+
+    // Standalone Markdown image: ![alt](url)
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      const src = imgMatch[2].trim();
+      if (src.startsWith("/api/") || src.startsWith("https://") || src.startsWith("http://")) {
+        blocks.push({ type: "image", alt: imgMatch[1].trim() || "Hình ảnh báo cáo", src });
+        i++;
+        continue;
+      }
     }
 
     // Headings
@@ -482,6 +494,17 @@ export function buildDocxBuffer(input: OfficeExportInput): Buffer {
       );
     } else if (b.type === "table") {
       bodyParts.push(wTable(b.headers, b.rows));
+    } else if (b.type === "image") {
+      bodyParts.push(
+        wParagraph(`[HÌNH ẢNH THIẾT KẾ] ${b.alt} (${b.src})`, {
+          bold: true,
+          sizeHalfPt: 20,
+          color: "135638",
+          fill: "F4EFE7",
+          indentLeft: 180,
+          spaceAfter: 100,
+        })
+      );
     } else {
       bodyParts.push(
         wParagraph(b.text, {
@@ -625,6 +648,8 @@ export function buildXlsxBuffer(input: OfficeExportInput): Buffer {
         }
       } else if (b.type === "code") {
         dataRows.push([String(stt++), `${currentSection} [Mã/Log]`, b.text.slice(0, 1500), ""]);
+      } else if (b.type === "image") {
+        dataRows.push([String(stt++), `${currentSection} [Ảnh thiết kế]`, b.alt, b.src]);
       }
     }
   }
@@ -737,6 +762,10 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
       parts.push(`<p>${escapeHtml(b.text)}</p>`);
     } else if (b.type === "code") {
       parts.push(`<pre><code>${escapeHtml(b.text)}</code></pre>`);
+    } else if (b.type === "image") {
+      parts.push(
+        `<figure class="office-img-fig"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy" /><figcaption>${escapeHtml(b.alt)}</figcaption></figure>`
+      );
     } else if (b.type === "table") {
       const ths = b.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
       const trs = b.rows
