@@ -6,15 +6,18 @@ import {
   Bot,
   CheckCircle2,
   Cpu,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   Image as ImageIcon,
+  KeyRound,
   Paperclip,
   Plus,
   RotateCcw,
   Send,
   Sparkles,
-  Terminal,
   X,
   Zap,
 } from "lucide-react";
@@ -36,21 +39,108 @@ interface CeoChatCommandBoxProps {
   onDataChanged: () => Promise<void>;
 }
 
+interface InlineMdCallbacks {
+  onOpenReport?: (relPath: string, title?: string) => void;
+  onOpenFolder?: (explorerPath: string) => void;
+  onNavigate?: (href: string) => void;
+}
+
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function renderInlineMd(text: string): React.ReactNode {
-  const parts = (text || "").split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+function renderInlineMd(text: string, cb?: InlineMdCallbacks): React.ReactNode {
+  const parts = (text || "").split(/(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, i) => {
+    // Markdown link: [Label](url)
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (linkMatch) {
+      const label = linkMatch[1].trim();
+      const href = linkMatch[2].trim();
+      if (href.startsWith("/api/deliverables?path=")) {
+        const relPath = decodeURIComponent(href.slice("/api/deliverables?path=".length).split("&")[0]);
+        return (
+          <button
+            key={i}
+            type="button"
+            className="chat-web-action-btn"
+            onClick={() => cb?.onOpenReport?.(relPath, label.replace(/^[^\p{L}\p{N}]+/u, "").trim())}
+          >
+            <FileText size={13} /> {label.replace(/^📄\s*/, "")}
+          </button>
+        );
+      }
+      if (href.startsWith("/du-lieu-doanh-nghiep?folder=")) {
+        const folderPath = decodeURIComponent(href.slice("/du-lieu-doanh-nghiep?folder=".length).split("&")[0]);
+        return (
+          <button
+            key={i}
+            type="button"
+            className="chat-web-action-btn is-gallery"
+            onClick={() => cb?.onOpenFolder?.(folderPath)}
+          >
+            <ImageIcon size={13} /> {label.replace(/^🖼️\s*/, "")}
+          </button>
+        );
+      }
+      if (href.startsWith("/")) {
+        return (
+          <button
+            key={i}
+            type="button"
+            className="chat-web-action-btn"
+            onClick={() => cb?.onNavigate?.(href)}
+          >
+            <ArrowUpRight size={13} /> {label}
+          </button>
+        );
+      }
+      return (
+        <a key={i} href={href} target="_blank" rel="noreferrer" className="chat-web-action-btn">
+          <ExternalLink size={12} /> {label}
+        </a>
+      );
+    }
+
     if (part.startsWith("**") && part.endsWith("**")) {
       return <strong key={i}>{part.slice(2, -2)}</strong>;
     }
+
     if (part.startsWith("`") && part.endsWith("`")) {
-      return <code key={i}>{part.slice(1, -1)}</code>;
+      const inner = part.slice(1, -1).trim();
+      // Auto-upgrade legacy raw local disk paths (BUSINESS DATA/OUT/...) into Web/Mobile clickable buttons!
+      if (/^BUSINESS DATA\/OUT\/.+\.(md|txt|json|html|csv|docx|xlsx|pdf)$/i.test(inner)) {
+        return (
+          <button
+            key={i}
+            type="button"
+            className="chat-web-action-btn"
+            onClick={() => cb?.onOpenReport?.(inner, "Xem & Duyệt Hồ sơ Báo cáo")}
+          >
+            <FileText size={13} /> Xem &amp; Duyệt Hồ sơ
+          </button>
+        );
+      }
+      if (/^BUSINESS DATA\/(OUT|IN)\/[^`]+\/?$/i.test(inner)) {
+        const expPath = inner.replace(/^BUSINESS DATA\//i, "").replace(/\/+$/, "");
+        const isDesigns = /designs?$/i.test(expPath);
+        return (
+          <button
+            key={i}
+            type="button"
+            className="chat-web-action-btn is-gallery"
+            onClick={() => cb?.onOpenFolder?.(expPath)}
+          >
+            {isDesigns ? <ImageIcon size={13} /> : <FolderOpen size={13} />}{" "}
+            {isDesigns ? "Mở Thư viện Ảnh Mẫu" : "Mở Kho Dữ liệu Web"}
+          </button>
+        );
+      }
+      return <code key={i}>{inner}</code>;
     }
+
     return <React.Fragment key={i}>{part}</React.Fragment>;
   });
 }
@@ -69,7 +159,11 @@ function splitMdRow(line: string): string[] {
     .map((c) => c.trim());
 }
 
-function renderFormattedText(text: string, onOpenImage?: (url: string, name: string) => void) {
+function renderFormattedText(
+  text: string,
+  onOpenImage?: (url: string, name: string) => void,
+  inlineCb?: InlineMdCallbacks
+) {
   const lines = (text || "").split(/\r?\n/);
   const nodes: React.ReactNode[] = [];
   let i = 0;
@@ -133,7 +227,7 @@ function renderFormattedText(text: string, onOpenImage?: (url: string, name: str
                       color: "#09090b",
                     }}
                   >
-                    {renderInlineMd(h)}
+                    {renderInlineMd(h, inlineCb)}
                   </th>
                 ))}
               </tr>
@@ -151,7 +245,7 @@ function renderFormattedText(text: string, onOpenImage?: (url: string, name: str
                         verticalAlign: "top",
                       }}
                     >
-                      {renderInlineMd(row[ci] || "")}
+                      {renderInlineMd(row[ci] || "", inlineCb)}
                     </td>
                   ))}
                 </tr>
@@ -177,7 +271,7 @@ function renderFormattedText(text: string, onOpenImage?: (url: string, name: str
             marginBottom: 4,
           }}
         >
-          {renderInlineMd(hMatch[2])}
+          {renderInlineMd(hMatch[2], inlineCb)}
         </div>
       );
       i++;
@@ -197,7 +291,7 @@ function renderFormattedText(text: string, onOpenImage?: (url: string, name: str
       nodes.push(
         <div key={`b-${i}`} style={{ display: "flex", gap: 7, paddingLeft: 4, margin: "2px 0" }}>
           <span style={{ color: "#135638", fontWeight: 700 }}>•</span>
-          <span style={{ flex: 1 }}>{renderInlineMd(bMatch[1])}</span>
+          <span style={{ flex: 1 }}>{renderInlineMd(bMatch[1], inlineCb)}</span>
         </div>
       );
       i++;
@@ -206,7 +300,7 @@ function renderFormattedText(text: string, onOpenImage?: (url: string, name: str
 
     nodes.push(
       <div key={`p-${i}`} style={{ margin: "2px 0" }}>
-        {renderInlineMd(raw)}
+        {renderInlineMd(raw, inlineCb)}
       </div>
     );
     i++;
@@ -233,14 +327,18 @@ export default function CeoChatCommandBox({
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ url: string; name: string } | null>(null);
-  const [paseoLogModal, setPaseoLogModal] = useState<{ agentId: string; title: string; logs: string; loading: boolean } | null>(null);
-  const [paseoFollowUp, setPaseoFollowUp] = useState("");
+  const [chatReportPreview, setChatReportPreview] = useState<any>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
 
   useEffect(() => {
     if (!plusMenuOpen) return;
@@ -264,34 +362,41 @@ export default function CeoChatCommandBox({
     try {
       const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" }).then((r) => r.json());
       if (res.ok) {
-        setMessages(res.store?.messages || []);
+        setMessages((prev) => {
+          if (sendingRef.current || prev.some((m) => m.id.startsWith("TEMP-"))) return prev;
+          return res.store?.messages || [];
+        });
         setMeta(res.meta || null);
       }
     } catch {}
   }, [scope]);
 
+  // Initial load ONLY when scope changes (NEVER re-triggered when sending changes!)
   useEffect(() => {
     loadChat();
+  }, [loadChat]);
+
+  // Silent 5s background sync for async agent deliveries without EVER wiping optimistic Chairman messages
+  useEffect(() => {
     const timer = setInterval(() => {
-      if (!sending) {
-        fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" })
-          .then((r) => r.json())
-          .then((res) => {
-            if (!res.ok || !Array.isArray(res.store?.messages)) return;
-            setMessages((prev) => {
-              const incoming: CeoChatMessage[] = res.store.messages;
-              if (prev.some((m) => m.id.startsWith("TEMP-"))) return prev;
-              const prevLast = prev[prev.length - 1]?.id;
-              const nextLast = incoming[incoming.length - 1]?.id;
-              if (prev.length === incoming.length && prevLast === nextLast) return prev;
-              return incoming;
-            });
-          })
-          .catch(() => {});
-      }
+      if (sendingRef.current) return;
+      fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!res.ok || !Array.isArray(res.store?.messages) || sendingRef.current) return;
+          setMessages((prev) => {
+            const incoming: CeoChatMessage[] = res.store.messages;
+            if (prev.some((m) => m.id.startsWith("TEMP-"))) return prev;
+            const prevLast = prev[prev.length - 1]?.id;
+            const nextLast = incoming[incoming.length - 1]?.id;
+            if (prev.length === incoming.length && prevLast === nextLast) return prev;
+            return incoming;
+          });
+        })
+        .catch(() => {});
     }, 5000);
     return () => clearInterval(timer);
-  }, [loadChat, scope, sending]);
+  }, [scope]);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -457,32 +562,25 @@ export default function CeoChatCommandBox({
     }
   };
 
-  const openPaseoLogs = async (agentId: string, title: string) => {
-    setPaseoLogModal({ agentId, title, logs: "Đang tải log trực tiếp từ Paseo daemon...", loading: true });
-    try {
-      const r = await fetch(`/api/runtime?mode=paseo_logs&agent_id=${encodeURIComponent(agentId)}`, { cache: "no-store" }).then((x) => x.json());
-      setPaseoLogModal({ agentId, title, logs: r.logs || r.error || "(Chưa có log)", loading: false });
-    } catch (e: any) {
-      setPaseoLogModal({ agentId, title, logs: e?.message || "Lỗi tải log Paseo", loading: false });
-    }
-  };
-
-  const sendPaseoFollowUpPrompt = async () => {
-    if (!paseoLogModal || !paseoFollowUp.trim()) return;
-    try {
-      const r = await fetch("/api/runtime", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "PASEO_SEND", agent_id: paseoLogModal.agentId, prompt: paseoFollowUp.trim() }),
-      }).then((x) => x.json());
-      if (!r.ok) throw new Error(r.error);
-      onNotify("Đã gửi lệnh tiếp theo sang Paseo Agent.");
-      setPaseoFollowUp("");
-      await openPaseoLogs(paseoLogModal.agentId, paseoLogModal.title);
-    } catch (e: any) {
-      onNotify(e?.message || "Lỗi gửi lệnh Paseo", true);
-    }
-  };
+  const openChatReportPreview = useCallback(
+    async (relativePath: string, titleHint = "Hồ sơ & Báo cáo chi tiết") => {
+      if (!relativePath) return;
+      setChatReportPreview({ loading: true, title: titleHint, relative_path: relativePath });
+      try {
+        const r = await fetch(`/api/deliverables?path=${encodeURIComponent(relativePath)}`, { cache: "no-store" }).then((x) => x.json());
+        if (!r.ok) throw new Error(r.error || "Không mở được hồ sơ báo cáo.");
+        setChatReportPreview({
+          ...r.file,
+          title: titleHint,
+          loading: false,
+        });
+      } catch (err: any) {
+        onNotify(err?.message || "Không mở được hồ sơ báo cáo", true);
+        setChatReportPreview(null);
+      }
+    },
+    [onNotify]
+  );
 
   return (
     <div
@@ -618,7 +716,11 @@ export default function CeoChatCommandBox({
                 )}
 
                 <div className="ceo-msg-text">
-                  {renderFormattedText(m.content, (url, name) => setLightboxImg({ url, name }))}
+                  {renderFormattedText(m.content, (url, name) => setLightboxImg({ url, name }), {
+                    onOpenReport: (relPath, title) => openChatReportPreview(relPath, title),
+                    onOpenFolder: (expPath) => openScopedExplorer(expPath),
+                    onNavigate: (href) => onNavigatePath(href),
+                  })}
                 </div>
 
                 {/* LIVE DECOMPOSITION RESULT CARD */}
@@ -680,29 +782,27 @@ export default function CeoChatCommandBox({
                   </div>
                 )}
 
-                {/* LIVE PASEO FULL-TOOL AGENT CARD */}
+                {/* SILENT BACKGROUND PASEO FULL-TOOL AGENT STATUS (NO BLOCKING POPUP) */}
                 {m.paseo_launch && (
-                  <div className="ceo-dispatch-card" style={{ marginTop: 8, borderColor: "#2563eb", background: "#eff6ff" }}>
+                  <div className="ceo-dispatch-card" style={{ marginTop: 8, borderColor: "#bfdbfe", background: "#f8fafc" }}>
                     <div className="row-head" style={{ alignItems: "center" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                         <Zap size={14} color="#2563eb" />
-                        <b style={{ color: "#1e40af" }}>
-                          Paseo Full-Tool Agent: <code>{m.paseo_launch.paseo_agent_id.slice(0, 8)}</code>
+                        <b style={{ color: "#1e3a8a", fontSize: "0.84rem" }}>
+                          Đang tự chạy ngầm bên dưới (Playwright · Chrome · MCP)
                         </b>
                         <span className="pill pill-blue">{m.paseo_launch.provider}</span>
-                        <span className="muted" style={{ fontSize: "0.74rem" }}>
-                          Chrome DevTools · Playwright · LDPlayer/ADB · MCP
+                        <span className="muted" style={{ fontSize: "0.75rem" }}>
+                          Kết quả &amp; ảnh sẽ tự trả thẳng về khung chat khi hoàn tất
                         </span>
                       </div>
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => openPaseoLogs(m.paseo_launch!.paseo_agent_id, m.paseo_launch!.title)}
-                        >
-                          <Terminal size={12} /> Xem Log &amp; Điều khiển Paseo
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onNavigatePath("/da-model-mcp-skills?tab=vault")}
+                      >
+                        <KeyRound size={12} /> Kho Tài khoản &amp; Cookie AI
+                      </button>
                     </div>
                   </div>
                 )}
@@ -896,6 +996,24 @@ export default function CeoChatCommandBox({
                   role="menuitem"
                   onClick={() => {
                     setPlusMenuOpen(false);
+                    onNavigatePath("/da-model-mcp-skills?tab=vault");
+                  }}
+                >
+                  <span className="ceo-plus-item-icon">
+                    <KeyRound size={15} color="#7c3aed" />
+                  </span>
+                  <span>
+                    <div className="ceo-plus-item-title">Kho Tài khoản &amp; Phiên AI (Playwright)</div>
+                    <div className="ceo-plus-item-sub">Lưu sẵn Cookie / User+Pass Facebook, Shopee, TikTok, Pancake</div>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ceo-plus-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
                     openScopedExplorer(meta?.explorer_in_path || "IN/chu-tich");
                   }}
                 >
@@ -903,10 +1021,8 @@ export default function CeoChatCommandBox({
                     <FolderOpen size={15} color="#135638" />
                   </span>
                   <span>
-                    <div className="ceo-plus-item-title">Mở Kho dữ liệu (Windows Explorer)</div>
-                    <div className="ceo-plus-item-sub">
-                      {meta?.data_in_chat_folder || "BUSINESS DATA/IN"}
-                    </div>
+                    <div className="ceo-plus-item-title">Mở Kho dữ liệu Web (Ảnh &amp; Hồ sơ)</div>
+                    <div className="ceo-plus-item-sub">Xem, tải hoặc quản lý ảnh mẫu &amp; tệp báo cáo</div>
                   </span>
                 </button>
               </div>
@@ -924,7 +1040,7 @@ export default function CeoChatCommandBox({
             )}
 
             <span className="muted" style={{ fontSize: "0.73rem" }}>
-              Bấm <b>+</b> chọn ảnh/file/Paseo · dán ảnh <code>Ctrl+V</code>
+              Bấm <b>+</b> chọn ảnh/file/Paseo/Tài khoản · dán ảnh <code>Ctrl+V</code>
             </span>
           </div>
 
@@ -954,57 +1070,52 @@ export default function CeoChatCommandBox({
         </div>
       )}
 
-      {/* LIVE PASEO AGENT LOG & FOLLOW-UP MODAL */}
-      {paseoLogModal && (
-        <div className="modal-backdrop" onClick={() => setPaseoLogModal(null)}>
-          <div className="modal-sheet" style={{ width: "min(820px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+      {/* IN-APP OFFICE DOCS APPROVAL VIEWER (WORKS 100% ON SERVER & MOBILE APP — NO DISK PATHS!) */}
+      {chatReportPreview && (
+        <div className="modal-backdrop" onClick={() => setChatReportPreview(null)}>
+          <div className="modal-sheet" style={{ width: "min(1120px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>Paseo Full-Tool Agent ({paseoLogModal.agentId.slice(0, 8)})</h2>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>{paseoLogModal.title}</div>
+                <h2 style={{ margin: 0 }}>{chatReportPreview.title || "Hồ sơ & Báo cáo chi tiết"}</h2>
+                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                  {chatReportPreview.department_name || "Tập đoàn"} · Bản xem duyệt trực tuyến (Web &amp; Mobile)
+                </div>
               </div>
               <div className="btn-row">
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => openPaseoLogs(paseoLogModal.agentId, paseoLogModal.title)}
-                >
-                  Làm mới Log
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={() => setPaseoLogModal(null)}>
+                {chatReportPreview.relative_path && (
+                  <>
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={`/api/deliverables/export?path=${encodeURIComponent(chatReportPreview.relative_path)}&format=docx`}
+                    >
+                      <Download size={13} /> Word (.docx)
+                    </a>
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={`/api/deliverables/export?path=${encodeURIComponent(chatReportPreview.relative_path)}&format=xlsx`}
+                    >
+                      <FileSpreadsheet size={13} /> Excel (.xlsx)
+                    </a>
+                  </>
+                )}
+                <button className="btn btn-ghost btn-sm" onClick={() => setChatReportPreview(null)}>
                   <X size={16} />
                 </button>
               </div>
             </div>
-            <div className="modal-body" style={{ display: "grid", gap: 10 }}>
-              <pre
-                style={{
-                  background: "#0f172a",
-                  color: "#e2e8f0",
-                  padding: 12,
-                  borderRadius: 10,
-                  fontSize: "0.76rem",
-                  maxHeight: 360,
-                  overflow: "auto",
-                  whiteSpace: "pre-wrap",
-                  margin: 0,
-                }}
-              >
-                {paseoLogModal.logs}
-              </pre>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  style={{ flex: 1 }}
-                  value={paseoFollowUp}
-                  onChange={(e) => setPaseoFollowUp(e.target.value)}
-                  placeholder="Gửi thêm lệnh tiếp theo cho Paseo Agent này..."
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") sendPaseoFollowUpPrompt();
-                  }}
+            <div className="modal-body" style={{ maxHeight: "76vh", overflowY: "auto" }}>
+              {chatReportPreview.loading ? (
+                <p className="muted">Đang mở hồ sơ báo cáo chuẩn Office Docs...</p>
+              ) : chatReportPreview.docs_html ? (
+                <div
+                  className="office-docs-paper"
+                  dangerouslySetInnerHTML={{ __html: chatReportPreview.docs_html }}
                 />
-                <button className="btn btn-primary btn-sm" onClick={sendPaseoFollowUpPrompt}>
-                  <Send size={13} /> Gửi tiếp
-                </button>
-              </div>
+              ) : (
+                <pre style={{ whiteSpace: "pre-wrap", fontSize: "0.85rem" }}>
+                  {chatReportPreview.content || "Không có nội dung hiển thị."}
+                </pre>
+              )}
             </div>
           </div>
         </div>

@@ -47,3 +47,8 @@ coverage/
 frames/
 *.tmp
 00-TAI-NGUYEN-TAP-DOAN/EXTERNAL-REPOS/
+
+# Encrypted AI Browser Sessions, Cookies & Vault Keys (NEVER commit!)
+00-TAI-NGUYEN-TAP-DOAN/TOOLS/BROWSER_SESSIONS/
+*.enc.json
+.vault.key

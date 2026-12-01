@@ -752,15 +752,18 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
           explorer_path: d.explorer_path,
           preview_url: d.preview_url,
         }));
+        const reportActionLink = `[📄 Xem & Duyệt Hồ sơ Thiết kế](/api/deliverables?path=${encodeURIComponent(relBizOut)})`;
+        const galleryActionLink = `[🖼️ Mở Thư viện Ảnh Mẫu (${generatedDesigns.length} ảnh)](/du-lieu-doanh-nghiep?folder=${encodeURIComponent(`OUT/${deptOutSlug}/designs`)})`;
         const summaryLines = [
           `**${dept.name} — BÀN GIAO NGAY ${generatedDesigns.length} ẢNH THIẾT KẾ HOÀN CHỈNH (Mã việc \`${finalTask.task_id}\`):**`,
-          `Dạ thưa Chủ tịch, em vừa hoàn tất **${generatedDesigns.length} bản vẽ thiết kế mặt trước + mặt sau kèm bảng vải, bảng màu, thông số size S/M/L và tiêu chí chống hoàn** trình Chủ tịch duyệt ngay bên trên (bấm vào từng ảnh để phóng to sắc nét 1400×920px ạ):`,
+          `Dạ thưa Chủ tịch, em vừa hoàn tất **${generatedDesigns.length} bản vẽ thiết kế mặt trước + mặt sau kèm bảng vải, bảng màu, thông số size S/M/L và tiêu chí chống hoàn** trình Chủ tịch duyệt ngay bên trên (bấm trực tiếp vào từng ảnh để phóng to sắc nét trên Web/Mobile ạ):`,
           ``,
           ...generatedDesigns.map(
             (d, idx) => `- **Mẫu ${idx + 1} (${d.code}) — ${d.name}:** ${d.tier} · Giá mục tiêu **${d.target_price}** · Vải: ${d.fabric_name}.`
           ),
           ``,
-          `Hồ sơ kỹ thuật đầy đủ + toàn bộ file ảnh gốc đã lưu tại \`${relBizOut}\` và \`BUSINESS DATA/OUT/${deptOutSlug}/designs/\`. Chủ tịch duyệt mẫu nào em cho ra rập & may mẫu ngay lập tức ạ!`,
+          `${reportActionLink}  ${galleryActionLink}`,
+          `Chủ tịch duyệt mẫu nào em cho ra rập & may mẫu ngay lập tức ạ!`,
         ].join("\n");
 
         appendAgentDeliveryToChat(dept.id, {

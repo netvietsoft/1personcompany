@@ -3051,3 +3051,76 @@ textarea:focus {
     max-height: 220px;
   }
 }
+
+/* Clean stacked form layout for Office Org & Browser Auth Vault modals */
+.org-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.org-form-field input,
+.org-form-field select,
+.org-form-field textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-weight: 400;
+}
+
+.org-form-field textarea {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.48;
+}
+
+.org-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.org-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.chat-web-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  margin: 2px 4px 2px 0;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  vertical-align: middle;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.chat-web-action-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.chat-web-action-btn.is-gallery {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.chat-web-action-btn.is-gallery:hover {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}

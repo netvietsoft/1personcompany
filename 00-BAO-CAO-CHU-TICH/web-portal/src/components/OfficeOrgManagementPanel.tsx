@@ -458,7 +458,7 @@ export default function OfficeOrgManagementPanel({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(460px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 440px), 1fr))",
               gap: 14,
             }}
           >
@@ -649,13 +649,13 @@ export default function OfficeOrgManagementPanel({
             </div>
 
             <form onSubmit={handleSaveDepartment}>
-              <div className="modal-body" style={{ maxHeight: "74vh", overflowY: "auto", display: "grid", gap: 18 }}>
+              <div className="modal-body form-stack" style={{ maxHeight: "74vh", overflowY: "auto", display: "grid", gap: 18 }}>
                 {/* SECTION 1: DEPARTMENT INFO */}
-                <div style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: 14, display: "grid", gap: 12 }}>
+                <div style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: 16, display: "grid", gap: 12, background: "#ffffff" }}>
                   <h3 style={{ margin: 0, fontSize: "0.95rem", color: "#0f172a" }}>1. Thông tin &amp; Mô tả Phòng ban</h3>
-                  <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 10 }}>
-                    <label>
-                      Tên phòng ban *
+                  <div className="org-grid-3">
+                    <label className="org-form-field">
+                      <span>Tên phòng ban *</span>
                       <input
                         required
                         placeholder="VD: PHÒNG PHÁP CHẾ & SỞ HỮU TRÍ TUỆ"
@@ -663,24 +663,24 @@ export default function OfficeOrgManagementPanel({
                         onChange={(e) => setForm({ ...form, name: e.target.value })}
                       />
                     </label>
-                    <label>
-                      Mã phòng (viết tắt)
+                    <label className="org-form-field">
+                      <span>Mã phòng (viết tắt)</span>
                       <input
                         placeholder="VD: PC (tự sinh nếu trống)"
                         value={form.code}
                         onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
                       />
                     </label>
-                    <label>
-                      Trực thuộc / Báo cáo cho
+                    <label className="org-form-field">
+                      <span>Trực thuộc / Báo cáo cho</span>
                       <input
                         value={form.reports_to}
                         onChange={(e) => setForm({ ...form, reports_to: e.target.value })}
                       />
                     </label>
                   </div>
-                  <label>
-                    Mô tả phòng ban (Chức năng tổng thể &amp; Sứ mệnh) *
+                  <label className="org-form-field">
+                    <span>Mô tả phòng ban (Chức năng tổng thể &amp; Sứ mệnh) *</span>
                     <textarea
                       required
                       rows={3}
@@ -692,13 +692,13 @@ export default function OfficeOrgManagementPanel({
                 </div>
 
                 {/* SECTION 2: DIRECTOR */}
-                <div style={{ border: "1px solid #bae6fd", background: "#f8fafc", borderRadius: 12, padding: 14, display: "grid", gap: 12 }}>
+                <div style={{ border: "1px solid #bae6fd", background: "#f8fafc", borderRadius: 12, padding: 16, display: "grid", gap: 12 }}>
                   <h3 style={{ margin: 0, fontSize: "0.95rem", color: "#0369a1", display: "flex", alignItems: "center", gap: 6 }}>
                     <UserCheck size={16} /> 2. Giám đốc phòng (Quyền hạn · Nhiệm vụ · Kỹ năng)
                   </h3>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.2fr", gap: 10 }}>
-                    <label>
-                      Tên Giám đốc phòng *
+                  <div className="org-grid-3">
+                    <label className="org-form-field">
+                      <span>Tên Giám đốc phòng *</span>
                       <input
                         required
                         placeholder="VD: Minh Quân"
@@ -708,8 +708,8 @@ export default function OfficeOrgManagementPanel({
                         }
                       />
                     </label>
-                    <label>
-                      Chức vụ chính thức *
+                    <label className="org-form-field">
+                      <span>Chức vụ chính thức *</span>
                       <input
                         required
                         placeholder="VD: Giám đốc Pháp chế"
@@ -719,8 +719,8 @@ export default function OfficeOrgManagementPanel({
                         }
                       />
                     </label>
-                    <label>
-                      Model AI phụ trách
+                    <label className="org-form-field">
+                      <span>Model AI phụ trách</span>
                       <select
                         value={`${form.director.ai_provider}|${form.director.ai_model}`}
                         onChange={(e) => {
@@ -736,12 +736,12 @@ export default function OfficeOrgManagementPanel({
                       </select>
                     </label>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <label>
-                      Quyền hạn Giám đốc *
+                  <div className="org-grid-2">
+                    <label className="org-form-field">
+                      <span>Quyền hạn Giám đốc *</span>
                       <textarea
                         required
-                        rows={2}
+                        rows={3}
                         placeholder="VD: Ký duyệt hợp đồng mẫu, phân công nhân sự AI trong phòng, đề xuất ngân sách phòng..."
                         value={form.director.authority}
                         onChange={(e) =>
@@ -749,11 +749,11 @@ export default function OfficeOrgManagementPanel({
                         }
                       />
                     </label>
-                    <label>
-                      Nhiệm vụ Giám đốc *
+                    <label className="org-form-field">
+                      <span>Nhiệm vụ Giám đốc *</span>
                       <textarea
                         required
-                        rows={2}
+                        rows={3}
                         placeholder="VD: Nhận lệnh từ CEO/Chủ tịch, soát xét rủi ro pháp lý, báo cáo định kỳ..."
                         value={form.director.duties}
                         onChange={(e) =>
@@ -762,8 +762,8 @@ export default function OfficeOrgManagementPanel({
                       />
                     </label>
                   </div>
-                  <label>
-                    Kỹ năng Giám đốc (cách nhau bằng dấu phẩy)
+                  <label className="org-form-field">
+                    <span>Kỹ năng Giám đốc (cách nhau bằng dấu phẩy)</span>
                     <input
                       placeholder="VD: Luật doanh nghiệp, Quản trị hợp đồng, Điều phối AI Agents, Kiểm soát rủi ro"
                       value={form.director.skillsText}
@@ -775,7 +775,7 @@ export default function OfficeOrgManagementPanel({
                 </div>
 
                 {/* SECTION 3: EMPLOYEES */}
-                <div style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: 14, display: "grid", gap: 12 }}>
+                <div style={{ border: "1px solid var(--border-hairline)", borderRadius: 12, padding: 16, display: "grid", gap: 12, background: "#ffffff" }}>
                   <div className="row-head" style={{ alignItems: "center" }}>
                     <h3 style={{ margin: 0, fontSize: "0.95rem", color: "#0f172a", display: "flex", alignItems: "center", gap: 6 }}>
                       <Users size={16} /> 3. Nhân viên phòng ({form.employees.length}) — Chức năng · Nhiệm vụ · Kỹ năng
@@ -790,21 +790,21 @@ export default function OfficeOrgManagementPanel({
                       Chưa có nhân viên phụ trách riêng. Bấm <b>Thêm nhân viên</b> để bổ sung nhân sự AI cho phòng.
                     </p>
                   ) : (
-                    <div style={{ display: "grid", gap: 10 }}>
+                    <div style={{ display: "grid", gap: 12 }}>
                       {form.employees.map((emp, idx) => (
                         <div
                           key={idx}
                           style={{
                             border: "1px solid #e2e8f0",
                             borderRadius: 10,
-                            padding: 12,
-                            background: "#fcfcfd",
+                            padding: 14,
+                            background: "#f8fafc",
                             display: "grid",
                             gap: 10,
                           }}
                         >
                           <div className="row-head" style={{ alignItems: "center" }}>
-                            <b style={{ fontSize: "0.84rem", color: "#334155" }}>
+                            <b style={{ fontSize: "0.85rem", color: "#0f172a" }}>
                               Nhân viên #{idx + 1} {emp.employee_code ? `(${emp.employee_code})` : "(Sẽ tự cấp mã NV-AI)"}
                             </b>
                             <button
@@ -816,25 +816,25 @@ export default function OfficeOrgManagementPanel({
                             </button>
                           </div>
 
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.2fr", gap: 8 }}>
-                            <label>
-                              Tên nhân viên AI *
+                          <div className="org-grid-3">
+                            <label className="org-form-field">
+                              <span>Tên nhân viên AI *</span>
                               <input
                                 placeholder="VD: Thảo Vy"
                                 value={emp.display_name}
                                 onChange={(e) => updateEmployeeField(idx, "display_name", e.target.value)}
                               />
                             </label>
-                            <label>
-                              Chức danh / Vị trí
+                            <label className="org-form-field">
+                              <span>Chức danh / Vị trí</span>
                               <input
                                 placeholder="VD: Chuyên viên Hợp đồng & Sở hữu trí tuệ"
                                 value={emp.job_title}
                                 onChange={(e) => updateEmployeeField(idx, "job_title", e.target.value)}
                               />
                             </label>
-                            <label>
-                              Model AI
+                            <label className="org-form-field">
+                              <span>Model AI</span>
                               <select
                                 value={`${emp.ai_provider}|${emp.ai_model}`}
                                 onChange={(e) => {
@@ -852,9 +852,9 @@ export default function OfficeOrgManagementPanel({
                             </label>
                           </div>
 
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                            <label>
-                              Chức năng nhân viên
+                          <div className="org-grid-2">
+                            <label className="org-form-field">
+                              <span>Chức năng nhân viên</span>
                               <textarea
                                 rows={2}
                                 placeholder="VD: Soạn thảo & rà soát hợp đồng gia công, hồ sơ đăng ký nhãn hiệu..."
@@ -862,8 +862,8 @@ export default function OfficeOrgManagementPanel({
                                 onChange={(e) => updateEmployeeField(idx, "functions", e.target.value)}
                               />
                             </label>
-                            <label>
-                              Nhiệm vụ cụ thể
+                            <label className="org-form-field">
+                              <span>Nhiệm vụ cụ thể</span>
                               <textarea
                                 rows={2}
                                 placeholder="VD: Kiểm tra điều khoản thanh toán, lập báo cáo rủi ro hàng tuần..."
@@ -873,8 +873,8 @@ export default function OfficeOrgManagementPanel({
                             </label>
                           </div>
 
-                          <label>
-                            Kỹ năng nhân viên (cách nhau bằng dấu phẩy)
+                          <label className="org-form-field">
+                            <span>Kỹ năng nhân viên (cách nhau bằng dấu phẩy)</span>
                             <input
                               placeholder="VD: Rà soát hợp đồng, Pháp lý thương mại điện tử, Soạn công văn, Báo cáo 6 hạng mục"
                               value={emp.skillsText}

@@ -1576,6 +1576,8 @@ export async function sendChairmanMessageToCeo(input: {
     mode,
   };
   store.messages.push(chMsg);
+  // Persist Chairman's message IMMEDIATELY (<5ms) so neither polling nor mobile/server refresh ever drops or delays it!
+  saveCeoChatHistory(store, normScope);
 
   // Gather LIVE company/department operational brief + scoped data context (token-budgeted!)
   const liveBrief = buildLiveOperationalBrief(normScope);
