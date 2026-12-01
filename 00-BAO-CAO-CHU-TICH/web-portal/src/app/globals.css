@@ -188,12 +188,12 @@ a:focus-visible {
   border: 1px solid transparent;
   background: transparent;
   color: #18181b;
-  padding: 6px 9px;
+  padding: 5px 9px;
   border-radius: 8px;
   cursor: pointer;
   font-weight: 600;
-  font-size: 12.2px;
-  line-height: 1.25;
+  font-size: 12px;
+  line-height: 1.22;
   text-align: left;
   text-decoration: none;
   white-space: nowrap;

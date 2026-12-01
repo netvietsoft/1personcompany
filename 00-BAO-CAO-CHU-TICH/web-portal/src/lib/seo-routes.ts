@@ -10,6 +10,7 @@ export type PortalTabKey =
   | "action"
   | "office3d"
   | "hr"
+  | "office_org"
   | "departments"
   | "knowledge";
 
@@ -152,6 +153,16 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     seoTitle: "Phòng Nhân Sự AI & Sổ Bộ Cấp Mã Nhân Viên (CT-08) — NextAI",
     seoDescription:
       "Tiếp nhận phiếu yêu cầu nhân sự từ 10 Orchestrators, cấp mã nhân viên NV-AI, đặt tên, bổ nhiệm chức vụ, gán model AI và điều chuyển phòng ban.",
+  },
+  {
+    tab: "office_org",
+    slug: "quan-ly-khoi-van-phong",
+    href: "/quan-ly-khoi-van-phong",
+    navLabel: "Quản lý Khối VP",
+    pageTitle: "Quản lý Khối Văn phòng — Phòng ban · Giám đốc · Nhân sự AI",
+    seoTitle: "Quản Lý Khối Văn Phòng (Thêm · Sửa · Xóa Phòng Ban & Đồng Bộ Tự Động) — NextAI",
+    seoDescription:
+      "Thêm, sửa, xóa phòng ban cùng Giám đốc phòng (quyền hạn, nhiệm vụ, kỹ năng) và Nhân viên phòng (chức năng, nhiệm vụ, kỹ năng), tự động đồng bộ DB, cây thư mục và khai báo CEO.",
   },
   {
     tab: "departments",
@@ -344,7 +355,12 @@ export function parsePortalSlugPath(segmentsInput: string[] | string | null | un
     return { valid: true, tab: "departments", segments, canonicalHref: "/phong-ban-can-thiep", deptSubtab: "detail" };
   }
 
-  const matched = ROUTE_BY_SLUG[s0];
+  const s0Norm = slugifyVietnamese(s0);
+  if (s0Norm === "quan-ly-khoi-van-phong" || s0Norm === "quan-ly-phong-ban") {
+    return { valid: true, tab: "office_org", segments, canonicalHref: "/quan-ly-khoi-van-phong" };
+  }
+
+  const matched = ROUTE_BY_SLUG[s0] || ROUTE_BY_SLUG[s0Norm];
   if (matched) {
     return { valid: true, tab: matched.tab, segments, canonicalHref: `/${segments.join("/")}` };
   }

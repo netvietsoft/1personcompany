@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin } from "@/lib/corp-service";
 import {
+  deleteDeliverableSafely,
   getCompletedDeliverablesOverview,
   markAllDeliverablesRead,
   markDeliverableReadState,
@@ -70,7 +71,46 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, result: res });
     }
 
+    if (action === "DELETE_REPORT") {
+      const target = String(body.relative_path || body.slug || "");
+      if (!target) {
+        return NextResponse.json({ ok: false, error: "Thiếu đường dẫn hoặc slug báo cáo cần xóa." }, { status: 400 });
+      }
+      const res = deleteDeliverableSafely(target);
+      return NextResponse.json({ ok: true, result: res });
+    }
+
     return NextResponse.json({ ok: false, error: `Action không hợp lệ: ${action}` }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      { status: 400 }
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+
+  try {
+    const url = new URL(req.url);
+    let target =
+      url.searchParams.get("path") ||
+      url.searchParams.get("relative_path") ||
+      url.searchParams.get("slug") ||
+      "";
+    if (!target) {
+      try {
+        const body = await req.json();
+        target = String(body.relative_path || body.path || body.slug || "");
+      } catch {}
+    }
+    if (!target) {
+      return NextResponse.json({ ok: false, error: "Thiếu đường dẫn báo cáo cần xóa." }, { status: 400 });
+    }
+    const res = deleteDeliverableSafely(target);
+    return NextResponse.json({ ok: true, result: res });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : String(err) },

@@ -236,9 +236,10 @@ export function getDepartmentEmployeeReports(departmentId: string): DepartmentEm
         size_bytes: a.size_bytes,
         is_read: a.is_read,
         is_binary_office: a.is_binary_office,
-        source_zone: a.folder_kind === "BUSINESS-OUT" ? "OUT" : "DEPT",
+        source_zone: (a.folder_kind === "BUSINESS-OUT" ? "OUT" : "DEPT") as ChairmanReportDoc["source_zone"],
       };
-    });
+    })
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
   // Read department-specific POST_TASK_LOGS.jsonl if present
   const deptLogsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
@@ -530,6 +531,9 @@ export function getChairmanExecutiveReportsHub() {
       });
     }
   }
+
+  // Sort strictly newest-first so default page 1 always displays the 10 most recent reports
+  submittedReports.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
   // 7. Per-department roll-up so Chairman can see every department's submitted reports at a glance
   const departmentRollup = (cfg.departments_registry || []).map((d: any) => {

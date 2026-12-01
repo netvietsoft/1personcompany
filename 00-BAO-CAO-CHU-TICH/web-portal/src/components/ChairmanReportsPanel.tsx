@@ -8,15 +8,16 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
   Eye,
   Factory,
   FileSpreadsheet,
   FolderOpen,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Users,
@@ -92,8 +93,16 @@ export default function ChairmanReportsPanel({
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [readFilter, setReadFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
   const [docSearch, setDocSearch] = useState("");
+  const [docPage, setDocPage] = useState(1);
+  const [deletingDoc, setDeletingDoc] = useState("");
   const [pnlFilter, setPnlFilter] = useState<"ALL" | "WIN" | "LOSS">("ALL");
   const [busyEsc, setBusyEsc] = useState("");
+
+  const DOCS_PAGE_SIZE = 10;
+
+  useEffect(() => {
+    setDocPage(1);
+  }, [deptFilter, readFilter, docSearch]);
 
   // 1-Click Office Docs Viewer Modal
   const [viewingDoc, setViewingDoc] = useState<any>(null);
@@ -174,6 +183,28 @@ export default function ChairmanReportsPanel({
     }
   };
 
+  const handleDeleteReport = async (doc: { relative_path: string; title?: string; filename?: string }) => {
+    const label = doc.title || doc.filename || "báo cáo này";
+    if (!window.confirm(`Xác nhận xóa vĩnh viễn báo cáo "${label}"?`)) return;
+    setDeletingDoc(doc.relative_path);
+    try {
+      const res = await fetch(`/api/deliverables?path=${encodeURIComponent(doc.relative_path)}`, {
+        method: "DELETE",
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error || "Không xóa được báo cáo.");
+      onNotify(`Đã xóa báo cáo "${label}".`);
+      if (viewingDoc?.relative_path === doc.relative_path) {
+        setViewingDoc(null);
+      }
+      await loadHub();
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa báo cáo", true);
+    } finally {
+      setDeletingDoc("");
+    }
+  };
+
   const filteredDocs = useMemo(() => {
     const list = hub?.submitted_reports || [];
     return list.filter((d: any) => {
@@ -189,6 +220,13 @@ export default function ChairmanReportsPanel({
       return true;
     });
   }, [hub, deptFilter, readFilter, docSearch]);
+
+  const totalDocPages = Math.max(1, Math.ceil(filteredDocs.length / DOCS_PAGE_SIZE));
+  const safeDocPage = Math.min(docPage, totalDocPages);
+  const pagedDocs = useMemo(
+    () => filteredDocs.slice((safeDocPage - 1) * DOCS_PAGE_SIZE, safeDocPage * DOCS_PAGE_SIZE),
+    [filteredDocs, safeDocPage]
+  );
 
   const filteredPnl = useMemo(() => {
     const rows = hub?.product_pnl || [];
@@ -233,14 +271,11 @@ export default function ChairmanReportsPanel({
           {viewingDoc && (
             <>
               <ChevronRight size={13} />
-              <span className="pill pill-blue">{viewingDoc.filename}</span>
+              <span className="pill pill-blue">{viewingDoc.title || "Chi tiết báo cáo"}</span>
             </>
           )}
         </div>
         <div className="btn-row">
-          <code style={{ fontSize: "0.74rem" }}>
-            /ban-chu-tich/bao-cao/{viewingDoc?.seo_slug ? `xem/${viewingDoc.seo_slug}` : activeTabMeta.slug}
-          </code>
           <button className="btn btn-secondary btn-sm" onClick={() => loadHub()}>
             <RefreshCw size={13} /> Làm mới số liệu
           </button>
@@ -427,64 +462,127 @@ export default function ChairmanReportsPanel({
             {filteredDocs.length === 0 ? (
               <p className="muted">Không có báo cáo nào khớp bộ lọc hiện tại.</p>
             ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Trạng thái</th>
-                      <th>Tiêu đề báo cáo &amp; Tệp gốc</th>
-                      <th>Phòng trình &amp; Nhân sự lập</th>
-                      <th>Nhóm báo cáo</th>
-                      <th>Cập nhật</th>
-                      <th>Thao tác 1-Click</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredDocs.map((d: any) => (
-                      <tr key={d.id} className={!d.is_read ? "report-row-unread" : ""}>
-                        <td>
-                          {d.is_read ? (
-                            <span className="pill pill-ok">Đã xem</span>
-                          ) : (
-                            <span className="pill pill-blue"><span className="unread-dot" /> Mới gửi</span>
-                          )}
-                        </td>
-                        <td>
-                          <b>{d.title}</b>
-                          <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>
-                            <code>{d.filename}</code>
-                          </div>
-                        </td>
-                        <td>
-                          <b>{d.department_name}</b>
-                          <div className="muted" style={{ fontSize: "0.76rem" }}>Lập bởi: {d.author_label}</div>
-                        </td>
-                        <td><span className="pill">{d.category_label}</span></td>
-                        <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{d.updated_at}</td>
-                        <td>
-                          <div className="btn-row">
-                            <button className="btn btn-primary btn-sm" onClick={() => openReportDoc(d)}>
-                              <Eye size={13} /> Xem báo cáo
-                            </button>
-                            <a
-                              className="btn btn-secondary btn-sm"
-                              href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docx`}
-                            >
-                              <Download size={12} /> Word
-                            </a>
-                            <a
-                              className="btn btn-secondary btn-sm"
-                              href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=xlsx`}
-                            >
-                              <FileSpreadsheet size={12} /> Excel
-                            </a>
-                          </div>
-                        </td>
+              <>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Trạng thái</th>
+                        <th>Tiêu đề báo cáo</th>
+                        <th>Phòng trình &amp; Nhân sự lập</th>
+                        <th>Nhóm báo cáo</th>
+                        <th>Cập nhật</th>
+                        <th>Thao tác 1-Click</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {pagedDocs.map((d: any) => (
+                        <tr key={d.id} className={!d.is_read ? "report-row-unread" : ""}>
+                          <td>
+                            {d.is_read ? (
+                              <span className="pill pill-ok">Đã xem</span>
+                            ) : (
+                              <span className="pill pill-blue"><span className="unread-dot" /> Mới gửi</span>
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => openReportDoc(d)}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                padding: 0,
+                                textAlign: "left",
+                                cursor: "pointer",
+                                fontWeight: 700,
+                                color: "var(--text-primary)",
+                                fontSize: "0.9rem",
+                              }}
+                            >
+                              {d.title}
+                            </button>
+                          </td>
+                          <td>
+                            <b>{d.department_name}</b>
+                            <div className="muted" style={{ fontSize: "0.76rem" }}>Lập bởi: {d.author_label}</div>
+                          </td>
+                          <td><span className="pill">{d.category_label}</span></td>
+                          <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{d.updated_at}</td>
+                          <td>
+                            <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
+                              <button className="btn btn-primary btn-sm" onClick={() => openReportDoc(d)}>
+                                <Eye size={12} /> Xem
+                              </button>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docx`}
+                              >
+                                <Download size={12} /> Word
+                              </a>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=xlsx`}
+                              >
+                                <FileSpreadsheet size={12} /> Excel
+                              </a>
+                              {d.source_zone !== "DAILY_ADS_IN" && (
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  disabled={deletingDoc === d.relative_path}
+                                  title="Xóa báo cáo này"
+                                  onClick={() => handleDeleteReport(d)}
+                                >
+                                  <Trash2 size={12} /> Xóa
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* PAGINATION BAR (DEFAULT 10 NEWEST REPORTS PER PAGE) */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 10,
+                    marginTop: 12,
+                    paddingTop: 12,
+                    borderTop: "1px solid var(--border-hairline)",
+                  }}
+                >
+                  <div className="muted" style={{ fontSize: "0.8rem" }}>
+                    Hiển thị <b>{(safeDocPage - 1) * DOCS_PAGE_SIZE + 1}</b>–<b>{Math.min(safeDocPage * DOCS_PAGE_SIZE, filteredDocs.length)}</b> / <b>{filteredDocs.length}</b> báo cáo mới nhất (mặc định {DOCS_PAGE_SIZE}/trang)
+                  </div>
+                  <div className="btn-row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={safeDocPage <= 1}
+                      onClick={() => setDocPage((p) => Math.max(1, p - 1))}
+                    >
+                      <ChevronLeft size={13} /> Trước
+                    </button>
+                    <span className="pill" style={{ fontWeight: 700 }}>
+                      Trang {safeDocPage} / {totalDocPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={safeDocPage >= totalDocPages}
+                      onClick={() => setDocPage((p) => Math.min(totalDocPages, p + 1))}
+                    >
+                      Sau <ChevronRight size={13} />
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
           </div>
 
@@ -936,9 +1034,9 @@ export default function ChairmanReportsPanel({
           <div className="modal-sheet" style={{ width: "min(1140px, calc(100vw - 32px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>{viewingDoc.title || viewingDoc.filename}</h2>
+                <h2 style={{ margin: 0 }}>{viewingDoc.title || "Văn bản báo cáo"}</h2>
                 <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  {viewingDoc.department_name} · <code>{viewingDoc.relative_path}</code>
+                  {viewingDoc.department_name} · Bản xem chuẩn Office Docs
                 </div>
               </div>
               <div className="btn-row">
@@ -954,10 +1052,14 @@ export default function ChairmanReportsPanel({
                 >
                   <FileSpreadsheet size={13} /> Excel (.xlsx)
                 </a>
-                {viewingDoc.seo_url && viewingDoc.seo_url.startsWith("/bao-cao/") && (
-                  <a className="btn btn-secondary btn-sm" href={viewingDoc.seo_url} target="_blank" rel="noreferrer">
-                    <ExternalLink size={13} /> Trang SEO
-                  </a>
+                {viewingDoc.source_zone !== "DAILY_ADS_IN" && (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={deletingDoc === viewingDoc.relative_path}
+                    onClick={() => handleDeleteReport(viewingDoc)}
+                  >
+                    <Trash2 size={13} /> Xóa
+                  </button>
                 )}
                 <button
                   className="btn btn-ghost btn-sm"

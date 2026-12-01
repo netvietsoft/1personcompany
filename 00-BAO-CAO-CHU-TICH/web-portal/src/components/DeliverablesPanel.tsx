@@ -1,15 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   FileSpreadsheet,
   FileText,
@@ -19,7 +19,7 @@ import {
   MailOpen,
   Printer,
   Send,
-  Share2,
+  Trash2,
   X,
 } from "lucide-react";
 import type { DepartmentSummary } from "@/lib/types";
@@ -35,10 +35,25 @@ interface DeliverablesPanelProps {
   onDataChanged?: () => Promise<void>;
 }
 
+const REPORTS_PAGE_SIZE = 10;
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function humanizeReportTitle(filename: string): string {
+  const noExt = (filename || "").replace(/\.[^.]+$/, "");
+  const head = noExt.split("_PHONG-")[0];
+  return (
+    head
+      .replace(/_/g, " · ")
+      .replace(/-/g, " ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/\s+/g, " ")
+      .trim() || noExt
+  );
 }
 
 export default function DeliverablesPanel({
@@ -51,7 +66,13 @@ export default function DeliverablesPanel({
   const [readFilter, setReadFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
   const [originFilter, setOriginFilter] = useState<"ALL" | "LIVE" | "DEMO_SEED">("ALL");
   const [search, setSearch] = useState("");
+  const [artifactPage, setArtifactPage] = useState(1);
+  const [deletingPath, setDeletingPath] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setArtifactPage(1);
+  }, [deptFilter, readFilter, search, subView]);
 
   const [summary, setSummary] = useState<any>(null);
   const [completedTasks, setCompletedTasks] = useState<CompletedTaskWithEvidence[]>([]);
@@ -198,36 +219,6 @@ export default function DeliverablesPanel({
     }
   };
 
-  const handleQuickShareLink = async (item: { filename: string; seo_slug: string; seo_url: string; department_name: string }) => {
-    const fullUrl = getFullSeoUrl(item.seo_url);
-    try {
-      if (typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({
-          title: `${item.filename} — ${item.department_name}`,
-          text: `Báo cáo NextAI (${item.department_name}): ${item.filename}`,
-          url: fullUrl,
-        });
-      } else {
-        await navigator.clipboard?.writeText(fullUrl);
-      }
-      await fetch("/api/deliverables/share", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug: item.seo_slug,
-          channel: "SHARE_LINK",
-          format: "docs",
-          recipient: "Link chia sẻ SEO",
-        }),
-      });
-      onNotify(`Đã sao chép URL chia sẻ chuẩn SEO: ${item.seo_url}`);
-      await loadDeliverables();
-    } catch {
-      await navigator.clipboard?.writeText(fullUrl);
-      onNotify(`Đã sao chép URL chia sẻ chuẩn SEO: ${item.seo_url}`);
-    }
-  };
-
   const openShareModal = (item: {
     filename: string;
     relative_path: string;
@@ -272,6 +263,26 @@ export default function DeliverablesPanel({
     }
   };
 
+  const handleDeleteArtifact = async (item: { relative_path: string; filename: string }) => {
+    const cleanTitle = humanizeReportTitle(item.filename);
+    if (!window.confirm(`Xác nhận xóa vĩnh viễn báo cáo "${cleanTitle}"?`)) return;
+    setDeletingPath(item.relative_path);
+    try {
+      const r = await fetch(`/api/deliverables?path=${encodeURIComponent(item.relative_path)}`, {
+        method: "DELETE",
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error || "Không xóa được báo cáo.");
+      onNotify(`Đã xóa báo cáo "${cleanTitle}".`);
+      if (previewFile?.relative_path === item.relative_path) setPreviewFile(null);
+      await loadDeliverables();
+      if (onDataChanged) await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa báo cáo", true);
+    } finally {
+      setDeletingPath("");
+    }
+  };
+
   const filteredArtifacts = useMemo(() => {
     return artifacts.filter((a) => {
       if (deptFilter && a.department_id !== deptFilter) return false;
@@ -279,11 +290,18 @@ export default function DeliverablesPanel({
       if (readFilter === "READ" && !a.is_read) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        if (!`${a.filename} ${a.seo_slug} ${a.department_name} ${a.relative_path} ${a.folder_kind}`.toLowerCase().includes(q)) return false;
+        if (!`${a.filename} ${humanizeReportTitle(a.filename)} ${a.department_name} ${a.folder_kind}`.toLowerCase().includes(q)) return false;
       }
       return true;
     });
   }, [artifacts, deptFilter, readFilter, search]);
+
+  const totalArtifactPages = Math.max(1, Math.ceil(filteredArtifacts.length / REPORTS_PAGE_SIZE));
+  const safeArtifactPage = Math.min(artifactPage, totalArtifactPages);
+  const pagedArtifacts = useMemo(
+    () => filteredArtifacts.slice((safeArtifactPage - 1) * REPORTS_PAGE_SIZE, safeArtifactPage * REPORTS_PAGE_SIZE),
+    [filteredArtifacts, safeArtifactPage]
+  );
 
   const filteredTasks = useMemo(() => {
     return completedTasks.filter((t) => {
@@ -415,137 +433,217 @@ export default function DeliverablesPanel({
               <table>
                 <thead>
                   <tr>
-                    <th>Trạng thái đọc</th>
-                    <th>Tên báo cáo &amp; URL chuẩn SEO</th>
-                    <th>Phòng ban</th>
-                    <th>Cập nhật</th>
-                    <th>Tải Văn phòng (Word · Excel · Docs) &amp; Gửi / Chia sẻ</th>
+                    <th style={{ width: 112 }}>Trạng thái đọc</th>
+                    <th>Tên báo cáo</th>
+                    <th style={{ width: 170 }}>Phòng ban</th>
+                    <th style={{ width: 122 }}>Cập nhật</th>
+                    <th style={{ width: 214 }}>Tải Văn phòng &amp; Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredArtifacts.map((a) => (
-                    <tr key={a.id} className={!a.is_read ? "report-row-unread" : undefined}>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${a.is_read ? "btn-active-ok" : "btn-secondary"}`}
-                          aria-pressed={a.is_read}
-                          disabled={busy}
-                          title={a.is_read ? `Đã đọc lúc ${a.read_at || ""} — bấm để chuyển về Chưa đọc` : "Báo cáo mới chưa đọc — bấm để đánh dấu Đã đọc"}
-                          onClick={() => handleToggleReadState(a.relative_path, !a.is_read)}
-                        >
-                          {a.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> {a.updated_since_read ? "Mới cập nhật" : "Chưa đọc"}</>}
-                        </button>
-                      </td>
-                      <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                          <b style={{ fontWeight: a.is_read ? 600 : 750 }}>{a.filename}</b>
-                          <span className="pill">{a.folder_kind}</span>
-                          {a.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
-                        </div>
-                        <div className="muted" style={{ fontSize: "0.75rem", marginTop: 3 }}>
-                          Slug SEO:{" "}
-                          <Link href={a.seo_url} style={{ color: "var(--accent-blue)", fontWeight: 600, textDecoration: "none" }}>
-                            {a.seo_url}
-                          </Link>{" "}
-                          · {formatSize(a.size_bytes)}
-                        </div>
-                      </td>
-                      <td>{a.department_name}</td>
-                      <td style={{ whiteSpace: "nowrap" }}>{a.updated_at}</td>
-                      <td>
-                        <div className="btn-row" style={{ gap: 6 }}>
+                  {pagedArtifacts.map((a) => {
+                    const cleanTitle = humanizeReportTitle(a.filename);
+                    return (
+                      <tr key={a.id} className={!a.is_read ? "report-row-unread" : undefined}>
+                        <td style={{ whiteSpace: "nowrap" }}>
                           <button
-                            className="btn btn-secondary btn-sm"
-                            disabled={previewLoading}
-                            onClick={() => openFilePreview(a.seo_slug, true)}
+                            type="button"
+                            className={`btn btn-sm ${a.is_read ? "btn-active-ok" : "btn-secondary"}`}
+                            aria-pressed={a.is_read}
+                            disabled={busy}
+                            title={a.is_read ? `Đã đọc lúc ${a.read_at || ""} — bấm để chuyển về Chưa đọc` : "Báo cáo mới chưa đọc — bấm để đánh dấu Đã đọc"}
+                            onClick={() => handleToggleReadState(a.relative_path, !a.is_read)}
                           >
-                            <Eye size={12} /> Xem Docs
+                            {a.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> {a.updated_since_read ? "Mới cập nhật" : "Chưa đọc"}</>}
                           </button>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                            <FileText size={12} /> Word
-                          </a>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                            <FileSpreadsheet size={12} /> Excel
-                          </a>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docs")} style={{ textDecoration: "none" }}>
-                            <Download size={12} /> Docs
-                          </a>
-                          <button className="btn btn-secondary btn-sm" onClick={() => openShareModal(a)}>
-                            <Send size={12} /> Gửi
-                          </button>
-                          <button className="btn btn-ghost btn-sm" title="Chia sẻ URL chuẩn SEO" onClick={() => handleQuickShareLink(a)}>
-                            <Share2 size={12} /> Chia sẻ
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              onClick={() => openFilePreview(a.seo_slug, true)}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                padding: 0,
+                                textAlign: "left",
+                                cursor: "pointer",
+                                fontWeight: a.is_read ? 600 : 750,
+                                color: "var(--text-primary)",
+                                fontSize: "0.9rem",
+                              }}
+                            >
+                              {cleanTitle}
+                            </button>
+                            <span className="pill">{a.folder_kind}</span>
+                            {a.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
+                          </div>
+                          <div className="muted" style={{ fontSize: "0.74rem", marginTop: 3 }}>
+                            Dung lượng: {formatSize(a.size_bytes)}
+                          </div>
+                        </td>
+                        <td style={{ fontSize: "0.84rem" }}>{a.department_name}</td>
+                        <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{a.updated_at}</td>
+                        <td style={{ width: 214 }}>
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                              gap: 4,
+                              width: 204,
+                            }}
+                          >
+                            <button
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                              disabled={previewLoading}
+                              onClick={() => openFilePreview(a.seo_slug, true)}
+                            >
+                              <Eye size={11} /> Xem
+                            </button>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={exportUrl(a.seo_slug, "docx")}
+                              style={{ textDecoration: "none", padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                            >
+                              <FileText size={11} /> Word
+                            </a>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={exportUrl(a.seo_slug, "xlsx")}
+                              style={{ textDecoration: "none", padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                            >
+                              <FileSpreadsheet size={11} /> Excel
+                            </a>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={exportUrl(a.seo_slug, "docs")}
+                              style={{ textDecoration: "none", padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                            >
+                              <Download size={11} /> Docs
+                            </a>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                              onClick={() => openShareModal(a)}
+                            >
+                              <Send size={11} /> Gửi
+                            </button>
+                            <button
+                              className="btn btn-danger btn-sm"
+                              style={{ padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
+                              disabled={deletingPath === a.relative_path}
+                              title="Xóa báo cáo này"
+                              onClick={() => handleDeleteArtifact(a)}
+                            >
+                              <Trash2 size={11} /> Xóa
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* MOBILE DATA CARDS */}
             <div className="mobile-card-list">
-              {filteredArtifacts.map((a) => (
-                <div key={a.id} className={`data-card ${!a.is_read ? "report-row-unread" : ""}`}>
-                  <div className="row-head" style={{ alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${a.is_read ? "btn-active-ok" : "btn-secondary"}`}
-                      aria-pressed={a.is_read}
-                      disabled={busy}
-                      onClick={() => handleToggleReadState(a.relative_path, !a.is_read)}
-                    >
-                      {a.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> {a.updated_since_read ? "Mới cập nhật" : "Chưa đọc"}</>}
-                    </button>
-                    <div className="btn-row" style={{ gap: 5 }}>
-                      <span className="pill">{a.folder_kind}</span>
-                      {a.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
+              {pagedArtifacts.map((a) => {
+                const cleanTitle = humanizeReportTitle(a.filename);
+                return (
+                  <div key={a.id} className={`data-card ${!a.is_read ? "report-row-unread" : ""}`}>
+                    <div className="row-head" style={{ alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${a.is_read ? "btn-active-ok" : "btn-secondary"}`}
+                        aria-pressed={a.is_read}
+                        disabled={busy}
+                        onClick={() => handleToggleReadState(a.relative_path, !a.is_read)}
+                      >
+                        {a.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> {a.updated_since_read ? "Mới cập nhật" : "Chưa đọc"}</>}
+                      </button>
+                      <div className="btn-row" style={{ gap: 5 }}>
+                        <span className="pill">{a.folder_kind}</span>
+                        {a.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
+                      </div>
+                    </div>
+                    <div className="data-card-title">{cleanTitle}</div>
+                    <div className="kv-list">
+                      <div className="kv-row">
+                        <span className="kv-label">Phòng ban</span>
+                        <span className="kv-value"><b>{a.department_name}</b></span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-label">Cập nhật &amp; Dung lượng</span>
+                        <span className="kv-value">{a.updated_at} · {formatSize(a.size_bytes)}</span>
+                      </div>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+                      <button className="btn btn-primary btn-sm" disabled={previewLoading} onClick={() => openFilePreview(a.seo_slug, true)}>
+                        <Eye size={12} /> Xem
+                      </button>
+                      <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docx")} style={{ textDecoration: "none", justifyContent: "center" }}>
+                        <FileText size={12} /> Word
+                      </a>
+                      <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "xlsx")} style={{ textDecoration: "none", justifyContent: "center" }}>
+                        <FileSpreadsheet size={12} /> Excel
+                      </a>
+                      <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docs")} style={{ textDecoration: "none", justifyContent: "center" }}>
+                        <Download size={12} /> Docs
+                      </a>
+                      <button className="btn btn-secondary btn-sm" onClick={() => openShareModal(a)}>
+                        <Send size={12} /> Gửi
+                      </button>
+                      <button className="btn btn-danger btn-sm" disabled={deletingPath === a.relative_path} onClick={() => handleDeleteArtifact(a)}>
+                        <Trash2 size={12} /> Xóa
+                      </button>
                     </div>
                   </div>
-                  <div className="data-card-title">{a.filename}</div>
-                  <div className="kv-list">
-                    <div className="kv-row">
-                      <span className="kv-label">Phòng ban</span>
-                      <span className="kv-value"><b>{a.department_name}</b></span>
-                    </div>
-                    <div className="kv-row">
-                      <span className="kv-label">URL chuẩn SEO</span>
-                      <span className="kv-value">
-                        <Link href={a.seo_url} style={{ color: "var(--accent-blue)", fontWeight: 600, textDecoration: "none" }}>
-                          {a.seo_url}
-                        </Link>
-                      </span>
-                    </div>
-                    <div className="kv-row">
-                      <span className="kv-label">Cập nhật &amp; Dung lượng</span>
-                      <span className="kv-value">{a.updated_at} · {formatSize(a.size_bytes)}</span>
-                    </div>
-                  </div>
-                  <div className="btn-row">
-                    <button className="btn btn-primary btn-sm" disabled={previewLoading} onClick={() => openFilePreview(a.seo_slug, true)}>
-                      <Eye size={12} /> Xem Docs
-                    </button>
-                    <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                      <FileText size={12} /> Word (.docx)
-                    </a>
-                    <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                      <FileSpreadsheet size={12} /> Excel (.xlsx)
-                    </a>
-                    <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docs")} style={{ textDecoration: "none" }}>
-                      <Download size={12} /> Docs (.html)
-                    </a>
-                    <button className="btn btn-secondary btn-sm" onClick={() => openShareModal(a)}>
-                      <Send size={12} /> Gửi đi
-                    </button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => handleQuickShareLink(a)}>
-                      <Share2 size={12} /> Chia sẻ
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
+
+            {/* PAGINATION BAR (DEFAULT 10 NEWEST REPORTS PER PAGE) */}
+            {filteredArtifacts.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                  marginTop: 14,
+                  paddingTop: 12,
+                  borderTop: "1px solid var(--border-hairline)",
+                }}
+              >
+                <div className="muted" style={{ fontSize: "0.8rem" }}>
+                  Hiển thị <b>{(safeArtifactPage - 1) * REPORTS_PAGE_SIZE + 1}</b>–<b>{Math.min(safeArtifactPage * REPORTS_PAGE_SIZE, filteredArtifacts.length)}</b> / <b>{filteredArtifacts.length}</b> báo cáo mới nhất (mặc định {REPORTS_PAGE_SIZE}/trang)
+                </div>
+                <div className="btn-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={safeArtifactPage <= 1}
+                    onClick={() => setArtifactPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft size={13} /> Trước
+                  </button>
+                  <span className="pill" style={{ fontWeight: 700 }}>
+                    Trang {safeArtifactPage} / {totalArtifactPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={safeArtifactPage >= totalArtifactPages}
+                    onClick={() => setArtifactPage((p) => Math.min(totalArtifactPages, p + 1))}
+                  >
+                    Sau <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -733,7 +831,7 @@ export default function DeliverablesPanel({
                 <div className="data-card" key={d.dispatch_id} style={{ marginBottom: 10 }}>
                   <div className="row-head">
                     <div>
-                      <code>{d.dispatch_id}</code> <b>{d.filename}</b>
+                      <code>{d.dispatch_id}</code> <b>{humanizeReportTitle(d.filename)}</b>
                     </div>
                     <div className="btn-row" style={{ gap: 6 }}>
                       <span className="pill">{d.channel} · {d.format.toUpperCase()}</span>
@@ -746,14 +844,6 @@ export default function DeliverablesPanel({
                     <div className="kv-row">
                       <span className="kv-label">Người nhận / Đích</span>
                       <span className="kv-value"><b>{d.recipient}</b> · {d.timestamp}</span>
-                    </div>
-                    <div className="kv-row">
-                      <span className="kv-label">URL chuẩn SEO</span>
-                      <span className="kv-value">
-                        <Link href={d.seo_url} style={{ color: "var(--accent-blue)", textDecoration: "none", fontWeight: 600 }}>
-                          {d.seo_url}
-                        </Link>
-                      </span>
                     </div>
                     <div className="kv-row">
                       <span className="kv-label">Kết quả</span>
@@ -770,14 +860,14 @@ export default function DeliverablesPanel({
       {/* CLEAR APPLE OFFICE DOCS READER MODAL */}
       {previewFile && (
         <div className="modal-backdrop" onClick={() => setPreviewFile(null)}>
-          <div className="modal-sheet" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-sheet" style={{ width: "min(1120px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ minWidth: 0 }}>
                 <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <FolderOpen size={18} /> {previewFile.filename}
+                  <FolderOpen size={18} /> {humanizeReportTitle(previewFile.filename)}
                 </h2>
                 <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  <code>{previewFile.seo_url}</code> · {formatSize(previewFile.size_bytes)} · Cập nhật {previewFile.updated_at}
+                  {previewFile.department_name} · {formatSize(previewFile.size_bytes)} · Cập nhật {previewFile.updated_at}
                 </div>
               </div>
               <button className="btn btn-ghost btn-sm" onClick={() => setPreviewFile(null)}><X size={16} /></button>
@@ -804,9 +894,13 @@ export default function DeliverablesPanel({
                   >
                     {previewFile.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><Mail size={12} /> Chưa đọc</>}
                   </button>
-                  <Link href={previewFile.seo_url} className="btn btn-secondary btn-sm" style={{ textDecoration: "none" }}>
-                    <ExternalLink size={12} /> Mở trang SEO
-                  </Link>
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={deletingPath === previewFile.relative_path}
+                    onClick={() => handleDeleteArtifact(previewFile)}
+                  >
+                    <Trash2 size={12} /> Xóa báo cáo
+                  </button>
                 </div>
               </div>
 
@@ -825,9 +919,6 @@ export default function DeliverablesPanel({
                 </a>
                 <button className="btn btn-secondary btn-sm" onClick={() => openShareModal(previewFile)}>
                   <Send size={13} /> Gửi đi
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => handleQuickShareLink(previewFile)}>
-                  <Share2 size={13} /> Chia sẻ link SEO
                 </button>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -889,19 +980,12 @@ export default function DeliverablesPanel({
             <form onSubmit={handleSendSubmit}>
               <div className="modal-body form-stack">
                 <div>
-                  <b>{shareTarget.filename}</b>
+                  <b>{humanizeReportTitle(shareTarget.filename)}</b>
                   <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                    URL chuẩn SEO: <code>{shareTarget.seo_url}</code>
+                    {shareTarget.department_name}
                   </div>
                 </div>
                 <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleQuickShareLink(shareTarget)}
-                  >
-                    <Copy size={13} /> Sao chép Link SEO
-                  </button>
                   <a className="btn btn-secondary btn-sm" href={exportUrl(shareTarget.seo_slug, "docx")} style={{ textDecoration: "none" }}>
                     <FileText size={13} /> Tải Word (.docx)
                   </a>

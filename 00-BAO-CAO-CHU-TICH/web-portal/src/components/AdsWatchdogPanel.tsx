@@ -517,8 +517,8 @@ export default function AdsWatchdogPanel({
           <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>{viewingDoc.title || viewingDoc.filename}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem" }}><code>{viewingDoc.relative_path}</code></div>
+                <h2 style={{ margin: 0 }}>{viewingDoc.title || "Báo cáo Ads chuẩn Office Docs"}</h2>
+                <div className="muted" style={{ fontSize: "0.78rem" }}>Bản xem chuẩn văn phòng Docs · có thể tải Word hoặc Excel</div>
               </div>
               <div className="btn-row">
                 <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(viewingDoc.relative_path)}&format=docx`}>

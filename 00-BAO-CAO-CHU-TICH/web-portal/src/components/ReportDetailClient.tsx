@@ -192,10 +192,6 @@ export default function ReportDetailClient({ initialFile, departments }: Props) 
             <span className="muted">{file.updated_at} · {formatSize(file.size_bytes)}</span>
           </div>
 
-          <div className="muted" style={{ marginBottom: 14, fontSize: "0.8rem" }}>
-            URL chuẩn SEO: <code>{file.seo_url}</code>
-          </div>
-
           {/* OFFICE DOWNLOAD & VIEW TOOLBAR */}
           <div className="row-head" style={{ marginBottom: 18, paddingBottom: 14, borderBottom: "1px solid var(--border-hairline)", alignItems: "center" }}>
             <div className="segmented-wrap">
@@ -269,7 +265,7 @@ export default function ReportDetailClient({ initialFile, departments }: Props) 
             <form onSubmit={handleSendSubmit}>
               <div className="modal-body form-stack">
                 <div className="muted">
-                  <b>{file.filename}</b> · <code>{file.seo_url}</code>
+                  <b>{file.filename.replace(/\.[^.]+$/, "").replace(/_/g, " · ").replace(/-/g, " ")}</b>
                 </div>
                 <div className="btn-row">
                   <button

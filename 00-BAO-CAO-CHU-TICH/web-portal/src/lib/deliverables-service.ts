@@ -251,7 +251,8 @@ export function getCompletedDeliverablesOverview() {
     }
   }
 
-  // BUSINESS DATA (OUT = cleaned data, health reports, finished products; IN = imported raw business data)
+  // BUSINESS DATA/OUT = cleaned data, health reports, finished products (IN has its own dedicated /du-lieu-doanh-nghiep view)
+  const SKIP_BIZ_DIRS = new Set([".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".git", ".next"]);
   const scanBusinessZoneRecursive = (
     dir: string,
     zone: "IN" | "OUT",
@@ -261,9 +262,11 @@ export function getCompletedDeliverablesOverview() {
   ) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith(".")) continue;
+      const low = entry.name.toLowerCase();
+      if (entry.name.startsWith(".") || entry.name.startsWith("~$") || low === "desktop.ini" || low.startsWith(".env")) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        if (SKIP_BIZ_DIRS.has(low)) continue;
         scanBusinessZoneRecursive(full, zone, folderKind, deptName, deptCode);
       } else if (entry.isFile()) {
         pushArtifact("orch-vp-chu-tich", deptName, deptCode, folderKind, full, entry.name);
@@ -277,20 +280,9 @@ export function getCompletedDeliverablesOverview() {
     "BUSINESS DATA · ĐẦU RA (OUT)",
     "BIZ-OUT"
   );
-  scanBusinessZoneRecursive(
-    path.join(root, "BUSINESS DATA", "IN"),
-    "IN",
-    "BUSINESS-IN",
-    "BUSINESS DATA · ĐẦU VÀO (IN)",
-    "BIZ-IN"
-  );
 
-  // Sort: Unread first, then hard-rule-compliant, then newest mtime
-  artifacts.sort((a, b) => {
-    if (a.is_read !== b.is_read) return a.is_read ? 1 : -1;
-    if (a.filename_compliant !== b.filename_compliant) return a.filename_compliant ? -1 : 1;
-    return b.mtime_ms - a.mtime_ms;
-  });
+  // Sort strictly newest-first so default page 1 always displays the 10 latest reports
+  artifacts.sort((a, b) => b.mtime_ms - a.mtime_ms);
 
   const slugByRel = new Map(artifacts.map((a) => [a.relative_path, a.seo_slug]));
 
@@ -656,4 +648,107 @@ export async function dispatchReportDeliverable(params: {
   writeJsonSafe(getDispatchLogPath(), logFile);
 
   return { record, share_url: shareUrl, download_url: downloadUrl, mailto_url: mailtoUrl };
+}
+
+const PROTECTED_SYSTEM_BASENAMES = new Set([
+  "company.config.json",
+  "department.manifest.json",
+  "kpi.json",
+  "directives.json",
+  "agent_tasks.json",
+  "department_report.json",
+  "hr_agent_roster_master.json",
+  "executive_report_chairman.json",
+  "escalations_chu_tich.json",
+  "action_activity_log.json",
+  "ceo_chat_history.json",
+  "inter_department_contracts.json",
+  "report_read_state.json",
+  "report_dispatch_log.json",
+  "system_control_state.json",
+  "ai_providers_registry.json",
+  "connectors_registry.json",
+  "agent_autonomy_registry.json",
+  "tools.json",
+  "resources.json",
+  "department_memory.md",
+  "post_task_logs.jsonl",
+  "task_execution_logs.jsonl",
+  "corporate_memory.jsonl",
+  "agents.md",
+  "gemini.md",
+  "claude.md",
+  "product_costbase_registry.json",
+  "production_partners_registry.json",
+  "fashion_supply_chain_state.json",
+  "ads_watchdog_state.json",
+  "ai_data_scope_policy.json",
+]);
+
+export function deleteDeliverableSafely(relativePathOrSlug: string): {
+  filename: string;
+  deleted_paths: string[];
+} {
+  const matched = findDeliverableBySlugOrPath(relativePathOrSlug);
+  const { root, abs, cleanRel } = resolveSafeDeliverableAbs(matched ? matched.relative_path : relativePathOrSlug);
+  const upperRel = cleanRel.toUpperCase();
+
+  // Strict CT-09 guard: NEVER delete anything inside BUSINESS DATA/IN
+  if (upperRel.startsWith("BUSINESS DATA/IN/") || upperRel === "BUSINESS DATA/IN") {
+    throw new Error("Không được phép xóa tệp gốc READ-ONLY trong BUSINESS DATA/IN (Luật CT-09).");
+  }
+
+  const baseName = path.basename(abs);
+  if (PROTECTED_SYSTEM_BASENAMES.has(baseName.toLowerCase())) {
+    throw new Error(`Không được phép xóa tệp cấu hình lõi hệ thống '${baseName}'.`);
+  }
+
+  // Only allow deletion inside report / deliverable zones (OUT, BAO-CAO, SAN-PHAM, PHAN-BIEN, 00-BAO-CAO-CHU-TICH)
+  const allowedZone =
+    upperRel.startsWith("BUSINESS DATA/OUT/") ||
+    upperRel.startsWith("00-BAO-CAO-CHU-TICH/") ||
+    upperRel.includes("/BAO-CAO/") ||
+    upperRel.includes("/SAN-PHAM/") ||
+    upperRel.includes("/PHAN-BIEN/");
+
+  if (!allowedZone) {
+    throw new Error(`Chỉ cho phép xóa tệp báo cáo/thành phẩm trong thư mục BAO-CAO, SAN-PHAM hoặc BUSINESS DATA/OUT.`);
+  }
+
+  const deletedPaths: string[] = [];
+  if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+    fs.unlinkSync(abs);
+    deletedPaths.push(cleanRel);
+  }
+
+  // Also clean up exact-same-basename mirror copy across BUSINESS DATA/OUT & department BAO-CAO/SAN-PHAM so deleted report does not reappear
+  const ovAfter = getCompletedDeliverablesOverview();
+  for (const other of ovAfter.artifacts) {
+    if (other.filename !== baseName) continue;
+    const otherUpper = other.relative_path.toUpperCase();
+    if (otherUpper.startsWith("BUSINESS DATA/IN/")) continue;
+    const otherAbs = path.resolve(root, other.relative_path);
+    if (otherAbs.startsWith(root + path.sep) && fs.existsSync(otherAbs) && fs.statSync(otherAbs).isFile()) {
+      try {
+        fs.unlinkSync(otherAbs);
+        deletedPaths.push(other.relative_path);
+      } catch {}
+    }
+  }
+
+  // Remove deleted paths from REPORT_READ_STATE.json
+  const state = loadReadState();
+  let changed = false;
+  for (const rel of deletedPaths) {
+    if (state.read_map[rel]) {
+      delete state.read_map[rel];
+      changed = true;
+    }
+  }
+  if (changed) {
+    state.updated_at = nowFullStr();
+    writeJsonSafe(getReadStatePath(), state);
+  }
+
+  return { filename: baseName, deleted_paths: deletedPaths };
 }

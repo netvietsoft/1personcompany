@@ -262,6 +262,26 @@ export default function WorkDelegationPanel({
     [loadDeptBoard, onDataChanged, onNotify, selectedDeptId]
   );
 
+  const handleDeleteDeptReport = useCallback(
+    async (doc: { relative_path: string; title?: string; filename?: string }) => {
+      const label = doc.title || doc.filename || "báo cáo này";
+      if (!window.confirm(`Xác nhận xóa vĩnh viễn báo cáo "${label}"?`)) return;
+      try {
+        const res = await fetch(`/api/deliverables?path=${encodeURIComponent(doc.relative_path)}`, {
+          method: "DELETE",
+        }).then((r) => r.json());
+        if (!res.ok) throw new Error(res.error || "Không xóa được báo cáo.");
+        onNotify(`Đã xóa báo cáo "${label}".`);
+        if (viewingArtifact?.relative_path === doc.relative_path) setViewingArtifact(null);
+        await loadDeptBoard(selectedDeptId);
+        await onDataChanged();
+      } catch (err: any) {
+        onNotify(err?.message || "Lỗi xóa báo cáo", true);
+      }
+    },
+    [loadDeptBoard, onDataChanged, onNotify, selectedDeptId, viewingArtifact]
+  );
+
   useEffect(() => {
     loadCeoBoard();
   }, [loadCeoBoard]);
@@ -2096,14 +2116,14 @@ export default function WorkDelegationPanel({
                       <thead>
                         <tr>
                           <th>Trạng thái</th>
-                          <th>Tiêu đề &amp; Tệp báo cáo</th>
+                          <th>Tiêu đề báo cáo</th>
                           <th>Nhân sự lập</th>
                           <th>Cập nhật</th>
                           <th>Thao tác 1-Click</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(deptEmployeeReports?.submitted_docs || []).map((doc: any) => (
+                        {(deptEmployeeReports?.submitted_docs || []).slice(0, 10).map((doc: any) => (
                           <tr key={doc.id} className={!doc.is_read ? "report-row-unread" : ""}>
                             <td>
                               {doc.is_read ? (
@@ -2114,19 +2134,16 @@ export default function WorkDelegationPanel({
                             </td>
                             <td>
                               <b>{doc.title}</b>
-                              <div className="muted" style={{ fontSize: "0.74rem", marginTop: 2 }}>
-                                <code>{doc.filename}</code>
-                              </div>
                             </td>
                             <td><b>{doc.author_label}</b></td>
                             <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{doc.updated_at}</td>
                             <td>
-                              <div className="btn-row">
+                              <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
                                 <button
                                   className="btn btn-primary btn-sm"
                                   onClick={() => openArtifactPreview(doc.relative_path, doc.title)}
                                 >
-                                  <Eye size={12} /> Xem báo cáo
+                                  <Eye size={12} /> Xem
                                 </button>
                                 <a
                                   className="btn btn-secondary btn-sm"
@@ -2140,6 +2157,13 @@ export default function WorkDelegationPanel({
                                 >
                                   <FileSpreadsheet size={12} /> Excel
                                 </a>
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  title="Xóa báo cáo này"
+                                  onClick={() => handleDeleteDeptReport(doc)}
+                                >
+                                  <Trash2 size={12} /> Xóa
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2185,9 +2209,9 @@ export default function WorkDelegationPanel({
           <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>{viewingArtifact.title || viewingArtifact.filename}</h2>
+                <h2 style={{ margin: 0 }}>{viewingArtifact.title || "Văn bản báo cáo"}</h2>
                 <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  <code>{viewingArtifact.relative_path}</code>
+                  Bản xem chuẩn Office Docs · Có thể tải Word hoặc Excel
                 </div>
               </div>
               <div className="btn-row">

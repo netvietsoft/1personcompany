@@ -46,6 +46,7 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Trash2,
   TrendingUp,
   UserCog,
   Users,
@@ -62,6 +63,7 @@ import DeliverablesPanel from "./DeliverablesPanel";
 import BusinessDataPanel from "./BusinessDataPanel";
 import ChairmanReportsPanel from "./ChairmanReportsPanel";
 import CeoChatCommandBox from "./CeoChatCommandBox";
+import OfficeOrgManagementPanel from "./OfficeOrgManagementPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -342,6 +344,26 @@ export default function ChairmanPortalApp({
       }
     },
     [loadAll, loadDepartmentDetail, notify, selectedDeptId]
+  );
+
+  const handleDeleteDeptReport = useCallback(
+    async (doc: { relative_path: string; title?: string; filename?: string }) => {
+      const label = doc.title || doc.filename || "báo cáo này";
+      if (!window.confirm(`Xác nhận xóa vĩnh viễn báo cáo "${label}"?`)) return;
+      try {
+        const res = await fetch(`/api/deliverables?path=${encodeURIComponent(doc.relative_path)}`, {
+          method: "DELETE",
+        }).then((r) => r.json());
+        if (!res.ok) throw new Error(res.error || "Không xóa được báo cáo.");
+        notify(`Đã xóa báo cáo "${label}".`);
+        if (deptReportPreview?.relative_path === doc.relative_path) setDeptReportPreview(null);
+        await loadAll();
+        await loadDepartmentDetail(selectedDeptId);
+      } catch (err: any) {
+        notify(err?.message || "Lỗi xóa báo cáo", true);
+      }
+    },
+    [deptReportPreview, loadAll, loadDepartmentDetail, notify, selectedDeptId]
   );
 
   const loadHandoffs = useCallback(async () => {
@@ -863,7 +885,8 @@ export default function ChairmanPortalApp({
     action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
     office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
     hr: { title: "Phòng Nhân sự", sub: "Tiếp nhận phiếu yêu cầu từ các phòng, cấp mã NV, đặt tên, bổ nhiệm chức vụ & điều chuyển" },
-    departments: { title: "Phòng ban, Báo cáo Phòng & Can thiệp", sub: "10 Orchestrators độc lập, báo cáo nhân viên từng phòng gửi lên và điều phối đa kênh" },
+    office_org: { title: "Quản lý Khối Văn phòng", sub: "Thêm, sửa, xóa phòng ban, Giám đốc phòng (quyền hạn, nhiệm vụ, kỹ năng) & Nhân viên phòng — tự động đồng bộ DB, thư mục & khai báo CEO" },
+    departments: { title: "Phòng ban, Báo cáo Phòng & Can thiệp", sub: "Orchestrators độc lập, báo cáo nhân viên từng phòng gửi lên và điều phối đa kênh" },
     knowledge: { title: "Luật Cứng, Tri Thức & Nhân Bản", sub: "Thư mục Rule_for_Agents, luật đặt tên file cứng, sổ Log/Memory/Kinh nghiệm, kho lỗi chưng cất & nhân bản công ty" },
   };
 
@@ -998,6 +1021,16 @@ export default function ChairmanPortalApp({
       >
         <span className="nav-btn-left"><Users size={15} /> Phòng Nhân sự</span>
         {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length}</span>}
+      </Link>
+
+      <Link
+        href={ROUTE_BY_TAB.office_org.href}
+        className={`nav-btn ${tab === "office_org" ? "active" : ""}`}
+        aria-current={tab === "office_org" ? "page" : undefined}
+        onClick={() => setMobileDrawerOpen(false)}
+      >
+        <span className="nav-btn-left"><UserCog size={15} /> Quản lý Khối VP</span>
+        <span className="nav-badge">{departments.length}</span>
       </Link>
 
       <Link
@@ -2016,6 +2049,14 @@ export default function ChairmanPortalApp({
           </>
         )}
 
+        {/* TAB: QUẢN LÝ KHỐI VĂN PHÒNG (CRUD PHÒNG BAN & ĐỒNG BỘ TỰ ĐỘNG DB / THƯ MỤC / CEO) */}
+        {tab === "office_org" && (
+          <OfficeOrgManagementPanel
+            onNotify={notify}
+            onDataChanged={loadAll}
+          />
+        )}
+
         {/* TAB 6: DEPARTMENTS, INTERVENTION & HANDOFFS */}
         {tab === "departments" && (
           <>
@@ -2213,15 +2254,15 @@ export default function ChairmanPortalApp({
                                       {!doc.is_read && <span className="pill pill-blue" style={{ marginRight: 6 }}>Mới</span>}
                                       <b>{doc.title}</b>
                                       <div className="muted" style={{ fontSize: "0.76rem", marginTop: 2 }}>
-                                        Lập bởi: <b>{doc.author_label}</b> · <code>{doc.filename}</code> · {doc.updated_at}
+                                        Lập bởi: <b>{doc.author_label}</b> · {doc.updated_at}
                                       </div>
                                     </div>
-                                    <div className="btn-row">
+                                    <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
                                       <button
                                         className="btn btn-primary btn-sm"
                                         onClick={() => openDeptReportQuickView(doc.relative_path, doc.title)}
                                       >
-                                        <Eye size={12} /> Xem báo cáo
+                                        <Eye size={12} /> Xem
                                       </button>
                                       <a
                                         className="btn btn-secondary btn-sm"
@@ -2235,6 +2276,13 @@ export default function ChairmanPortalApp({
                                       >
                                         <FileSpreadsheet size={12} /> Excel
                                       </a>
+                                      <button
+                                        className="btn btn-danger btn-sm"
+                                        title="Xóa báo cáo này"
+                                        onClick={() => handleDeleteDeptReport(doc)}
+                                      >
+                                        <Trash2 size={12} /> Xóa
+                                      </button>
                                     </div>
                                   </div>
                                 </div>
@@ -2252,8 +2300,8 @@ export default function ChairmanPortalApp({
                     <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
                       <div className="modal-header">
                         <div>
-                          <h2 style={{ margin: 0 }}>{deptReportPreview.title || deptReportPreview.filename}</h2>
-                          <div className="muted" style={{ fontSize: "0.78rem" }}><code>{deptReportPreview.relative_path}</code></div>
+                          <h2 style={{ margin: 0 }}>{deptReportPreview.title || "Văn bản báo cáo"}</h2>
+                          <div className="muted" style={{ fontSize: "0.78rem" }}>Bản xem chuẩn Office Docs · có thể tải Word hoặc Excel</div>
                         </div>
                         <div className="btn-row">
                           <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(deptReportPreview.relative_path)}&format=docx`}>
