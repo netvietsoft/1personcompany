@@ -16,14 +16,17 @@ import {
   FileSpreadsheet,
   FolderOpen,
   RefreshCw,
+  ShieldCheck,
   TrendingDown,
   TrendingUp,
   Users,
   Wallet,
   X,
 } from "lucide-react";
+import AdsWatchdogPanel from "./AdsWatchdogPanel";
 
 export type ChairmanReportLeafKey =
+  | "bao-cao-ads-hang-ngay"
   | "ho-so-trinh-duyet"
   | "doanh-thu-hang-ngay"
   | "chi-phi-hang-ngay"
@@ -31,6 +34,7 @@ export type ChairmanReportLeafKey =
   | "san-xuat-kho-xuong";
 
 const CATEGORY_TABS: Array<{ key: ChairmanReportLeafKey; label: string; slug: string }> = [
+  { key: "bao-cao-ads-hang-ngay", label: "Báo cáo Ads 7h30 · 12h · 20h", slug: "bao-cao-ads-hang-ngay" },
   { key: "ho-so-trinh-duyet", label: "Hồ sơ & Báo cáo gửi lên", slug: "ho-so-trinh-duyet" },
   { key: "doanh-thu-hang-ngay", label: "Doanh thu hàng ngày", slug: "doanh-thu-hang-ngay" },
   { key: "chi-phi-hang-ngay", label: "Chi phí hàng ngày & Lãi/Lỗ", slug: "chi-phi-hang-ngay" },
@@ -70,6 +74,7 @@ export default function ChairmanReportsPanel({
 }: ChairmanReportsPanelProps) {
   const validLeaf = (val?: string): ChairmanReportLeafKey => {
     if (
+      val === "bao-cao-ads-hang-ngay" ||
       val === "doanh-thu-hang-ngay" ||
       val === "chi-phi-hang-ngay" ||
       val === "kinh-doanh-nhan-vien" ||
@@ -78,7 +83,7 @@ export default function ChairmanReportsPanel({
     ) {
       return val;
     }
-    return "ho-so-trinh-duyet";
+    return "bao-cao-ads-hang-ngay";
   };
 
   const [activeLeaf, setActiveLeaf] = useState<ChairmanReportLeafKey>(validLeaf(initialLeaf));
@@ -306,6 +311,7 @@ export default function ChairmanReportsPanel({
               className={`segmented-btn ${activeLeaf === t.key ? "active" : ""}`}
               onClick={() => switchLeaf(t.key)}
             >
+              {t.key === "bao-cao-ads-hang-ngay" && <ShieldCheck size={14} />}
               {t.key === "ho-so-trinh-duyet" && <BookOpen size={14} />}
               {t.key === "doanh-thu-hang-ngay" && <TrendingUp size={14} />}
               {t.key === "chi-phi-hang-ngay" && <Wallet size={14} />}
@@ -319,6 +325,19 @@ export default function ChairmanReportsPanel({
           ))}
         </div>
       </div>
+
+      {/* ====================================================================
+          LEAF 0: WATCHDOG BÁO CÁO ADS HÀNG NGÀY (07:30 · 12:00 · 20:00) & DUYỆT 2 CẤP
+          ==================================================================== */}
+      {activeLeaf === "bao-cao-ads-hang-ngay" && (
+        <AdsWatchdogPanel
+          onNotify={onNotify}
+          onDataChanged={async () => {
+            await loadHub();
+            await onDataChanged();
+          }}
+        />
+      )}
 
       {/* ====================================================================
           LEAF 1: HỒ SƠ & BÁO CÁO GỬI LÊN CHỦ TỊCH (CHỦ TỊCH CHỈ BẤM XEM & DUYỆT)

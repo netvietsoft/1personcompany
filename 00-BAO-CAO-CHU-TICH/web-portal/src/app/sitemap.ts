@@ -25,6 +25,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.9,
     })),
     ...[
+      "/ban-chu-tich/bao-cao/bao-cao-ads-hang-ngay",
       "/ban-chu-tich/bao-cao/ho-so-trinh-duyet",
       "/ban-chu-tich/bao-cao/doanh-thu-hang-ngay",
       "/ban-chu-tich/bao-cao/chi-phi-hang-ngay",

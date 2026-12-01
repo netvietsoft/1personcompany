@@ -272,7 +272,7 @@ export function parsePortalSlugPath(segmentsInput: string[] | string | null | un
         tab: "chairman_reports",
         segments,
         canonicalHref: s2 ? `/ban-chu-tich/bao-cao/${s2}` : "/ban-chu-tich/bao-cao",
-        chairmanReportCategory: s2 || "ho-so-trinh-duyet",
+        chairmanReportCategory: s2 || "bao-cao-ads-hang-ngay",
       };
     }
     return { valid: true, tab: "overview", segments, canonicalHref: "/ban-chu-tich" };

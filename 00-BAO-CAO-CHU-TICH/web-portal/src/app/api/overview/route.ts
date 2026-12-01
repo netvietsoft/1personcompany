@@ -4,11 +4,13 @@ import { probeMySql } from "@/lib/db";
 import { getAllAgentsMaster, getCompanyConfig, getExecutiveReport, getGroupRoot, getRuntimeMode, getSystemControlState, readJsonSafe } from "@/lib/corp-service";
 import { inspectAllProvidersHealth } from "@/lib/provider-health";
 import { getAllIssuesAcrossCorporation, getCeoWorkBoard } from "@/lib/work-service";
+import { ensureAdsWatchdogSchedulerStarted } from "@/lib/ads-watchdog-service";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
+    ensureAdsWatchdogSchedulerStarted();
     const root = getGroupRoot();
     const [dbStatus, providerHealth] = await Promise.all([probeMySql(), inspectAllProvidersHealth()]);
     const executiveReport = getExecutiveReport();

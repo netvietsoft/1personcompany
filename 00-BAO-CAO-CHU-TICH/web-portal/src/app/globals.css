@@ -44,6 +44,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   margin: 0;
@@ -78,7 +82,7 @@ a:focus-visible {
    ========================================================= */
 .app-shell {
   display: grid;
-  grid-template-columns: 262px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -91,26 +95,35 @@ a:focus-visible {
 .sidebar {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-hairline);
-  padding: 20px 14px;
+  padding: 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 8px;
   position: sticky;
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .brand-header {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 2px 6px;
+  gap: 9px;
+  padding: 2px 4px;
+  flex-shrink: 0;
 }
 
 .brand-mark {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border-radius: 10px;
   object-fit: cover;
   border: 1px solid var(--border-hairline);
@@ -120,91 +133,112 @@ a:focus-visible {
 
 .brand-title {
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 0.94rem;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
-  font-size: 0.76rem;
+  font-size: 0.7rem;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .chairman-box {
   background: #ffffff;
   border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
+  border-radius: 10px;
+  padding: 7px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .chairman-name {
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.82rem;
+  line-height: 1.25;
   color: var(--text-primary);
 }
 
 .chairman-role {
-  font-size: 0.75rem;
+  font-size: 0.7rem;
+  line-height: 1.25;
   color: var(--text-secondary);
 }
 
 .nav-menu {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
+  flex-shrink: 0;
 }
 
 .nav-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
   color: #18181b;
-  padding: 9px 11px;
-  border-radius: 10px;
+  padding: 6px 9px;
+  border-radius: 8px;
   cursor: pointer;
   font-weight: 600;
-  font-size: 0.89rem;
+  font-size: 0.81rem;
+  line-height: 1.25;
   text-align: left;
   text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .nav-btn-left {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-btn-left svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .nav-btn:hover {
-  background: #f4f4f5;
+  background: #f1f5f9;
   color: #09090b;
 }
 
 .nav-btn.active {
   background: var(--accent-blue-soft);
-  border-color: rgba(0, 102, 204, 0.2);
+  border-color: rgba(0, 102, 204, 0.22);
   color: var(--accent-blue);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .nav-badge {
-  font-size: 0.72rem;
+  font-size: 0.67rem;
   font-weight: 600;
-  padding: 1px 7px;
+  line-height: 1.3;
+  padding: 1px 6px;
   border-radius: 999px;
   background: #e4e4e7;
   color: #18181b;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .nav-btn:not(.active) .nav-badge-danger,
@@ -225,20 +259,21 @@ a:focus-visible {
 
 .sidebar-footer {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-hairline);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .status-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: var(--text-secondary);
-  padding: 2px 4px;
+  padding: 1px 3px;
 }
 
 /* Main Workspace */
@@ -1865,20 +1900,17 @@ textarea:focus {
 }
 
 /* =========================================================
-   MAGNETIC GREEN BULLETIN BOARD — BẢNG TỪ XANH CHỮ TRẮNG
-   (Inspired by Vietnamese Green Chalkboard Frame CT16)
+   GREEN-BORDER WHITE BULLETIN BOARD — NỀN TRẮNG CHỮ ĐEN VIỀN XANH
    ========================================================= */
 .bulletin-board {
-  background-color: #135638;
-  color: #ffffff;
-  border: 6px solid #cbd5e1;
-  border-bottom: 10px solid #94a3b8;
+  background-color: #ffffff;
+  color: var(--text-primary);
+  border: 4px solid #135638;
+  border-bottom: 6px solid #135638;
   border-radius: 14px;
   padding: 20px 22px;
   margin-bottom: 18px;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-    0 10px 26px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 6px 20px rgba(19, 86, 56, 0.08);
   min-width: 0;
 }
 
@@ -1888,199 +1920,200 @@ textarea:focus {
 .bulletin-board .data-card-title,
 .bulletin-board .progress-pct,
 .bulletin-board .kv-value {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .bulletin-board .muted,
 .bulletin-board .kv-label {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--text-secondary);
 }
 
 .bulletin-board .list-row {
-  border-bottom-color: rgba(255, 255, 255, 0.2);
+  border-bottom-color: var(--border-hairline);
 }
 
 .bulletin-board .kv-list {
-  border-top-color: rgba(255, 255, 255, 0.2);
+  border-top-color: var(--border-hairline);
 }
 
 .bulletin-board code {
-  background: rgba(0, 0, 0, 0.28);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.3);
+  background: #f1f5f9;
+  color: #09090b;
+  border-color: var(--border-hairline);
 }
 
 .bulletin-board table {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .bulletin-board th {
-  background: rgba(0, 0, 0, 0.26);
-  color: #ffffff;
-  border-bottom-color: rgba(255, 255, 255, 0.28);
+  background: #f0fdf4;
+  color: #135638;
+  border-bottom: 1.5px solid rgba(19, 86, 56, 0.25);
 }
 
 .bulletin-board td {
-  color: #ffffff;
-  border-bottom-color: rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+  border-bottom-color: var(--border-hairline);
 }
 
 .bulletin-board tbody tr:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: #f8fafc;
 }
 
 .bulletin-board .data-card {
-  background: rgba(0, 0, 0, 0.22);
-  border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
-  box-shadow: none;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
 }
 
 .bulletin-board .data-card.is-issue {
-  background: rgba(153, 27, 27, 0.36);
-  border-color: rgba(252, 165, 165, 0.65);
+  background: #fff5f5;
+  border-color: rgba(200, 30, 30, 0.4);
 }
 
 .bulletin-board .data-card.is-warn {
-  background: rgba(146, 64, 14, 0.34);
-  border-color: rgba(253, 224, 71, 0.6);
+  background: #fffbeb;
+  border-color: rgba(180, 83, 9, 0.35);
 }
 
 .bulletin-board .progress-track {
-  background: rgba(255, 255, 255, 0.22);
+  background: #e2e8f0;
 }
 
 .bulletin-board .progress-fill {
-  background: #ffffff;
+  background: #135638;
 }
 
 .bulletin-board .progress-fill.is-ok {
-  background: #4ade80;
+  background: #15803d;
 }
 
 .bulletin-board .progress-fill.is-warn {
-  background: #facc15;
+  background: #d97706;
 }
 
 .bulletin-board .progress-fill.is-danger {
-  background: #f87171;
+  background: #dc2626;
 }
 
 .bulletin-board .pill {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.36);
+  background: #f1f5f9;
+  color: #09090b;
+  border-color: var(--border-hairline);
 }
 
 .bulletin-board .pill-ok {
-  background: #15803d;
-  color: #ffffff;
-  border-color: #86efac;
+  background: #ecfdf3;
+  color: #15803d;
+  border-color: #bbf7d0;
 }
 
 .bulletin-board .pill-warn {
-  background: #b45309;
-  color: #ffffff;
-  border-color: #fde047;
+  background: #fff8eb;
+  color: #a15c07;
+  border-color: #fde68a;
 }
 
 .bulletin-board .pill-danger {
-  background: #c81e1e;
-  color: #ffffff;
-  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #c81e1e;
+  border-color: #fecaca;
 }
 
 .bulletin-board .pill-blue {
-  background: #0284c7;
-  color: #ffffff;
-  border-color: #7dd3fc;
+  background: #eaf3ff;
+  color: #0066cc;
+  border-color: #bfdbfe;
 }
 
 .bulletin-board .issue-note-box {
-  background: rgba(220, 38, 38, 0.32);
-  color: #ffffff;
-  border: 1px solid rgba(252, 165, 165, 0.5);
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
 }
 
 .bulletin-board .issue-note-box.is-warn {
-  background: rgba(180, 83, 9, 0.35);
-  color: #ffffff;
-  border: 1px solid rgba(253, 224, 71, 0.5);
+  background: #fff8eb;
+  color: #92400e;
+  border: 1px solid #fde68a;
 }
 
 .bulletin-board .director-note-box {
-  background: rgba(21, 128, 61, 0.38);
-  color: #ffffff;
-  border: 1px solid rgba(134, 239, 172, 0.5);
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
 }
 
 .bulletin-board .btn-primary {
-  background: #ffffff;
-  color: #0f4c32;
-  border-color: #ffffff;
+  background: #135638;
+  color: #ffffff;
+  border-color: #135638;
 }
 
 .bulletin-board .btn-primary:hover {
-  background: #f0fdf4;
-  color: #093522;
+  background: #0e422b;
+  color: #ffffff;
+  border-color: #0e422b;
 }
 
 .bulletin-board .btn-secondary {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.45);
+  background: #ffffff;
+  color: #09090b;
+  border-color: var(--border-strong);
 }
 
 .bulletin-board .btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-  border-color: #ffffff;
+  background: #f4f6f9;
+  color: #09090b;
+  border-color: #135638;
 }
 
 .bulletin-board .btn-ghost {
   background: transparent;
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.25);
+  color: #09090b;
+  border-color: transparent;
 }
 
 .bulletin-board .btn-ghost:hover {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: #f1f5f9;
+  color: #09090b;
 }
 
 .bulletin-board .btn-danger {
-  background: rgba(220, 38, 38, 0.28);
-  color: #ffffff;
-  border-color: rgba(252, 165, 165, 0.72);
+  background: #fef2f2;
+  color: #c81e1e;
+  border-color: #fca5a5;
 }
 
 .bulletin-board .btn-danger:hover {
   background: #dc2626;
   color: #ffffff;
-  border-color: #fca5a5;
+  border-color: #dc2626;
 }
 
 .bulletin-board .filter-bar select,
 .bulletin-board .filter-bar input {
-  background: rgba(0, 0, 0, 0.24);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.4);
+  background: #ffffff;
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 .bulletin-board .filter-bar input::placeholder {
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--text-tertiary);
 }
 
 .bulletin-board .filter-bar select option {
-  background: #135638;
-  color: #ffffff;
+  background: #ffffff;
+  color: var(--text-primary);
 }
 
 @media (max-width: 640px) {
   .bulletin-board {
     padding: 14px;
-    border-width: 5px;
-    border-bottom-width: 8px;
+    border-width: 3px;
+    border-bottom-width: 5px;
   }
 }
 
@@ -2091,6 +2124,17 @@ textarea:focus {
   }
 }
 
+
+.modal-card {
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  padding: 20px 22px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  box-shadow: var(--shadow-sheet);
+}
 
 /* =========================================================
    CHA -> CON -> LÁ HIERARCHICAL SLUG BREADCRUMB & LEAF CARDS
@@ -2146,16 +2190,17 @@ textarea:focus {
   background: transparent;
   border: none;
   padding: 0;
-  color: #ffffff;
+  color: #09090b;
   font: inherit;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
   text-decoration: underline;
-  text-decoration-color: rgba(255, 255, 255, 0.45);
+  text-decoration-color: rgba(19, 86, 56, 0.38);
   text-underline-offset: 3px;
 }
 
 .bulletin-link-title:hover {
-  text-decoration-color: #ffffff;
+  color: #135638;
+  text-decoration-color: #135638;
 }

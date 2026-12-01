@@ -5,6 +5,7 @@ import {
   resolveChairmanEscalationDirect,
   syncAllToMySql,
 } from "@/lib/corp-service";
+import { approveDailyAdsReportByChairman } from "@/lib/ads-watchdog-service";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Thiếu escalation_id." }, { status: 400 });
     }
     const escalation = resolveChairmanEscalationDirect(escId, decision, note, "Chủ tịch Tony Phạm");
+    if (escalation?.linked_watchdog_run && decision === "APPROVED") {
+      try {
+        await approveDailyAdsReportByChairman({
+          run_key: String(escalation.linked_watchdog_run),
+          note,
+          actor: "Chủ tịch Tony Phạm",
+        });
+      } catch {}
+    }
     await syncAllToMySql();
     return NextResponse.json({ ok: true, escalation });
   } catch (err) {

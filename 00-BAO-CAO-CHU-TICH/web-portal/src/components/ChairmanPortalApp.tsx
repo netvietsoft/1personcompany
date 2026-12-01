@@ -862,7 +862,7 @@ export default function ChairmanPortalApp({
         aria-current={tab === "overview" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><LayoutDashboard size={17} /> Bàn Chủ Tịch</span>
+        <span className="nav-btn-left"><LayoutDashboard size={15} /> Bàn Chủ Tịch</span>
         {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
       </Link>
 
@@ -872,10 +872,10 @@ export default function ChairmanPortalApp({
         aria-current={tab === "chairman_reports" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><BarChart3 size={17} /> Báo cáo trình Chủ tịch</span>
+        <span className="nav-btn-left"><BarChart3 size={15} /> Báo cáo Chủ tịch</span>
         {(chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount) > 0 && (
           <span className="nav-badge nav-badge-warn">
-            {chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount} mới
+            {chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount}
           </span>
         )}
       </Link>
@@ -887,9 +887,9 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <ClipboardList size={17} /> Giao việc &amp; Tiến độ
+          <ClipboardList size={15} /> Giao việc &amp; Tiến độ
         </span>
-        {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount} sự cố</span>}
+        {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount}</span>}
       </Link>
 
       <Link
@@ -899,9 +899,9 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <FileCheck2 size={17} /> Kết quả hoàn thành
+          <FileCheck2 size={15} /> Kết quả &amp; Tệp
         </span>
-        {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount} mới</span>}
+        {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount}</span>}
       </Link>
 
       <Link
@@ -911,7 +911,7 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <FolderArchive size={17} /> Dữ liệu DN (IN / OUT)
+          <FolderArchive size={15} /> Dữ liệu (IN / OUT)
         </span>
         <span className="nav-badge">{bizDataCounts.in_count}/{bizDataCounts.out_count}</span>
       </Link>
@@ -923,7 +923,7 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <HardDrive size={17} /> Tài nguyên &amp; Yêu cầu
+          <HardDrive size={15} /> Tài nguyên &amp; Yêu cầu
         </span>
         {pendingResReqs > 0 && <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>}
       </Link>
@@ -935,7 +935,7 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <Cpu size={17} /> Đa Model · MCP · Skills
+          <Cpu size={15} /> Model · MCP · Skills
         </span>
       </Link>
 
@@ -946,10 +946,10 @@ export default function ChairmanPortalApp({
         onClick={() => setMobileDrawerOpen(false)}
       >
         <span className="nav-btn-left">
-          <KeyRound size={17} /> AI Keys &amp; Sự cố
+          <KeyRound size={15} /> AI Keys &amp; Sự cố
         </span>
         {criticalProviders.length > 0 ? (
-          <span className="nav-badge nav-badge-danger">{criticalProviders.length} lỗi</span>
+          <span className="nav-badge nav-badge-danger">{criticalProviders.length}</span>
         ) : warningProviders.length > 0 ? (
           <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
         ) : null}
@@ -961,7 +961,7 @@ export default function ChairmanPortalApp({
         aria-current={tab === "action" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><Activity size={17} /> Hoạt động (Action)</span>
+        <span className="nav-btn-left"><Activity size={15} /> Hoạt động (Action)</span>
         <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
       </Link>
 
@@ -971,7 +971,7 @@ export default function ChairmanPortalApp({
         aria-current={tab === "office3d" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><Box size={17} /> Văn phòng 3D</span>
+        <span className="nav-btn-left"><Box size={15} /> Văn phòng 3D</span>
       </Link>
 
       <Link
@@ -980,8 +980,8 @@ export default function ChairmanPortalApp({
         aria-current={tab === "hr" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><Users size={17} /> Phòng Nhân sự</span>
-        {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length} phiếu</span>}
+        <span className="nav-btn-left"><Users size={15} /> Phòng Nhân sự</span>
+        {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length}</span>}
       </Link>
 
       <Link
@@ -990,7 +990,7 @@ export default function ChairmanPortalApp({
         aria-current={tab === "departments" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><Building2 size={17} /> Phòng ban &amp; Can thiệp</span>
+        <span className="nav-btn-left"><Building2 size={15} /> Phòng ban</span>
       </Link>
 
       <Link
@@ -999,7 +999,7 @@ export default function ChairmanPortalApp({
         aria-current={tab === "knowledge" ? "page" : undefined}
         onClick={() => setMobileDrawerOpen(false)}
       >
-        <span className="nav-btn-left"><BookOpen size={17} /> Luật &amp; Tri thức</span>
+        <span className="nav-btn-left"><BookOpen size={15} /> Luật &amp; Tri thức</span>
       </Link>
     </nav>
   );

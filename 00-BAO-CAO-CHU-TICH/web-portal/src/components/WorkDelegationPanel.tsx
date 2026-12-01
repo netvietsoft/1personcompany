@@ -38,6 +38,7 @@ import type {
   ChairmanRequest,
   TaskFrequency,
 } from "@/lib/work-service";
+import AdsWatchdogPanel from "./AdsWatchdogPanel";
 import {
   buildDeptSeoSlug,
   buildWorkAgentLeafPath,
@@ -1982,6 +1983,16 @@ export default function WorkDelegationPanel({
           {/* DEPARTMENT CHILD TAB 2: BÁO CÁO NHÂN VIÊN PHÒNG GỬI LÊN (/phong-ban/[deptSlug]/bao-cao) */}
           {deptSubView === "reports" && (
             <div style={{ display: "grid", gap: 16 }}>
+              {selectedDeptId === "orch-marketing" && (
+                <AdsWatchdogPanel
+                  compactMode
+                  onNotify={onNotify}
+                  onDataChanged={async () => {
+                    await loadDeptBoard(selectedDeptId);
+                    await onDataChanged();
+                  }}
+                />
+              )}
               {/* Per-Agent Submitted Report Cards */}
               <div className="card">
                 <div className="card-head">
