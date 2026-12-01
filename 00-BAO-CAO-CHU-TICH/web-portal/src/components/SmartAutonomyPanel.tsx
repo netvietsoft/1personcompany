@@ -16,7 +16,9 @@ import {
   Sparkles,
   Wrench,
   X,
+  Zap,
 } from "lucide-react";
+import RuntimeAutomationPanel from "./RuntimeAutomationPanel";
 import type { AiProviderInfo, DepartmentSummary } from "@/lib/types";
 import type {
   CapabilityRoute,
@@ -33,7 +35,7 @@ import type { ConnectorKind, ExternalConnector } from "@/lib/connectors-service"
 interface SmartAutonomyPanelProps {
   departments: DepartmentSummary[];
   providers: AiProviderInfo[];
-  initialSubView?: "routing" | "connectors" | "discovery";
+  initialSubView?: "routing" | "connectors" | "discovery" | "runtime";
   onNotify: (msg: string, err?: boolean) => void;
   onDataChanged: () => Promise<void>;
 }
@@ -69,7 +71,7 @@ export default function SmartAutonomyPanel({
   onNotify,
   onDataChanged,
 }: SmartAutonomyPanelProps) {
-  const [subView, setSubView] = useState<"routing" | "connectors" | "discovery">(initialSubView);
+  const [subView, setSubView] = useState<"routing" | "connectors" | "discovery" | "runtime">(initialSubView);
   const [busy, setBusy] = useState(false);
 
   // Routing state
@@ -495,6 +497,9 @@ export default function SmartAutonomyPanel({
             <button className={`segmented-btn ${subView === "discovery" ? "active" : ""}`} onClick={() => setSubView("discovery")}>
               <Sparkles size={14} /> Skills &amp; GitHub Tự chủ ({skills.length + repos.length})
             </button>
+            <button className={`segmented-btn ${subView === "runtime" ? "active" : ""}`} onClick={() => setSubView("runtime")}>
+              <Zap size={14} /> Thực thi Paseo · Chrome · Playwright · LDPlayer
+            </button>
           </div>
         </div>
 
@@ -511,6 +516,17 @@ export default function SmartAutonomyPanel({
           )}
         </div>
       </div>
+
+      {/* ================================================================
+          SUBVIEW 4: UNIVERSAL EXECUTION RUNTIME BASE (PASEO · CHROME DEVTOOLS · PLAYWRIGHT · LDPLAYER · CLOUD WORKER)
+          ================================================================ */}
+      {subView === "runtime" && (
+        <RuntimeAutomationPanel
+          departments={departments}
+          onNotify={onNotify}
+          onDataChanged={onDataChanged}
+        />
+      )}
 
       {/* ================================================================
           SUBVIEW 1: FLEXIBLE MULTI-MODEL ROUTING (1-CEO HUB OR MULTI-MODEL AUTO-FALLBACK)

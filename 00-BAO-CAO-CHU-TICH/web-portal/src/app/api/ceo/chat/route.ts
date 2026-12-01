@@ -41,6 +41,7 @@ export async function POST(req: Request) {
     let scope = normalizeChatScope(url.searchParams.get("scope"));
     let text = "";
     let mode: "DISPATCH" | "CHAT_ONLY" = "DISPATCH";
+    let executionEngine: "AUTO" | "PASEO_FULL_TOOL" | "API_ONLY" = "AUTO";
     let autoRun = true;
     let useLiveLlm = true;
     let attachments: CeoChatAttachment[] = [];
@@ -50,6 +51,8 @@ export async function POST(req: Request) {
       if (form.get("scope")) scope = normalizeChatScope(String(form.get("scope")));
       text = String(form.get("text") || "");
       mode = String(form.get("mode") || "DISPATCH") === "CHAT_ONLY" ? "CHAT_ONLY" : "DISPATCH";
+      const engRaw = String(form.get("execution_engine") || "AUTO").toUpperCase();
+      executionEngine = engRaw === "PASEO_FULL_TOOL" || engRaw === "API_ONLY" ? engRaw : "AUTO";
       autoRun = String(form.get("auto_run") || "true") !== "false";
       useLiveLlm = String(form.get("use_live_llm") || "true") !== "false";
       const fileEntries = form.getAll("files").filter((x): x is File => typeof x !== "string" && x.size > 0);
@@ -61,6 +64,8 @@ export async function POST(req: Request) {
       if (body.scope) scope = normalizeChatScope(String(body.scope));
       text = String(body.text || "");
       mode = body.mode === "CHAT_ONLY" ? "CHAT_ONLY" : "DISPATCH";
+      const engRaw = String(body.execution_engine || "AUTO").toUpperCase();
+      executionEngine = engRaw === "PASEO_FULL_TOOL" || engRaw === "API_ONLY" ? engRaw : "AUTO";
       autoRun = body.auto_run !== false;
       useLiveLlm = body.use_live_llm !== false;
       if (Array.isArray(body.attachments)) {
@@ -73,6 +78,7 @@ export async function POST(req: Request) {
       attachments,
       mode,
       scope,
+      execution_engine: executionEngine,
       auto_run: autoRun,
       use_live_llm: useLiveLlm,
     });

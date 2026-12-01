@@ -21,6 +21,11 @@ import {
 } from "./business-data-service";
 import { createChairmanRequest, getCeoWorkBoard, updateCeoAssignment } from "./work-service";
 import { triggerTaskExecutionAsync } from "./agent-runner-service";
+import {
+  getRuntimeConfig,
+  launchPaseoFullToolAgent,
+  needsFullToolExecution,
+} from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
 
 const execFileAsync = promisify(execFile);
@@ -68,6 +73,12 @@ export interface CeoChatMessage {
     deadline: string;
     departments: CeoDispatchedDeptItem[];
     auto_execution_started: number;
+  } | null;
+  paseo_launch?: {
+    job_id: string;
+    paseo_agent_id: string;
+    provider: string;
+    title: string;
   } | null;
 }
 
@@ -669,6 +680,7 @@ export async function sendChairmanMessageToCeo(input: {
   attachments?: CeoChatAttachment[];
   mode?: "DISPATCH" | "CHAT_ONLY";
   scope?: string;
+  execution_engine?: "AUTO" | "PASEO_FULL_TOOL" | "API_ONLY";
   auto_run?: boolean;
   use_live_llm?: boolean;
 }): Promise<{
@@ -807,6 +819,35 @@ export async function sendChairmanMessageToCeo(input: {
     });
   }
 
+  // Optional direct Paseo Full-Tool Agent launch (Chrome DevTools / Playwright / LDPlayer / MCP / Shell)
+  let paseoLaunch: CeoChatMessage["paseo_launch"] = null;
+  const rtCfg = getRuntimeConfig();
+  const reqEngine = input.execution_engine || "AUTO";
+  const wantsPaseoDirect =
+    input.auto_run !== false &&
+    rtCfg.paseo.enabled &&
+    (reqEngine === "PASEO_FULL_TOOL" ||
+      (reqEngine === "AUTO" && (rtCfg.execution_mode === "PASEO_FULL_TOOL" || needsFullToolExecution(text))));
+
+  if (wantsPaseoDirect) {
+    const pRes = await launchPaseoFullToolAgent({
+      title: `[Chat ${normScope === "chu-tich" ? "CEO" : normScope}] ${plan.request_title}`,
+      prompt: text || `Xử lý yêu cầu và tệp đính kèm từ Chủ tịch (${attachments.map((a) => a.relative_path).join(", ")})`,
+      department_id: normScope === "chu-tich" ? plan.departments[0]?.department_id || "orch-ceo" : normScope,
+      image_relative_paths: attachments.filter((a) => a.is_image).map((a) => a.relative_path),
+      wait_for_completion: false,
+    });
+    if (pRes.ok && pRes.job && pRes.paseo_agent_id) {
+      paseoLaunch = {
+        job_id: pRes.job.job_id,
+        paseo_agent_id: pRes.paseo_agent_id,
+        provider: pRes.provider_used || "paseo",
+        title: pRes.job.title,
+      };
+      plan.reply_markdown += `\n\n⚡ **Đã kích hoạt Paseo Full-Tool Agent (\`${pRes.paseo_agent_id.slice(0, 8)}\` · ${pRes.provider_used})** — có đầy đủ quyền mở **Chrome DevTools, Playwright, LDPlayer/ADB, MCP & Shell** như chạy trực tiếp trên Paseo!`;
+    }
+  }
+
   const ceoMsg: CeoChatMessage = {
     id: `MSG-CEO-${Date.now().toString(36).toUpperCase()}`,
     role: "ceo",
@@ -814,8 +855,9 @@ export async function sendChairmanMessageToCeo(input: {
     created_at: nowStr(),
     attachments: [],
     mode,
-    ceo_brain_used: plan.brain_used,
+    ceo_brain_used: paseoLaunch ? `${plan.brain_used} + Paseo Full-Tool` : plan.brain_used,
     dispatch_result: dispatchResult,
+    paseo_launch: paseoLaunch,
   };
   store.messages.push(ceoMsg);
   saveCeoChatHistory(store, normScope);

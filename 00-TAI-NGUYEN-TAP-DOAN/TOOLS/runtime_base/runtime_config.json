@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "execution_mode": "AUTO",
+  "description": "AUTO = tự bật Paseo Full-Tool cho task cần Chrome/DevTools/Playwright/LDPlayer/Web/Code; PASEO_FULL_TOOL = chạy mọi task qua Paseo; LOCAL_API_CLI = chỉ gọi API/CLI văn bản.",
+  "paseo": {
+    "enabled": true,
+    "host": "",
+    "preferred_provider": "antigravity",
+    "fallback_providers": ["antigravity", "codex", "claude"],
+    "mode": "full-access",
+    "wait_timeout": "8m"
+  },
+  "chrome_devtools": {
+    "enabled": true,
+    "cli_command": "chrome-devtools"
+  },
+  "playwright": {
+    "enabled": true,
+    "headless": false,
+    "chrome_executable": "",
+    "user_data_dir": ""
+  },
+  "ldplayer": {
+    "enabled": true,
+    "ldconsole_path": "",
+    "adb_path": "",
+    "default_index": 0
+  },
+  "safety": {
+    "stop_on_captcha_or_2fa": true,
+    "max_runtime_seconds": 300
+  }
+}

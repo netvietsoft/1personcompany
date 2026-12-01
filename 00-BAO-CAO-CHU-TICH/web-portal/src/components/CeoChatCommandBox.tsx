@@ -13,7 +13,9 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Terminal,
   X,
+  Zap,
 } from "lucide-react";
 import type { CeoChatMessage } from "@/lib/ceo-chat-service";
 
@@ -87,10 +89,13 @@ export default function CeoChatCommandBox({
   const [meta, setMeta] = useState<any>(null);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<"DISPATCH" | "CHAT_ONLY">("DISPATCH");
+  const [executionEngine, setExecutionEngine] = useState<"AUTO" | "PASEO_FULL_TOOL">("AUTO");
   const [pendingFiles, setPendingFiles] = useState<PendingUpload[]>([]);
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ url: string; name: string } | null>(null);
+  const [paseoLogModal, setPaseoLogModal] = useState<{ agentId: string; title: string; logs: string; loading: boolean } | null>(null);
+  const [paseoFollowUp, setPaseoFollowUp] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
@@ -183,6 +188,7 @@ export default function CeoChatCommandBox({
       form.append("scope", scope);
       form.append("text", textToSend);
       form.append("mode", effectiveMode);
+      form.append("execution_engine", executionEngine);
       form.append("auto_run", "true");
       for (const pf of pendingFiles) {
         form.append("files", pf.file, pf.file.name);
@@ -238,6 +244,33 @@ export default function CeoChatCommandBox({
       onOpenDataFolder(targetExplorerPath);
     } else {
       onNavigatePath(`/du-lieu-doanh-nghiep?folder=${encodeURIComponent(targetExplorerPath)}`);
+    }
+  };
+
+  const openPaseoLogs = async (agentId: string, title: string) => {
+    setPaseoLogModal({ agentId, title, logs: "Đang tải log trực tiếp từ Paseo daemon...", loading: true });
+    try {
+      const r = await fetch(`/api/runtime?mode=paseo_logs&agent_id=${encodeURIComponent(agentId)}`, { cache: "no-store" }).then((x) => x.json());
+      setPaseoLogModal({ agentId, title, logs: r.logs || r.error || "(Chưa có log)", loading: false });
+    } catch (e: any) {
+      setPaseoLogModal({ agentId, title, logs: e?.message || "Lỗi tải log Paseo", loading: false });
+    }
+  };
+
+  const sendPaseoFollowUpPrompt = async () => {
+    if (!paseoLogModal || !paseoFollowUp.trim()) return;
+    try {
+      const r = await fetch("/api/runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "PASEO_SEND", agent_id: paseoLogModal.agentId, prompt: paseoFollowUp.trim() }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify("Đã gửi lệnh tiếp theo sang Paseo Agent.");
+      setPaseoFollowUp("");
+      await openPaseoLogs(paseoLogModal.agentId, paseoLogModal.title);
+    } catch (e: any) {
+      onNotify(e?.message || "Lỗi gửi lệnh Paseo", true);
     }
   };
 
@@ -436,6 +469,33 @@ export default function CeoChatCommandBox({
                   </div>
                 )}
 
+                {/* LIVE PASEO FULL-TOOL AGENT CARD */}
+                {m.paseo_launch && (
+                  <div className="ceo-dispatch-card" style={{ marginTop: 8, borderColor: "#2563eb", background: "#eff6ff" }}>
+                    <div className="row-head" style={{ alignItems: "center" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <Zap size={14} color="#2563eb" />
+                        <b style={{ color: "#1e40af" }}>
+                          Paseo Full-Tool Agent: <code>{m.paseo_launch.paseo_agent_id.slice(0, 8)}</code>
+                        </b>
+                        <span className="pill pill-blue">{m.paseo_launch.provider}</span>
+                        <span className="muted" style={{ fontSize: "0.74rem" }}>
+                          Chrome DevTools · Playwright · LDPlayer/ADB · MCP
+                        </span>
+                      </div>
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openPaseoLogs(m.paseo_launch!.paseo_agent_id, m.paseo_launch!.title)}
+                        >
+                          <Terminal size={12} /> Xem Log &amp; Điều khiển Paseo
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {!isChairman && m.mode === "CHAT_ONLY" && !m.dispatch_result && !m.id.includes("WELCOME") && (
                   <div className="btn-row" style={{ marginTop: 8 }}>
                     <button
@@ -555,6 +615,15 @@ export default function CeoChatCommandBox({
           >
             <Paperclip size={14} /> Đính kèm file
           </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${executionEngine === "PASEO_FULL_TOOL" ? "btn-active-blue" : "btn-secondary"}`}
+            disabled={sending}
+            onClick={() => setExecutionEngine((prev) => (prev === "PASEO_FULL_TOOL" ? "AUTO" : "PASEO_FULL_TOOL"))}
+            title="Bật để gọi trực tiếp Paseo Full-Tool Agent (tự mở Chrome DevTools, Playwright, LDPlayer, MCP & Shell như trên Paseo)"
+          >
+            <Zap size={13} /> {executionEngine === "PASEO_FULL_TOOL" ? "Paseo Full-Tool: BẬT" : "Auto · Paseo"}
+          </button>
         </div>
 
         <textarea
@@ -599,6 +668,62 @@ export default function CeoChatCommandBox({
             </div>
             <div className="modal-body" style={{ textAlign: "center" }}>
               <img src={lightboxImg.url} alt={lightboxImg.name} style={{ maxWidth: "100%", maxHeight: "72vh", borderRadius: 10 }} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LIVE PASEO AGENT LOG & FOLLOW-UP MODAL */}
+      {paseoLogModal && (
+        <div className="modal-backdrop" onClick={() => setPaseoLogModal(null)}>
+          <div className="modal-sheet" style={{ width: "min(820px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 style={{ margin: 0 }}>Paseo Full-Tool Agent ({paseoLogModal.agentId.slice(0, 8)})</h2>
+                <div className="muted" style={{ fontSize: "0.78rem" }}>{paseoLogModal.title}</div>
+              </div>
+              <div className="btn-row">
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => openPaseoLogs(paseoLogModal.agentId, paseoLogModal.title)}
+                >
+                  Làm mới Log
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setPaseoLogModal(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div className="modal-body" style={{ display: "grid", gap: 10 }}>
+              <pre
+                style={{
+                  background: "#0f172a",
+                  color: "#e2e8f0",
+                  padding: 12,
+                  borderRadius: 10,
+                  fontSize: "0.76rem",
+                  maxHeight: 360,
+                  overflow: "auto",
+                  whiteSpace: "pre-wrap",
+                  margin: 0,
+                }}
+              >
+                {paseoLogModal.logs}
+              </pre>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  style={{ flex: 1 }}
+                  value={paseoFollowUp}
+                  onChange={(e) => setPaseoFollowUp(e.target.value)}
+                  placeholder="Gửi thêm lệnh tiếp theo cho Paseo Agent này..."
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") sendPaseoFollowUpPrompt();
+                  }}
+                />
+                <button className="btn btn-primary btn-sm" onClick={sendPaseoFollowUpPrompt}>
+                  <Send size={13} /> Gửi tiếp
+                </button>
+              </div>
             </div>
           </div>
         </div>

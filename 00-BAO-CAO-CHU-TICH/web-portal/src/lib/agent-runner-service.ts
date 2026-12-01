@@ -15,6 +15,11 @@ import {
   ensureStructuredBusinessDataDirs,
   getDepartmentDataSlug,
 } from "./business-data-service";
+import {
+  getRuntimeConfig,
+  launchPaseoFullToolAgent,
+  needsFullToolExecution,
+} from "./agent-runtime-base";
 import { getModelRoutingConfig } from "./autonomy-service";
 import {
   type AgentTask,
@@ -544,6 +549,56 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       ``,
       `Hãy xuất BÁO CÁO HOÀN CHỈNH bằng tiếng Việt (Markdown rõ ràng có bảng số liệu, nhận định điều hành, cảnh báo rủi ro và 3-5 hành động đề xuất cụ thể cho Chủ tịch). Chỉ trả về nội dung báo cáo Markdown, không giải thích thừa.`,
     ].join("\n");
+
+    // FULL-TOOL PASEO ENGINE: Automatically route Chrome / DevTools / Playwright / LDPlayer / Code tasks to live Paseo Agent!
+    const rtCfg = getRuntimeConfig();
+    const shouldUsePaseo =
+      rtCfg.paseo.enabled &&
+      (rtCfg.execution_mode === "PASEO_FULL_TOOL" ||
+        (rtCfg.execution_mode === "AUTO" && needsFullToolExecution(`${task.title} ${task.description}`)));
+
+    if (shouldUsePaseo) {
+      const imgPaths: string[] = [];
+      const rxImg = /BUSINESS DATA\/[^\s)\]`"'<>]+\.(?:png|jpe?g|webp|gif)/gi;
+      let imMatch: RegExpExecArray | null;
+      while ((imMatch = rxImg.exec(`${task.title}\n${task.description}`)) !== null) {
+        if (!imgPaths.includes(imMatch[0])) imgPaths.push(imMatch[0]);
+      }
+
+      const paseoRes = await launchPaseoFullToolAgent({
+        title: `[PHONG-${dept.code}] ${task.title}`,
+        prompt,
+        department_id: dept.id,
+        task_id: task.task_id,
+        image_relative_paths: imgPaths,
+        wait_for_completion: false,
+      });
+
+      if (paseoRes.ok && paseoRes.paseo_agent_id) {
+        const runningLoc = findTaskLocation(taskId);
+        if (runningLoc) {
+          const rtTask = { ...runningLoc.store.tasks[runningLoc.index] };
+          rtTask.status = "IN_PROGRESS";
+          rtTask.execution_stage = "RUNNING";
+          rtTask.progress_pct = 65;
+          rtTask.executed_model = `${paseoRes.provider_used} (Paseo Full-Tool)`;
+          rtTask.output_summary = `Đang chạy trực tiếp trên Paseo Full-Tool Agent (${paseoRes.paseo_agent_id.slice(0, 8)}) — có quyền mở Chrome DevTools, Playwright, LDPlayer/ADB & MCP. Theo dõi tại tab Thực thi Runtime hoặc Paseo Desktop.`;
+          rtTask.updated_at = nowStr();
+          runningLoc.store.tasks[runningLoc.index] = rtTask;
+          writeJsonSafe(runningLoc.tasksPath, runningLoc.store);
+          syncParentProgress(
+            rtTask.ceo_assignment_id,
+            `[Đang chạy FULL-TOOL trên Paseo Agent ${paseoRes.paseo_agent_id.slice(0, 8)} · ${paseoRes.provider_used}]`
+          );
+          await syncWorkTablesToMySql();
+          return {
+            ok: true,
+            task: rtTask,
+            executed_model: `${paseoRes.provider_used} (Paseo Full-Tool)`,
+          };
+        }
+      }
+    }
 
     const aiRes = await runLiveModelWithFailover(prefProvider, prefModel, prompt, envMap);
 
