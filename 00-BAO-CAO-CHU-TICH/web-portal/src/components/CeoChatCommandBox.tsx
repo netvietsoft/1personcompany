@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -18,7 +19,9 @@ import {
   KeyRound,
   Paperclip,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   Send,
   Shield,
   Sparkles,
@@ -342,15 +345,23 @@ export default function CeoChatCommandBox({
   const [chatReportPreview, setChatReportPreview] = useState<any>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
-  // Paseo-style inline Model + Effort (low/medium/high/xhigh) + Permission switcher
+  // Live CLI-discovered Model + Effort + Permission switcher (matching Screenshot 2)
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [permPickerOpen, setPermPickerOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [providerCatalog, setProviderCatalog] = useState<
-    Array<{ id: string; name: string; models: Array<{ id: string; tier?: string; effort_levels?: string[] }> }>
+    Array<{
+      id: string;
+      name: string;
+      status_ok?: boolean;
+      status_label?: string;
+      models: Array<{ id: string; label?: string; tier?: string; effort?: string; effort_levels?: string[] }>;
+    }>
   >([]);
-  const [activeProvider, setActiveProvider] = useState("google");
-  const [activeModel, setActiveModel] = useState("gemini-4-neon");
-  const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high" | "xhigh">("xhigh");
+  const [activeProvider, setActiveProvider] = useState("antigravity");
+  const [activeModel, setActiveModel] = useState("gemini-4-neon-xhigh");
+  const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high" | "xhigh" | "max" | "ultra">("xhigh");
   const [permissionMode, setPermissionMode] = useState<"full-access" | "standard" | "read-only">("full-access");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -372,16 +383,23 @@ export default function CeoChatCommandBox({
     if (meta?.permission_mode) setPermissionMode(meta.permission_mode);
   }, [meta?.active_provider, meta?.active_model, meta?.reasoning_effort, meta?.permission_mode]);
 
-  useEffect(() => {
-    fetch("/api/providers", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((res) => {
-        if (res.ok && Array.isArray(res.providers)) {
-          setProviderCatalog(res.providers);
-        }
-      })
-      .catch(() => {});
+  const loadLiveCliModels = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) setRefreshingModels(true);
+    try {
+      const res = await fetch(`/api/providers/live-models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store" }).then((r) => r.json());
+      if (res.ok && Array.isArray(res.providers)) {
+        setProviderCatalog(res.providers);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      if (forceRefresh) setRefreshingModels(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadLiveCliModels(false);
+  }, [loadLiveCliModels]);
 
   useEffect(() => {
     if (!plusMenuOpen && !modelPickerOpen && !permPickerOpen) return;
@@ -410,7 +428,7 @@ export default function CeoChatCommandBox({
     async (patch: {
       ai_provider?: string;
       ai_model?: string;
-      reasoning_effort?: "low" | "medium" | "high" | "xhigh";
+      reasoning_effort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
       permission_mode?: "full-access" | "standard" | "read-only";
     }) => {
       if (patch.ai_provider) setActiveProvider(patch.ai_provider);
@@ -426,7 +444,7 @@ export default function CeoChatCommandBox({
         if (res.ok && res.meta) {
           setMeta(res.meta);
           onNotify(
-            `Đã chuyển ${isDept ? departmentName || "Trưởng phòng" : "CEO"} sang ${res.pref.ai_model} (${String(res.pref.reasoning_effort).toUpperCase()}) · ${res.pref.permission_mode}.`
+            `Đã chuyển ${isDept ? departmentName || "Trưởng phòng" : "CEO"} sang ${res.pref.ai_provider}/${res.pref.ai_model} · ${res.pref.permission_mode}.`
           );
         }
       } catch {
@@ -615,6 +633,10 @@ export default function CeoChatCommandBox({
       form.append("mode", effectiveMode);
       form.append("execution_engine", executionEngine);
       form.append("auto_run", "true");
+      form.append("ai_provider", activeProvider);
+      form.append("ai_model", activeModel);
+      form.append("reasoning_effort", reasoningEffort);
+      form.append("permission_mode", permissionMode);
       for (const pf of filesToSend) {
         form.append("files", pf.file, pf.file.name);
       }
@@ -1134,154 +1156,228 @@ export default function CeoChatCommandBox({
               </div>
             )}
 
-            {/* PASEO-STYLE INLINE MODEL + EFFORT (LOW/MEDIUM/HIGH/XHIGH) SWITCHER */}
+            {/* LIVE CLI-DISCOVERED MODEL + EFFORT SWITCHER (SEARCHABLE, MATCHING SCREENSHOT 2) */}
             <div ref={modelPickerRef} style={{ position: "relative" }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  color: "#334155",
-                  fontWeight: 600,
-                  fontSize: "0.82rem",
-                  padding: "5px 9px",
-                  borderRadius: 9,
-                }}
-                onClick={() => {
-                  setModelPickerOpen((v) => !v);
-                  setPermPickerOpen(false);
-                  setPlusMenuOpen(false);
-                }}
-                title={`Đổi Model AI & Mức suy luận cho ${isDept ? departmentName || "Trưởng phòng" : "CEO"}`}
-              >
-                <Cpu size={14} color="#475569" />
-                <span>
-                  {activeModel === "gemini-4-neon"
-                    ? "Gemini 4 Neon"
-                    : activeModel}
-                  {" "}({reasoningEffort === "xhigh" ? "XHigh" : reasoningEffort.charAt(0).toUpperCase() + reasoningEffort.slice(1)})
-                </span>
-                <ChevronDown size={13} />
-              </button>
+              {(() => {
+                const activeProvObj = providerCatalog.find((p) => p.id === activeProvider);
+                const activeModObj =
+                  activeProvObj?.models?.find((m) => m.id === activeModel) ||
+                  providerCatalog.flatMap((p) => p.models || []).find((m) => m.id === activeModel);
+                const hasInlineEffortInLabel = Boolean(activeModObj?.label && /\((low|medium|high|xhigh|max|ultra)\)/i.test(activeModObj.label));
+                const effortLabel =
+                  reasoningEffort === "xhigh"
+                    ? "XHigh"
+                    : reasoningEffort.charAt(0).toUpperCase() + reasoningEffort.slice(1);
+                const buttonDisplay = activeModObj?.label
+                  ? hasInlineEffortInLabel
+                    ? activeModObj.label
+                    : `${activeModObj.label} (${effortLabel})`
+                  : activeModel === "gemini-4-neon"
+                  ? `Gemini 4 Neon (${effortLabel})`
+                  : activeModel;
+                const activeEffortLevels = Array.isArray(activeModObj?.effort_levels) && activeModObj.effort_levels.length > 0
+                  ? activeModObj.effort_levels
+                  : null;
+                const q = modelSearch.trim().toLowerCase();
+                const filteredProviders = providerCatalog
+                  .filter((p) => (p.models || []).length > 0)
+                  .map((p) => ({
+                    ...p,
+                    models: (p.models || []).filter((m) => {
+                      if (!q) return true;
+                      return (
+                        m.id.toLowerCase().includes(q) ||
+                        (m.label || "").toLowerCase().includes(q) ||
+                        p.name.toLowerCase().includes(q) ||
+                        p.id.toLowerCase().includes(q)
+                      );
+                    }),
+                  }))
+                  .filter((p) => p.models.length > 0);
 
-              {modelPickerOpen && (
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: "calc(100% + 8px)",
-                    left: 0,
-                    width: "min(390px, calc(100vw - 32px))",
-                    background: "#ffffff",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: 12,
-                    boxShadow: "0 14px 36px rgba(15,23,42,0.16)",
-                    padding: 12,
-                    zIndex: 40,
-                    display: "grid",
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a" }}>
-                    Vai AI đang dùng: {isDept ? departmentName || "Giám đốc phòng" : "Tổng Giám Đốc (CEO)"}
-                  </div>
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        color: "#334155",
+                        fontWeight: 600,
+                        fontSize: "0.82rem",
+                        padding: "5px 9px",
+                        borderRadius: 9,
+                      }}
+                      onClick={() => {
+                        setModelPickerOpen((v) => !v);
+                        setPermPickerOpen(false);
+                        setPlusMenuOpen(false);
+                      }}
+                      title={`Đổi Model AI (quét từ CLI máy) cho ${isDept ? departmentName || "Trưởng phòng" : "CEO"}`}
+                    >
+                      <Cpu size={14} color="#475569" />
+                      <span>{buttonDisplay}</span>
+                      <ChevronDown size={13} />
+                    </button>
 
-                  {/* Reasoning Effort Pills: Low · Medium · High · XHigh */}
-                  <div>
-                    <div className="muted" style={{ fontSize: "0.72rem", marginBottom: 4 }}>Mức suy luận (Effort):</div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4 }}>
-                      {(["low", "medium", "high", "xhigh"] as const).map((eff) => (
-                        <button
-                          key={eff}
-                          type="button"
-                          className={`btn btn-sm ${reasoningEffort === eff ? "btn-primary" : "btn-secondary"}`}
-                          style={{ justifyContent: "center", fontSize: "0.73rem", padding: "4px 6px" }}
-                          onClick={() => saveModelAndPermPref({ reasoning_effort: eff })}
-                        >
-                          {eff === "xhigh" ? "XHigh" : eff.charAt(0).toUpperCase() + eff.slice(1)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Full Provider & Model List */}
-                  <div style={{ maxHeight: 260, overflowY: "auto", display: "grid", gap: 8 }}>
-                    {(providerCatalog.length > 0
-                      ? providerCatalog
-                      : [
-                          {
-                            id: "google",
-                            name: "Google Gemini 4",
-                            models: [
-                              { id: "gemini-4-neon", tier: "Gemini 4 Neon · Multimodal" },
-                              { id: "gemini-4-hydrogen", tier: "Gemini 4 Frontier" },
-                              { id: "gemini-4-argon", tier: "Gemini 4 High-Speed" },
-                              { id: "gemini-4-carbon", tier: "Gemini 4 Deep Reasoning" },
-                              { id: "gemini-3.8-flash", tier: "Ultra-Fast" },
-                            ],
-                          },
-                          {
-                            id: "openai",
-                            name: "OpenAI / Codex",
-                            models: [
-                              { id: "gpt-5.4", tier: "GPT-5.4 Executive" },
-                              { id: "gpt-5-codex", tier: "Autonomous Coding" },
-                              { id: "o3", tier: "Deep Audit" },
-                            ],
-                          },
-                          {
-                            id: "anthropic",
-                            name: "Anthropic Claude",
-                            models: [
-                              { id: "claude-opus-4-6", tier: "Executive CEO" },
-                              { id: "claude-sonnet-4-6", tier: "Engineering" },
-                            ],
-                          },
-                        ]
-                    ).map((prov) => (
-                      <div key={prov.id}>
-                        <div style={{ fontSize: "0.71rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
-                          {prov.name}
+                    {modelPickerOpen && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          bottom: "calc(100% + 8px)",
+                          left: 0,
+                          width: "min(430px, calc(100vw - 28px))",
+                          background: "#ffffff",
+                          border: "1px solid #cbd5e1",
+                          borderRadius: 14,
+                          boxShadow: "0 16px 40px rgba(15,23,42,0.18)",
+                          padding: 10,
+                          zIndex: 50,
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        {/* Search Bar + Live CLI Refresh */}
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, borderBottom: "1px solid #f1f5f9", paddingBottom: 8 }}>
+                          <Search size={14} color="#64748b" style={{ flexShrink: 0, marginLeft: 4 }} />
+                          <input
+                            type="text"
+                            value={modelSearch}
+                            onChange={(e) => setModelSearch(e.target.value)}
+                            placeholder="Search models and profiles..."
+                            autoFocus
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              border: "none",
+                              outline: "none",
+                              fontSize: "0.84rem",
+                              padding: "4px 2px",
+                              background: "transparent",
+                              color: "#09090b",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ fontSize: "0.72rem", padding: "3px 7px", color: "#135638" }}
+                            disabled={refreshingModels}
+                            onClick={() => loadLiveCliModels(true)}
+                            title="Quét lại danh sách model thật từ CLI trên máy"
+                          >
+                            <RefreshCw size={12} /> {refreshingModels ? "Đang quét..." : "Quét CLI"}
+                          </button>
                         </div>
-                        <div style={{ display: "grid", gap: 3 }}>
-                          {(prov.models || []).map((m) => {
-                            const selected = activeProvider === prov.id && activeModel === m.id;
-                            return (
+
+                        {/* Reasoning Effort selector when active model supports multi-effort (e.g. Codex GPT-6.2/6.1/6) */}
+                        {activeEffortLevels && (
+                          <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", padding: "0 4px 4px" }}>
+                            <span className="muted" style={{ fontSize: "0.72rem" }}>Effort:</span>
+                            {activeEffortLevels.map((eff) => (
                               <button
-                                key={`${prov.id}-${m.id}`}
+                                key={eff}
                                 type="button"
-                                onClick={() => {
-                                  saveModelAndPermPref({ ai_provider: prov.id, ai_model: m.id });
-                                  setModelPickerOpen(false);
-                                }}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 8,
-                                  textAlign: "left",
-                                  padding: "6px 8px",
-                                  borderRadius: 8,
-                                  border: selected ? "1px solid #135638" : "1px solid transparent",
-                                  background: selected ? "#f8fafc" : "#ffffff",
-                                  color: selected ? "#135638" : "#0f172a",
-                                  fontWeight: selected ? 700 : 500,
-                                  fontSize: "0.79rem",
-                                  cursor: "pointer",
-                                }}
+                                className={`btn btn-sm ${reasoningEffort === eff ? "btn-primary" : "btn-secondary"}`}
+                                style={{ fontSize: "0.71rem", padding: "2px 7px" }}
+                                onClick={() => saveModelAndPermPref({ reasoning_effort: eff as any })}
                               >
-                                <span>{m.id}</span>
-                                <span className="muted" style={{ fontSize: "0.7rem" }}>{m.tier || ""}</span>
+                                {eff === "xhigh" ? "XHigh" : eff.charAt(0).toUpperCase() + eff.slice(1)}
                               </button>
-                            );
-                          })}
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Live CLI-Discovered Provider Groups */}
+                        <div style={{ maxHeight: 330, overflowY: "auto", display: "grid", gap: 10, paddingRight: 2 }}>
+                          {filteredProviders.length === 0 ? (
+                            <div className="muted" style={{ fontSize: "0.8rem", padding: "10px 6px" }}>
+                              Không tìm thấy model phù hợp &ldquo;{modelSearch}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredProviders.map((prov) => (
+                              <div key={prov.id}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    padding: "2px 6px 5px",
+                                    fontSize: "0.73rem",
+                                    fontWeight: 700,
+                                    color: "#64748b",
+                                  }}
+                                >
+                                  <span>{prov.id === "antigravity" ? "Antigravity" : prov.id === "codex" ? "OpenAI Codex" : prov.name}</span>
+                                  <span style={{ fontSize: "0.68rem", color: prov.status_ok ? "#135638" : "#94a3b8" }}>
+                                    {prov.models.length} models
+                                  </span>
+                                </div>
+                                <div style={{ display: "grid", gap: 2 }}>
+                                  {prov.models.map((m) => {
+                                    const selected =
+                                      activeModel === m.id &&
+                                      (activeProvider === prov.id ||
+                                        (prov.id === "antigravity" && activeProvider === "google") ||
+                                        (prov.id === "codex" && activeProvider === "openai"));
+                                    return (
+                                      <button
+                                        key={`${prov.id}-${m.id}`}
+                                        type="button"
+                                        onClick={() => {
+                                          saveModelAndPermPref({
+                                            ai_provider: prov.id,
+                                            ai_model: m.id,
+                                            reasoning_effort: (m.effort as any) || reasoningEffort,
+                                          });
+                                          setModelPickerOpen(false);
+                                          setModelSearch("");
+                                        }}
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "space-between",
+                                          gap: 8,
+                                          textAlign: "left",
+                                          padding: "7px 9px",
+                                          borderRadius: 9,
+                                          border: "none",
+                                          background: selected ? "#f1f5f9" : "#ffffff",
+                                          color: "#09090b",
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        <span style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0, overflow: "hidden" }}>
+                                          <span style={{ fontWeight: selected ? 700 : 500, fontSize: "0.84rem", whiteSpace: "nowrap" }}>
+                                            {m.label || m.id}
+                                          </span>
+                                          <span
+                                            style={{
+                                              fontSize: "0.74rem",
+                                              color: "#94a3b8",
+                                              overflow: "hidden",
+                                              textOverflow: "ellipsis",
+                                              whiteSpace: "nowrap",
+                                            }}
+                                          >
+                                            {m.id}
+                                          </span>
+                                        </span>
+                                        {selected && <Check size={14} color="#135638" style={{ flexShrink: 0 }} />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))
+                          )}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             {/* PASEO-STYLE INLINE PERMISSION MODE SWITCHER */}

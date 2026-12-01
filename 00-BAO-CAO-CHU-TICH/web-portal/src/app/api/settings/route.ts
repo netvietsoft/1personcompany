@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import {
+  controlNextAiDaemon,
   getSystemSettings,
   probeHostAndProviders,
   saveSystemSettings,
-  startPaseoDaemonDetached,
 } from "@/lib/system-settings-service";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const url = new URL(req.url);
+    const refresh = url.searchParams.get("refresh") === "1";
     const settings = getSystemSettings();
-    const host = await probeHostAndProviders();
+    const host = await probeHostAndProviders(refresh);
     return NextResponse.json({ ok: true, settings, host });
   } catch (err) {
     return NextResponse.json(
@@ -27,23 +29,28 @@ export async function POST(req: Request) {
     const action = String(body.action || "SAVE_SETTINGS").toUpperCase();
 
     if (action === "START_DAEMON") {
-      const result = await startPaseoDaemonDetached();
-      const host = await probeHostAndProviders();
-      return NextResponse.json({
-        ok: result.ok,
-        message: result.message,
-        settings: getSystemSettings(),
-        host,
-      });
+      const result = await controlNextAiDaemon("START");
+      const host = await probeHostAndProviders(false);
+      return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
     }
 
-    if (action === "CHECK_DAEMON" || action === "PROBE") {
-      const host = await probeHostAndProviders();
+    if (action === "STOP_DAEMON") {
+      const result = await controlNextAiDaemon("STOP");
+      const host = await probeHostAndProviders(false);
+      return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
+    }
+
+    if (action === "RESTART_DAEMON") {
+      const result = await controlNextAiDaemon("RESTART");
+      const host = await probeHostAndProviders(false);
+      return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
+    }
+
+    if (action === "CHECK_DAEMON" || action === "PROBE" || action === "REFRESH_CLI_MODELS") {
+      const host = await probeHostAndProviders(true);
       return NextResponse.json({
         ok: true,
-        message: host.paseo_daemon_online
-          ? "Paseo Daemon đang ONLINE."
-          : "Paseo Daemon đang tắt — Web Portal vẫn vận hành trực tiếp bình thường.",
+        message: `Đã quét trực tiếp từ CLI dưới máy: ${host.live_cli_providers_count} hãng LIVE · ${host.total_discovered_models} model sẵn sàng.`,
         settings: getSystemSettings(),
         host,
       });
@@ -62,7 +69,7 @@ export async function POST(req: Request) {
           [providerId]: enabled,
         },
       });
-      const host = await probeHostAndProviders();
+      const host = await probeHostAndProviders(false);
       return NextResponse.json({
         ok: true,
         message: `Đã ${enabled ? "bật" : "tắt"} nhà cung cấp ${providerId}.`,
@@ -73,6 +80,7 @@ export async function POST(req: Request) {
 
     // Default: SAVE_SETTINGS
     const patch = body.settings && typeof body.settings === "object" ? body.settings : body;
+    const validEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
     const updated = saveSystemSettings({
       language: patch.language === "en" ? "en" : patch.language === "vi" ? "vi" : undefined,
       theme_density: patch.theme_density === "comfortable" ? "comfortable" : patch.theme_density === "compact" ? "compact" : undefined,
@@ -80,20 +88,14 @@ export async function POST(req: Request) {
       send_shortcut: patch.send_shortcut === "Ctrl+Enter" ? "Ctrl+Enter" : patch.send_shortcut === "Enter" ? "Enter" : undefined,
       default_send_mode: patch.default_send_mode === "queue" ? "queue" : patch.default_send_mode === "steer" ? "steer" : undefined,
       execution_engine_mode:
-        patch.execution_engine_mode === "DIRECT_WEB_NO_DAEMON" ||
-        patch.execution_engine_mode === "PASEO_DAEMON_FULL_TOOL" ||
+        patch.execution_engine_mode === "NEXTAI_DAEMON" ||
+        patch.execution_engine_mode === "DIRECT_CLI_API" ||
         patch.execution_engine_mode === "AUTO"
           ? patch.execution_engine_mode
           : undefined,
       default_provider: typeof patch.default_provider === "string" ? patch.default_provider : undefined,
       default_model: typeof patch.default_model === "string" ? patch.default_model : undefined,
-      default_effort:
-        patch.default_effort === "low" ||
-        patch.default_effort === "medium" ||
-        patch.default_effort === "high" ||
-        patch.default_effort === "xhigh"
-          ? patch.default_effort
-          : undefined,
+      default_effort: validEfforts.includes(String(patch.default_effort)) ? patch.default_effort : undefined,
       default_permission:
         patch.default_permission === "full-access" ||
         patch.default_permission === "standard" ||
@@ -106,7 +108,7 @@ export async function POST(req: Request) {
         typeof patch.hide_internal_logs_in_reports === "boolean" ? patch.hide_internal_logs_in_reports : undefined,
       enabled_providers: patch.enabled_providers && typeof patch.enabled_providers === "object" ? patch.enabled_providers : undefined,
     });
-    const host = await probeHostAndProviders();
+    const host = await probeHostAndProviders(false);
     return NextResponse.json({
       ok: true,
       message: "Đã lưu cấu hình hệ thống.",

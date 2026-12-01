@@ -46,6 +46,10 @@ export async function POST(req: Request) {
     let autoRun = true;
     let useLiveLlm = true;
     let attachments: CeoChatAttachment[] = [];
+    let aiProvider: string | undefined;
+    let aiModel: string | undefined;
+    let reasoningEffort: string | undefined;
+    let permissionMode: string | undefined;
 
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
@@ -56,6 +60,10 @@ export async function POST(req: Request) {
       executionEngine = engRaw === "PASEO_FULL_TOOL" || engRaw === "API_ONLY" ? engRaw : "AUTO";
       autoRun = String(form.get("auto_run") || "true") !== "false";
       useLiveLlm = String(form.get("use_live_llm") || "true") !== "false";
+      if (form.get("ai_provider")) aiProvider = String(form.get("ai_provider"));
+      if (form.get("ai_model")) aiModel = String(form.get("ai_model"));
+      if (form.get("reasoning_effort")) reasoningEffort = String(form.get("reasoning_effort"));
+      if (form.get("permission_mode")) permissionMode = String(form.get("permission_mode"));
       const fileEntries = form.getAll("files").filter((x): x is File => typeof x !== "string" && x.size > 0);
       if (fileEntries.length > 0) {
         attachments = await saveUploadedChatFiles(fileEntries, scope);
@@ -69,6 +77,10 @@ export async function POST(req: Request) {
       executionEngine = engRaw === "PASEO_FULL_TOOL" || engRaw === "API_ONLY" ? engRaw : "AUTO";
       autoRun = body.auto_run !== false;
       useLiveLlm = body.use_live_llm !== false;
+      if (body.ai_provider) aiProvider = String(body.ai_provider);
+      if (body.ai_model) aiModel = String(body.ai_model);
+      if (body.reasoning_effort) reasoningEffort = String(body.reasoning_effort);
+      if (body.permission_mode) permissionMode = String(body.permission_mode);
       if (Array.isArray(body.attachments)) {
         attachments = body.attachments;
       }
@@ -82,6 +94,10 @@ export async function POST(req: Request) {
       execution_engine: executionEngine,
       auto_run: autoRun,
       use_live_llm: useLiveLlm,
+      ai_provider: aiProvider,
+      ai_model: aiModel,
+      reasoning_effort: reasoningEffort,
+      permission_mode: permissionMode,
     });
     return NextResponse.json({ ok: true, scope, ...res, meta: getCeoChatSummaryMeta(scope) });
   } catch (err: any) {

@@ -199,6 +199,7 @@ export function getCompletedDeliverablesOverview() {
       "CEO_CHAT_HISTORY.JSON",
       "CHAT_MODEL_PREFS.JSON",
       "SYSTEM_SETTINGS.JSON",
+      "NEXTAI_DAEMON_STATE.JSON",
       "RUNTIME_EXECUTION_JOBS.JSON",
       "RUNTIME_BASE_CONFIG.JSON",
       "ESCALATIONS_CHU_TICH.JSON",

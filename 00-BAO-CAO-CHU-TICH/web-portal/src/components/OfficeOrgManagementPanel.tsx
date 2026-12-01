@@ -181,7 +181,7 @@ export default function OfficeOrgManagementPanel({
   const [modelOptions, setModelOptions] = useState(DEFAULT_AI_MODEL_OPTIONS);
 
   useEffect(() => {
-    fetch("/api/providers", { cache: "no-store" })
+    fetch("/api/providers/live-models", { cache: "no-store" })
       .then((r) => r.json())
       .then((res) => {
         if (!res.ok || !Array.isArray(res.providers)) return;
@@ -192,11 +192,10 @@ export default function OfficeOrgManagementPanel({
             const key = `${p.id}|${m.id}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const eff = Array.isArray(m.effort_levels) && m.effort_levels.length > 0 ? ` (${m.effort_levels.join("/")})` : "";
             dynamicList.push({
               provider: p.id,
               model: m.id,
-              label: `${p.id.toUpperCase()} · ${m.id}${eff} — ${m.tier || ""}`,
+              label: `${p.id.toUpperCase()} · ${m.label || m.id} (${m.id})`,
             });
           }
         }

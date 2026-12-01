@@ -11,10 +11,12 @@ import {
   Palette,
   Play,
   RefreshCw,
+  RotateCcw,
   Server,
   Settings,
   ShieldCheck,
   Sparkles,
+  Square,
 } from "lucide-react";
 import BrowserAuthVaultPanel from "./BrowserAuthVaultPanel";
 
@@ -32,11 +34,13 @@ interface SystemSettingsPanelProps {
   onNavigatePath?: (href: string) => void;
 }
 
-const EFFORT_OPTIONS: Array<{ value: "low" | "medium" | "high" | "xhigh"; label: string }> = [
+const EFFORT_OPTIONS: Array<{ value: "low" | "medium" | "high" | "xhigh" | "max" | "ultra"; label: string }> = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
   { value: "xhigh", label: "XHigh" },
+  { value: "max", label: "Max" },
+  { value: "ultra", label: "Ultra" },
 ];
 
 export default function SystemSettingsPanel({ onNotify, onNavigatePath }: SystemSettingsPanelProps) {
@@ -46,24 +50,27 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
   const [settings, setSettings] = useState<any>(null);
   const [host, setHost] = useState<any>(null);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/settings", { cache: "no-store" });
-      const data = await res.json();
-      if (data.ok) {
-        setSettings(data.settings);
-        setHost(data.host);
+  const loadAll = useCallback(
+    async (forceRefresh = false) => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/settings${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store" });
+        const data = await res.json();
+        if (data.ok) {
+          setSettings(data.settings);
+          setHost(data.host);
+        }
+      } catch {
+        onNotify("Không thể tải cấu hình hệ thống.", true);
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      onNotify("Không thể tải cấu hình hệ thống.", true);
-    } finally {
-      setLoading(false);
-    }
-  }, [onNotify]);
+    },
+    [onNotify]
+  );
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
 
   async function savePatch(patch: Record<string, any>, silent = false) {
@@ -110,7 +117,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
     }
   }
 
-  async function runDaemonAction(action: "CHECK_DAEMON" | "START_DAEMON") {
+  async function runServerAction(action: "CHECK_DAEMON" | "START_DAEMON" | "STOP_DAEMON" | "RESTART_DAEMON" | "REFRESH_CLI_MODELS") {
     setBusy(true);
     try {
       const res = await fetch("/api/settings", {
@@ -121,7 +128,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
       const data = await res.json();
       if (data.host) setHost(data.host);
       if (data.settings) setSettings(data.settings);
-      onNotify(data.message || "Đã kiểm tra trạng thái Daemon.", !data.ok);
+      onNotify(data.message || "Đã cập nhật trạng thái máy chủ.", !data.ok);
     } finally {
       setBusy(false);
     }
@@ -129,7 +136,10 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
 
   const allProviders: any[] = host?.providers || [];
   const selectedProviderObj =
-    allProviders.find((p) => p.id === settings?.default_provider) || allProviders[0] || null;
+    allProviders.find((p) => p.id === settings?.default_provider) ||
+    allProviders.find((p) => (p.models || []).length > 0) ||
+    null;
+  const daemon = host?.daemon || { online: false, pid: null, port: 4789, uptime_sec: 0, active_jobs_count: 0, total_executed: 0, detail: "" };
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -139,21 +149,25 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <Settings size={20} color="#135638" />
             <div>
-              <h2 style={{ margin: 0, fontSize: "1.08rem" }}>Cài đặt Hệ thống &amp; Điều phối AI</h2>
+              <h2 style={{ margin: 0, fontSize: "1.08rem" }}>Cài đặt Hệ thống, NextAI Daemon &amp; CLI Models</h2>
               <div className="muted" style={{ fontSize: "0.8rem" }}>
-                Cấu hình linh hoạt theo chuẩn Paseo: Chung · Giao diện · Khung Chat · Host &amp; Daemon · Nhà cung cấp AI (Gemini 4 Neon · Codex · Claude) · Kho Tài khoản
+                Tự vận hành NextAI Local Daemon độc lập (cổng {daemon.port}) · Tự quét danh sách model thật từ các CLI đã cài trên máy ({host?.total_discovered_models ?? 0} models)
               </div>
             </div>
           </div>
           <div className="btn-row">
-            <button className="btn btn-secondary btn-sm" disabled={busy || loading} onClick={() => loadAll()}>
-              <RefreshCw size={13} /> Kiểm tra Live
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={busy || loading}
+              onClick={() => runServerAction("REFRESH_CLI_MODELS")}
+            >
+              <RefreshCw size={13} /> Quét lại Model từ CLI máy
             </button>
           </div>
         </div>
       </div>
 
-      {/* 2-COLUMN PASEO-STYLE SETTINGS SHELL */}
+      {/* 2-COLUMN SETTINGS SHELL */}
       <div className="settings-shell">
         <nav className="settings-nav" aria-label="Danh mục cài đặt">
           <div className="settings-nav-section">Ứng dụng (App)</div>
@@ -179,20 +193,20 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
             <MessageSquare size={15} /> Khung Chat &amp; Quyền AI
           </button>
 
-          <div className="settings-nav-section">Máy chủ &amp; AI (Host)</div>
+          <div className="settings-nav-section">Máy chủ &amp; CLI (Host)</div>
           <button
             type="button"
             className={`settings-nav-item ${section === "host_daemon" ? "is-active" : ""}`}
             onClick={() => setSection("host_daemon")}
           >
-            <Server size={15} /> Host &amp; Daemon
+            <Server size={15} /> Host &amp; NextAI Daemon
           </button>
           <button
             type="button"
             className={`settings-nav-item ${section === "providers" ? "is-active" : ""}`}
             onClick={() => setSection("providers")}
           >
-            <Cpu size={15} /> Nhà cung cấp AI (Providers)
+            <Cpu size={15} /> Nhà cung cấp AI (CLI Live)
           </button>
           <button
             type="button"
@@ -212,7 +226,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
 
         <div className="settings-content">
           {loading || !settings || !host ? (
-            <p className="muted">Đang quét cấu hình máy chủ và các nhà cung cấp AI...</p>
+            <p className="muted">Đang quét trực tiếp các AI CLI (`agy`, `codex`, `claude`, `ollama`) và kiểm tra NextAI Daemon...</p>
           ) : (
             <>
               {/* 1. GENERAL */}
@@ -335,8 +349,8 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
 
                   <div className="settings-row">
                     <div>
-                      <b>Nhà cung cấp &amp; Model mặc định</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Có thể đổi nhanh ngay trong từng khung chat CEO hoặc Giám đốc phòng</div>
+                      <b>Nhà cung cấp &amp; Model CLI mặc định</b>
+                      <div className="muted" style={{ fontSize: "0.78rem" }}>Danh sách model quét sống trực tiếp từ các CLI đã cài trên máy</div>
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <select
@@ -344,21 +358,23 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                         onChange={(e) => {
                           const pid = e.target.value;
                           const prov = allProviders.find((p) => p.id === pid);
-                          const firstModel = prov?.models?.[0]?.id || "gemini-4-neon";
+                          const firstModel = prov?.models?.[0]?.id || "gemini-4-neon-xhigh";
                           savePatch({ default_provider: pid, default_model: firstModel });
                         }}
-                        style={{ width: 175 }}
+                        style={{ width: 190 }}
                       >
-                        {allProviders.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
+                        {allProviders
+                          .filter((p) => (p.models || []).length > 0)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
                       </select>
                       <select
                         value={settings.default_model}
                         onChange={(e) => savePatch({ default_model: e.target.value })}
-                        style={{ width: 200 }}
+                        style={{ width: 230 }}
                       >
                         {(selectedProviderObj?.models || []).map((m: any) => (
                           <option key={m.id} value={m.id}>
@@ -372,9 +388,9 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                   <div className="settings-row">
                     <div>
                       <b>Mức suy luận mặc định (Reasoning Effort)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Áp dụng cho Gemini 4 Neon, GPT-5.4, GPT-5 Codex</div>
+                      <div className="muted" style={{ fontSize: "0.78rem" }}>Áp dụng cho các model hỗ trợ đa mức effort (Codex GPT-6.2/6.1/6 · Claude · Antigravity)</div>
                     </div>
-                    <div style={{ display: "flex", gap: 6 }}>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {EFFORT_OPTIONS.map((opt) => (
                         <button
                           key={opt.value}
@@ -406,32 +422,41 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                 </div>
               )}
 
-              {/* 4. HOST & DAEMON */}
+              {/* 4. HOST & INDEPENDENT NEXTAI LOCAL DAEMON */}
               {section === "host_daemon" && (
                 <div style={{ display: "grid", gap: 16 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
                     <div>
-                      <h3 style={{ margin: 0 }}>Host &amp; Paseo Daemon</h3>
+                      <h3 style={{ margin: 0 }}>Host &amp; NextAI Local Daemon Độc Lập</h3>
                       <div className="muted" style={{ fontSize: "0.8rem" }}>
-                        Máy chủ hiện tại: <code>{host.hostname}</code> · {host.platform} · Node {host.node_version}
+                        Máy chủ: <code>{host.hostname}</code> · {host.platform} · Node {host.node_version}
                       </div>
                     </div>
                     <div className="btn-row">
-                      <span className={`pill ${host.paseo_daemon_online ? "pill-ok" : "pill-warn"}`}>
-                        Paseo Daemon: {host.paseo_daemon_online ? "ONLINE" : "OFFLINE"}
+                      <span className={`pill ${daemon.online ? "pill-ok" : "pill-warn"}`}>
+                        NextAI Daemon: {daemon.online ? `ONLINE (PID ${daemon.pid})` : "OFFLINE"}
                       </span>
-                      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => runDaemonAction("CHECK_DAEMON")}>
+                      {!daemon.online ? (
+                        <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => runServerAction("START_DAEMON")}>
+                          <Play size={13} /> Bật NextAI Daemon
+                        </button>
+                      ) : (
+                        <>
+                          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => runServerAction("RESTART_DAEMON")}>
+                            <RotateCcw size={13} /> Khởi động lại
+                          </button>
+                          <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => runServerAction("STOP_DAEMON")}>
+                            <Square size={12} /> Tắt Daemon
+                          </button>
+                        </>
+                      )}
+                      <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => runServerAction("CHECK_DAEMON")}>
                         <RefreshCw size={13} /> Kiểm tra lại
                       </button>
-                      {!host.paseo_daemon_online && host.paseo_cli_installed && (
-                        <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => runDaemonAction("START_DAEMON")}>
-                          <Play size={13} /> Bật Paseo Daemon
-                        </button>
-                      )}
                     </div>
                   </div>
 
-                  {/* CLEAR ANSWER: DO YOU NEED A DAEMON? */}
+                  {/* INDEPENDENT DAEMON STATUS CARD */}
                   <div
                     style={{
                       background: "#ffffff",
@@ -448,30 +473,45 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                     <div style={{ fontSize: "0.84rem", color: "#09090b", whiteSpace: "pre-line", lineHeight: 1.55 }}>
                       {host.daemon_answer_summary}
                     </div>
-                    <div className="muted" style={{ fontSize: "0.78rem" }}>
-                      Chi tiết đo thật ({host.probed_at}): {host.paseo_daemon_detail}
+                    <div className="kv-list" style={{ marginTop: 4 }}>
+                      <div className="kv-row">
+                        <span className="kv-label">Endpoint Daemon riêng</span>
+                        <span className="kv-value"><code>{daemon.url}</code></span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-label">Script vận hành</span>
+                        <span className="kv-value"><code style={{ fontSize: "0.75rem" }}>{daemon.script_path}</code></span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-label">Trạng thái thực thi</span>
+                        <span className="kv-value">
+                          {daemon.online
+                            ? `Uptime ${daemon.uptime_sec}s · Đang chạy ${daemon.active_jobs_count} job · Tổng ${daemon.total_executed} lượt CLI`
+                            : "Đang tắt (Web Portal tự chạy thẳng CLI máy nếu cần)"}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
                   {/* EXECUTION ENGINE MODE SELECTOR */}
                   <div style={{ display: "grid", gap: 8 }}>
-                    <b style={{ fontSize: "0.88rem" }}>Chọn chế độ động cơ chạy AI Agent</b>
+                    <b style={{ fontSize: "0.88rem" }}>Chế độ thực thi AI CLI</b>
                     <div className="org-grid-3">
                       {[
                         {
                           value: "AUTO",
                           title: "Tự động (AUTO — Khuyến nghị)",
-                          desc: "Nếu Paseo Daemon ONLINE thì dùng Full-Tool; nếu tắt thì tự chạy trực tiếp qua Web Portal & API Key, không gián đoạn.",
+                          desc: "Ưu tiên chạy qua NextAI Local Daemon nếu đang bật; nếu Daemon tắt sẽ tự gọi thẳng CLI máy (`agy` / `codex` / `claude`).",
                         },
                         {
-                          value: "DIRECT_WEB_NO_DAEMON",
-                          title: "Web Trực tiếp (Không cần Daemon)",
-                          desc: "Toàn bộ Chat, Báo cáo, CostBase, Playwright chạy thẳng trong Next.js + API Key. Nhẹ, không cần bật Daemon nền.",
+                          value: "NEXTAI_DAEMON",
+                          title: "Chạy qua NextAI Daemon độc lập",
+                          desc: "Toàn bộ tác vụ điều phối chạy bền vững qua NextAI Daemon nội bộ (cổng 4789), không phụ thuộc bất kỳ phần mềm ngoài nào.",
                         },
                         {
-                          value: "PASEO_DAEMON_FULL_TOOL",
-                          title: "Paseo Daemon Full-Tool (Cần Daemon)",
-                          desc: "Ép chạy phiên Agent nền bền vững qua Paseo Daemon để thao tác máy chủ dài hạn & kết nối điện thoại từ xa.",
+                          value: "DIRECT_CLI_API",
+                          title: "Gọi CLI / API trực tiếp",
+                          desc: "Gọi thẳng lệnh CLI cục bộ (`agy`, `codex`, `claude`) và API từ tiến trình Web Portal mà không cần chạy tiến trình nền.",
                         },
                       ].map((opt) => {
                         const active = settings.execution_engine_mode === opt.value;
@@ -504,25 +544,35 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                 </div>
               )}
 
-              {/* 5. PROVIDERS (MATCHING PASEO SCREENSHOT 3) */}
+              {/* 5. PROVIDERS — 100% AUTO-DISCOVERED FROM LOCAL CLIs */}
               {section === "providers" && (
                 <div style={{ display: "grid", gap: 14 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                     <div>
-                      <h3 style={{ margin: 0 }}>Nhà cung cấp AI &amp; Model Mới Nhất (Providers)</h3>
+                      <h3 style={{ margin: 0 }}>Nhà cung cấp AI &amp; Model Quét Tự Động Từ CLI Máy ({host.total_discovered_models} models)</h3>
                       <div className="muted" style={{ fontSize: "0.8rem" }}>
-                        Bật/tắt các hãng AI được phép dùng trong khung Chat và điều phối phòng ban — đầy đủ Gemini 4 Neon (low/medium/high/xhigh), GPT-5.4, Claude 4.6.
+                        Đọc trực tiếp từ CLI đã cài trên máy (`agy models`, `~/.codex/models_cache.json`, `claude`, `ollama list`) — cập nhật lần cuối: {host.probed_at}
                       </div>
                     </div>
-                    {onNavigatePath && (
+                    <div className="btn-row">
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onNavigatePath("/ai-keys-canh-bao-su-co")}
+                        className="btn btn-primary btn-sm"
+                        disabled={busy}
+                        onClick={() => runServerAction("REFRESH_CLI_MODELS")}
                       >
-                        <KeyRound size={13} /> Quản lý API Keys &amp; OAuth
+                        <RefreshCw size={13} /> Quét lại CLI máy
                       </button>
-                    )}
+                      {onNavigatePath && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onNavigatePath("/ai-keys-canh-bao-su-co")}
+                        >
+                          <KeyRound size={13} /> API Keys &amp; OAuth
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div style={{ display: "grid", gap: 10 }}>
@@ -546,7 +596,9 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                                 {prov.status_label}
                               </span>
                             </div>
-                            <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>{prov.subtitle}</div>
+                            <div className="muted" style={{ fontSize: "0.77rem", marginTop: 2 }}>
+                              {prov.discovery_source} {prov.cli_path ? `· ${prov.cli_path}` : ""}
+                            </div>
                           </div>
                           <button
                             type="button"
@@ -559,45 +611,48 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                           />
                         </div>
 
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                          {(prov.models || []).map((m: any) => {
-                            const isDefault = settings.default_provider === prov.id && settings.default_model === m.id;
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                onClick={() =>
-                                  savePatch({
-                                    default_provider: prov.id,
-                                    default_model: m.id,
-                                    enabled_providers: { ...settings.enabled_providers, [prov.id]: true },
-                                  })
-                                }
-                                style={{
-                                  border: isDefault ? "1.5px solid #135638" : "1px solid #e2e8f0",
-                                  background: "#ffffff",
-                                  color: isDefault ? "#135638" : "#334155",
-                                  borderRadius: 8,
-                                  padding: "4px 9px",
-                                  fontSize: "0.75rem",
-                                  fontWeight: isDefault ? 700 : 500,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 5,
-                                }}
-                              >
-                                {isDefault && <Sparkles size={11} />}
-                                {m.label}
-                                {Array.isArray(m.effort_levels) && m.effort_levels.length > 0 && (
-                                  <span style={{ fontSize: "0.68rem", color: "#64748b" }}>
-                                    ({m.effort_levels.join("/")})
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {(prov.models || []).length > 0 ? (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {(prov.models || []).map((m: any) => {
+                              const isDefault = settings.default_provider === prov.id && settings.default_model === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() =>
+                                    savePatch({
+                                      default_provider: prov.id,
+                                      default_model: m.id,
+                                      default_effort: m.effort || settings.default_effort,
+                                      enabled_providers: { ...settings.enabled_providers, [prov.id]: true },
+                                    })
+                                  }
+                                  style={{
+                                    border: isDefault ? "1.5px solid #135638" : "1px solid #e2e8f0",
+                                    background: "#ffffff",
+                                    color: isDefault ? "#135638" : "#334155",
+                                    borderRadius: 8,
+                                    padding: "5px 10px",
+                                    fontSize: "0.76rem",
+                                    fontWeight: isDefault ? 700 : 500,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                  }}
+                                >
+                                  {isDefault && <Sparkles size={11} />}
+                                  <span>{m.label}</span>
+                                  <code style={{ fontSize: "0.69rem", color: "#64748b" }}>{m.id}</code>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="muted" style={{ fontSize: "0.76rem" }}>
+                            {prov.auth_detail || "Chưa phát hiện model cục bộ từ CLI này."}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -635,9 +690,11 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                       </span>
                     </div>
                     <div className="kv-row">
-                      <span className="kv-label">Paseo CLI</span>
+                      <span className="kv-label">NextAI Local Daemon</span>
                       <span className="kv-value">
-                        {host.paseo_cli_installed ? <code>{host.paseo_cli_version}</code> : "Chưa cài"}
+                        <span className={`pill ${daemon.online ? "pill-ok" : "pill-warn"}`}>
+                          {daemon.online ? `ONLINE · PID ${daemon.pid} · ${daemon.url}` : "OFFLINE (chạy trực tiếp CLI)"}
+                        </span>
                       </span>
                     </div>
                   </div>

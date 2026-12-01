@@ -34,6 +34,7 @@ import {
 } from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
 import { getChairmanExecutiveReportsHub } from "./chairman-reports-service";
+import { executeViaSelectedCli } from "./nextai-daemon-service";
 
 export interface CeoChatAttachment {
   id: string;
@@ -1362,6 +1363,7 @@ async function tryGeminiMultimodalExecutiveChat(params: {
   operable: Array<{ id: string; code: string; name: string }>;
   mode: "DISPATCH" | "CHAT_ONLY";
   speaker: ExecutiveSpeakerInfo;
+  model?: string;
 }): Promise<CeoDecomposedPlan | null> {
   const apiKey = readEnvLocalKey("GEMINI_API_KEY") || readEnvLocalKey("GOOGLE_API_KEY");
   if (!apiKey) return null;
@@ -1394,7 +1396,7 @@ async function tryGeminiMultimodalExecutiveChat(params: {
   }
 
   try {
-    const model = "gemini-2.5-flash";
+    const model = params.model && /^gemini-/i.test(params.model) ? params.model : "gemini-2.5-flash";
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
@@ -1410,26 +1412,44 @@ async function tryGeminiMultimodalExecutiveChat(params: {
     if (!res.ok) return null;
     const data: any = await res.json();
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    return parseLlmJsonPlan(rawText, params.userText, params.operable, params.mode, params.speaker, `google/${model} (LIVE)`);
+    return parseLlmJsonPlan(rawText, params.userText, params.operable, params.mode, params.speaker, `google_api/${model} (LIVE API)`);
   } catch {
     return null;
   }
 }
 
-/**
- * LIVE OAuth Codex CLI Executive Brain — Windows-safe (spawn + stdin + -o tempFile + -i image support!).
- */
-async function tryCodexCliExecutiveChat(params: {
+function resolveAgyExactSlug(rawModel: string, effort: string): string {
+  const m = (rawModel || "gemini-4-neon-xhigh").trim();
+  const safeEffort = ["low", "medium", "high", "xhigh"].includes((effort || "").toLowerCase())
+    ? effort.toLowerCase()
+    : "xhigh";
+  // Already has an effort suffix or is an orchestrator slug
+  if (/-(low|medium|high|xhigh)$/i.test(m) || /^gemini-pro-orchestrator/i.test(m)) {
+    return m;
+  }
+  if (/^gemini-4-(neon|hydrogen)$/i.test(m)) {
+    return `${m.toLowerCase()}-${safeEffort}`;
+  }
+  if (/^gemini-4-carbon$/i.test(m)) {
+    const carbonEff = safeEffort === "xhigh" ? "high" : safeEffort;
+    return `gemini-4-carbon-${carbonEff}`;
+  }
+  if (/^claude-(opus|sonnet)-5-5$/i.test(m)) {
+    const clEff = safeEffort === "xhigh" ? "high" : safeEffort;
+    return `${m.toLowerCase()}-${clEff}`;
+  }
+  if (/^gemini-4-argon$/i.test(m)) {
+    return "gemini-pro-orchestrator-argon";
+  }
+  return "gemini-4-neon-xhigh";
+}
+
+function buildCliPromptWithAttachments(params: {
   systemPrompt: string;
   userText: string;
   attachments: CeoChatAttachment[];
-  operable: Array<{ id: string; code: string; name: string }>;
-  mode: "DISPATCH" | "CHAT_ONLY";
-  speaker: ExecutiveSpeakerInfo;
-}): Promise<CeoDecomposedPlan | null> {
+}): { fullPrompt: string; imagePaths: string[] } {
   const root = getGroupRoot();
-  const tmpOut = path.join(os.tmpdir(), `ceo_chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
-
   const attTextParts: string[] = [];
   for (const att of params.attachments.filter((a) => !a.is_image && a.size_bytes <= 150 * 1024).slice(0, 2)) {
     const ext = path.extname(att.filename).toLowerCase();
@@ -1439,94 +1459,142 @@ async function tryCodexCliExecutiveChat(params: {
       } catch {}
     }
   }
-
-  const fullStdin = [
+  const imagePaths: string[] = [];
+  for (const att of params.attachments.filter((a) => a.is_image).slice(0, 3)) {
+    const abs = path.join(root, att.relative_path);
+    if (fs.existsSync(abs)) {
+      imagePaths.push(abs);
+      attTextParts.push(`[Ảnh đính kèm của Chủ tịch: ${att.filename} — đường dẫn: ${abs}]`);
+    }
+  }
+  const fullPrompt = [
     params.systemPrompt,
     attTextParts.join("\n\n"),
     `TIN NHẮN MỚI CỦA CHỦ TỊCH:\n${params.userText || "(Chủ tịch vừa gửi ảnh/tệp đính kèm)"}`,
   ]
     .filter(Boolean)
     .join("\n\n");
+  return { fullPrompt, imagePaths };
+}
 
-  const imgArgs: string[] = [];
-  for (const att of params.attachments.filter((a) => a.is_image).slice(0, 3)) {
-    const abs = path.join(root, att.relative_path);
-    if (fs.existsSync(abs)) {
-      imgArgs.push("-i", abs);
-    }
-  }
+/**
+ * STRICT Selected-Model Executive Brain:
+ * Runs ONLY the provider & model chosen by the Chairman via our NextAI Local Daemon or direct local CLI (`agy` / `codex` / `claude`).
+ * NEVER silently swaps Gemini 4 Neon to OpenAI Codex!
+ */
+async function executeSelectedExecutiveModel(params: {
+  pref: ChatModelRuntimeOverride;
+  systemPrompt: string;
+  userText: string;
+  attachments: CeoChatAttachment[];
+  operable: Array<{ id: string; code: string; name: string }>;
+  mode: "DISPATCH" | "CHAT_ONLY";
+  speaker: ExecutiveSpeakerInfo;
+}): Promise<{ plan: CeoDecomposedPlan | null; errorNote?: string }> {
+  const root = getGroupRoot();
+  const prov = (params.pref.ai_provider || "antigravity").toLowerCase();
+  const rawModel = (params.pref.ai_model || "gemini-4-neon-xhigh").trim();
+  const effort = (params.pref.reasoning_effort || "xhigh").toLowerCase();
+  const perm = params.pref.permission_mode || "full-access";
+  const { fullPrompt, imagePaths } = buildCliPromptWithAttachments(params);
 
-  const pyCmd = process.platform === "win32" ? "python" : "python3";
-  const pyLauncher = `
-import shutil, subprocess, sys, tempfile
-codex = shutil.which("codex.cmd") or shutil.which("codex.exe") or shutil.which("codex")
-if not codex:
-    sys.exit(2)
-prompt = sys.stdin.read()
-out_file = sys.argv[1]
-extra = sys.argv[2:]
-cmd = [codex, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_reasoning_effort="low"', "-o", out_file] + extra + ["-"]
-p = subprocess.run(cmd, cwd=tempfile.gettempdir(), input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=60)
-sys.exit(p.returncode)
-`;
+  // 1. ANTIGRAVITY (`agy` CLI) — Gemini 4 Neon/Carbon/Hydrogen, Orchestrator, Claude 5.5 on Antigravity
+  const isAntigravityRoute =
+    prov === "antigravity" ||
+    /^(gemini-4-|gemini-pro-orchestrator|claude-opus-5-5|claude-sonnet-5-5)/i.test(rawModel) ||
+    (prov === "google" && !readEnvLocalKey("GEMINI_API_KEY"));
 
-  try {
-    const exitCode = await new Promise<number>((resolve) => {
-      const child = spawn(pyCmd, ["-c", pyLauncher, tmpOut, ...imgArgs], {
-        cwd: os.tmpdir(),
-        shell: false,
-        windowsHide: true,
-      });
-      let done = false;
-      const timer = setTimeout(() => {
-        if (!done) {
-          done = true;
-          try {
-            child.kill("SIGKILL");
-          } catch {}
-          resolve(124);
-        }
-      }, 65000);
-      child.on("error", () => {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          resolve(1);
-        }
-      });
-      child.on("close", (code) => {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          resolve(code ?? 1);
-        }
-      });
-      try {
-        child.stdin?.write(fullStdin, "utf-8");
-        child.stdin?.end();
-      } catch {}
+  if (isAntigravityRoute) {
+    const exactSlug = resolveAgyExactSlug(rawModel, effort);
+    const execRes = await executeViaSelectedCli({
+      cli_tool: "agy",
+      model: exactSlug,
+      effort,
+      permission_mode: perm,
+      prompt: fullPrompt,
+      images: imagePaths,
+      cwd: root,
+      timeout_ms: 90000,
+      prefer_daemon: true,
     });
-
-    if (exitCode === 0 && fs.existsSync(tmpOut)) {
-      const replyRaw = fs.readFileSync(tmpOut, "utf-8").trim();
-      try {
-        fs.unlinkSync(tmpOut);
-      } catch {}
-      return parseLlmJsonPlan(
-        replyRaw,
+    if (execRes.ok && execRes.text) {
+      const parsed = parseLlmJsonPlan(
+        execRes.text,
         params.userText,
         params.operable,
         params.mode,
         params.speaker,
-        "openai/codex-oauth (LIVE)"
+        execRes.engine
       );
+      if (parsed) return { plan: parsed };
     }
-  } catch {}
+    return { plan: null, errorNote: `agy/${exactSlug}: ${execRes.error || "không nhận được phản hồi"}` };
+  }
 
-  try {
-    if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
-  } catch {}
-  return null;
+  // 2. GOOGLE GEMINI REST API (explicit google_api or google + API key with gemini-2.5/3.*)
+  if (prov === "google_api" || prov === "google") {
+    const apiPlan = await tryGeminiMultimodalExecutiveChat({
+      ...params,
+      model: rawModel,
+    });
+    if (apiPlan) return { plan: apiPlan };
+    return { plan: null, errorNote: `google_api/${rawModel}: thiếu GEMINI_API_KEY hoặc lỗi API` };
+  }
+
+  // 3. OPENAI CODEX CLI (`codex exec -m <model> -c model_reasoning_effort="<effort>"`)
+  if (prov === "codex" || prov === "openai" || /^(gpt-|o3|o4|codex)/i.test(rawModel)) {
+    const execRes = await executeViaSelectedCli({
+      cli_tool: "codex",
+      model: rawModel,
+      effort,
+      permission_mode: perm,
+      prompt: fullPrompt,
+      images: imagePaths,
+      cwd: root,
+      timeout_ms: 90000,
+      prefer_daemon: true,
+    });
+    if (execRes.ok && execRes.text) {
+      const parsed = parseLlmJsonPlan(
+        execRes.text,
+        params.userText,
+        params.operable,
+        params.mode,
+        params.speaker,
+        execRes.engine
+      );
+      if (parsed) return { plan: parsed };
+    }
+    return { plan: null, errorNote: `codex/${rawModel}: ${execRes.error || "không nhận được phản hồi"}` };
+  }
+
+  // 4. CLAUDE CODE CLI (`claude -p --model <model>`)
+  if (prov === "claude" || prov === "anthropic" || /^claude-/i.test(rawModel)) {
+    const execRes = await executeViaSelectedCli({
+      cli_tool: "claude",
+      model: rawModel,
+      effort,
+      permission_mode: perm,
+      prompt: fullPrompt,
+      cwd: root,
+      timeout_ms: 90000,
+      prefer_daemon: true,
+    });
+    if (execRes.ok && execRes.text) {
+      const parsed = parseLlmJsonPlan(
+        execRes.text,
+        params.userText,
+        params.operable,
+        params.mode,
+        params.speaker,
+        execRes.engine
+      );
+      if (parsed) return { plan: parsed };
+    }
+    return { plan: null, errorNote: `claude/${rawModel}: ${execRes.error || "cần đăng nhập/API key hợp lệ cho claude CLI"}` };
+  }
+
+  return { plan: null, errorNote: `Provider ${prov}/${rawModel} chưa được cài CLI trên máy.` };
 }
 
 export async function sendChairmanMessageToCeo(input: {
@@ -1537,6 +1605,10 @@ export async function sendChairmanMessageToCeo(input: {
   execution_engine?: "AUTO" | "PASEO_FULL_TOOL" | "API_ONLY";
   auto_run?: boolean;
   use_live_llm?: boolean;
+  ai_provider?: string;
+  ai_model?: string;
+  reasoning_effort?: string;
+  permission_mode?: string;
 }): Promise<{
   chairman_message: CeoChatMessage;
   ceo_message: CeoChatMessage;
@@ -1558,6 +1630,17 @@ export async function sendChairmanMessageToCeo(input: {
   const departments: Array<{ id: string; code: string; name: string }> = cfg.departments_registry || [];
   const speaker = resolveExecutiveSpeaker(normScope);
   const store = getCeoChatHistory(normScope);
+
+  // Sync any inline model/permission override sent directly with the message
+  const activePref =
+    input.ai_provider || input.ai_model || input.reasoning_effort || input.permission_mode
+      ? updateChatScopeModelPref(normScope, {
+          ai_provider: input.ai_provider,
+          ai_model: input.ai_model,
+          reasoning_effort: input.reasoning_effort as any,
+          permission_mode: input.permission_mode as any,
+        })
+      : getChatScopeModelPref(normScope);
 
   // Build recent multi-turn conversation memory (last 8 messages, compact)
   const recentHistoryText = store.messages
@@ -1602,10 +1685,12 @@ export async function sendChairmanMessageToCeo(input: {
     scope: normScope,
   });
 
-  // 1. LIVE Executive Brain: Gemini API (if key set) -> Codex CLI OAuth LIVE (stdin + -o + -i images) -> Smart Live-Data Grounded Fallback
+  // 1. STRICT LIVE Executive Brain: ALWAYS calls the exact selected provider/model CLI (`agy` / `codex` / `claude`)!
   let plan: CeoDecomposedPlan | null = null;
+  let cliErrorNote = "";
   if (input.use_live_llm !== false) {
-    plan = await tryGeminiMultimodalExecutiveChat({
+    const execResult = await executeSelectedExecutiveModel({
+      pref: activePref,
       systemPrompt,
       userText: text,
       attachments,
@@ -1613,22 +1698,21 @@ export async function sendChairmanMessageToCeo(input: {
       mode,
       speaker,
     });
-    if (!plan) {
-      plan = await tryCodexCliExecutiveChat({
-        systemPrompt,
-        userText: text,
-        attachments,
-        operable,
-        mode,
-        speaker,
-      });
-    }
+    plan = execResult.plan;
+    cliErrorNote = execResult.errorNote || "";
   }
 
   const fallbackPlan = buildSmartGroundedFallbackPlan(text, attachments, departments, mode, normScope, speaker, liveBrief);
-  if (!plan) {
-    plan = fallbackPlan;
-  } else if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length === 0) {
+  const resolvedPlan: CeoDecomposedPlan = plan
+    ? plan
+    : {
+        ...fallbackPlan,
+        brain_used: cliErrorNote
+          ? `${activePref.ai_provider}/${activePref.ai_model} (Fallback — ${cliErrorNote.slice(0, 70)})`
+          : fallbackPlan.brain_used,
+      };
+  plan = resolvedPlan;
+  if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length === 0) {
     plan.departments = fallbackPlan.departments;
   }
 
@@ -1787,7 +1871,7 @@ export async function sendChairmanMessageToCeo(input: {
 export interface ChatModelRuntimeOverride {
   ai_provider: string;
   ai_model: string;
-  reasoning_effort: "low" | "medium" | "high" | "xhigh";
+  reasoning_effort: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   permission_mode: "full-access" | "standard" | "read-only";
   updated_at: string;
 }
@@ -1808,8 +1892,8 @@ export function getChatScopeModelPref(scope = "chu-tich"): ChatModelRuntimeOverr
   );
   if (normScope === "chu-tich") {
     return {
-      ai_provider: reg?.ceo_dispatch_policy?.ceo_master_provider || "google",
-      ai_model: reg?.ceo_dispatch_policy?.ceo_master_model || "gemini-4-neon",
+      ai_provider: reg?.ceo_dispatch_policy?.ceo_master_provider || "antigravity",
+      ai_model: reg?.ceo_dispatch_policy?.ceo_master_model || "gemini-4-neon-xhigh",
       reasoning_effort: "xhigh",
       permission_mode: "full-access",
       updated_at: "",
@@ -1819,8 +1903,8 @@ export function getChatScopeModelPref(scope = "chu-tich"): ChatModelRuntimeOverr
   const dept = (cfg.departments_registry || []).find((d: any) => d.id === normScope);
   const manifest = dept ? readJsonSafe<any>(path.join(getGroupRoot(), dept.path, "department.manifest.json"), {}) : {};
   return {
-    ai_provider: manifest?.orchestrator?.provider || "google",
-    ai_model: manifest?.orchestrator?.model || "gemini-4-neon",
+    ai_provider: manifest?.orchestrator?.provider || "antigravity",
+    ai_model: manifest?.orchestrator?.model || "gemini-4-neon-high",
     reasoning_effort: "high",
     permission_mode: "full-access",
     updated_at: "",
@@ -1834,13 +1918,14 @@ export function updateChatScopeModelPref(
   const normScope = normalizeChatScope(scope);
   const prefs = readJsonSafe<Record<string, ChatModelRuntimeOverride>>(getChatModelPrefsPath(), {});
   const cur = getChatScopeModelPref(normScope);
+  const validEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
   const next: ChatModelRuntimeOverride = {
-    ai_provider: (patch.ai_provider || cur.ai_provider || "google").trim(),
-    ai_model: (patch.ai_model || cur.ai_model || "gemini-4-neon").trim(),
+    ai_provider: (patch.ai_provider || cur.ai_provider || "antigravity").trim(),
+    ai_model: (patch.ai_model || cur.ai_model || "gemini-4-neon-xhigh").trim(),
     reasoning_effort:
-      patch.reasoning_effort && ["low", "medium", "high", "xhigh"].includes(patch.reasoning_effort)
+      patch.reasoning_effort && validEfforts.includes(patch.reasoning_effort)
         ? patch.reasoning_effort
-        : cur.reasoning_effort || "high",
+        : cur.reasoning_effort || "xhigh",
     permission_mode:
       patch.permission_mode && ["full-access", "standard", "read-only"].includes(patch.permission_mode)
         ? patch.permission_mode
