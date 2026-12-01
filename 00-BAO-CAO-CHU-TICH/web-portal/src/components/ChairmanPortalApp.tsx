@@ -61,6 +61,7 @@ import ResourcesPanel from "./ResourcesPanel";
 import DeliverablesPanel from "./DeliverablesPanel";
 import BusinessDataPanel from "./BusinessDataPanel";
 import ChairmanReportsPanel from "./ChairmanReportsPanel";
+import CeoChatCommandBox from "./CeoChatCommandBox";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -1216,6 +1217,13 @@ export default function ChairmanPortalApp({
         {/* TAB 1: OVERVIEW (EXECUTIVE CHAIRMAN VIEW) */}
         {tab === "overview" && (
           <>
+            {/* KHUNG CHAT ĐA PHƯƠNG THỨC (ẢNH/FILE) TRỰC TIẾP VỚI CEO -> PHÂN RÃ PHÒNG BAN */}
+            <CeoChatCommandBox
+              onNavigatePath={navigatePath}
+              onNotify={notify}
+              onDataChanged={loadAll}
+            />
+
             <div className="metric-grid">
               <div className="metric-card">
                 <div className="metric-label">Nhân sự đang làm việc</div>
