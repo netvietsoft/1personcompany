@@ -42,24 +42,154 @@ function fmtBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderInlineMd(text: string): React.ReactNode {
+  const parts = (text || "").split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return <code key={i}>{part.slice(1, -1)}</code>;
+    }
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  });
+}
+
+function isMdTableSep(line: string): boolean {
+  const t = line.trim();
+  return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(t);
+}
+
+function splitMdRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+}
+
 function renderFormattedText(text: string) {
-  const lines = (text || "").split("\n");
-  return lines.map((line, idx) => {
-    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-    return (
-      <div key={idx} style={{ minHeight: line.trim() ? undefined : 6 }}>
-        {parts.map((part, i) => {
-          if (part.startsWith("**") && part.endsWith("**")) {
-            return <strong key={i}>{part.slice(2, -2)}</strong>;
-          }
-          if (part.startsWith("`") && part.endsWith("`")) {
-            return <code key={i}>{part.slice(1, -1)}</code>;
-          }
-          return <React.Fragment key={i}>{part}</React.Fragment>;
-        })}
+  const lines = (text || "").split(/\r?\n/);
+  const nodes: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!trimmed) {
+      nodes.push(<div key={`sp-${i}`} style={{ height: 7 }} />);
+      i++;
+      continue;
+    }
+
+    // Markdown table
+    if (trimmed.includes("|") && i + 1 < lines.length && isMdTableSep(lines[i + 1])) {
+      const headers = splitMdRow(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes("|") && !lines[i].trim().startsWith("#")) {
+        rows.push(splitMdRow(lines[i]));
+        i++;
+      }
+      nodes.push(
+        <div key={`tbl-${i}`} style={{ overflowX: "auto", margin: "10px 0" }}>
+          <table className="data-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.92rem" }}>
+            <thead>
+              <tr>
+                {headers.map((h, hi) => (
+                  <th
+                    key={hi}
+                    style={{
+                      textAlign: "left",
+                      padding: "7px 10px",
+                      background: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                      fontWeight: 700,
+                      color: "#09090b",
+                    }}
+                  >
+                    {renderInlineMd(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr key={ri}>
+                  {headers.map((_, ci) => (
+                    <td
+                      key={ci}
+                      style={{
+                        padding: "6px 10px",
+                        border: "1px solid #e2e8f0",
+                        color: "#09090b",
+                        verticalAlign: "top",
+                      }}
+                    >
+                      {renderInlineMd(row[ci] || "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // Headings
+    const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (hMatch) {
+      nodes.push(
+        <div
+          key={`h-${i}`}
+          style={{
+            fontWeight: 700,
+            fontSize: hMatch[1].length <= 2 ? "1.02rem" : "0.97rem",
+            color: "#09090b",
+            marginTop: 10,
+            marginBottom: 4,
+          }}
+        >
+          {renderInlineMd(hMatch[2])}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^---+$/.test(trimmed)) {
+      nodes.push(<hr key={`hr-${i}`} style={{ border: "none", borderTop: "1px solid #e2e8f0", margin: "8px 0" }} />);
+      i++;
+      continue;
+    }
+
+    // Bullet item
+    const bMatch = trimmed.match(/^[-•*]\s+(.+)$/);
+    if (bMatch) {
+      nodes.push(
+        <div key={`b-${i}`} style={{ display: "flex", gap: 7, paddingLeft: 4, margin: "2px 0" }}>
+          <span style={{ color: "#135638", fontWeight: 700 }}>•</span>
+          <span style={{ flex: 1 }}>{renderInlineMd(bMatch[1])}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    nodes.push(
+      <div key={`p-${i}`} style={{ margin: "2px 0" }}>
+        {renderInlineMd(raw)}
       </div>
     );
-  });
+    i++;
+  }
+
+  return nodes;
 }
 
 export default function CeoChatCommandBox({

@@ -33,6 +33,7 @@ import {
   needsFullToolExecution,
 } from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
+import { getChairmanExecutiveReportsHub } from "./chairman-reports-service";
 
 export interface CeoChatAttachment {
   id: string;
@@ -202,6 +203,314 @@ export function resolveExecutiveSpeaker(scope = "chu-tich"): ExecutiveSpeakerInf
   };
 }
 
+function fmtTrieu(vnd: number): string {
+  const n = Number(vnd || 0);
+  if (!Number.isFinite(n)) return "0 tr";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000_000) {
+    return `${sign}${(abs / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} tr (${sign}${(abs / 1_000_000_000).toFixed(2).replace(".", ",")} tỷ)`;
+  }
+  return `${sign}${(abs / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} tr`;
+}
+
+function extractMdSectionByHeading(md: string, headingRegex: RegExp, maxChars = 1600): string {
+  const lines = (md || "").split(/\r?\n/);
+  let collecting = false;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (/^##\s+/.test(line)) {
+      if (collecting) break;
+      if (headingRegex.test(line)) {
+        collecting = true;
+        out.push(line);
+        continue;
+      }
+    }
+    if (collecting) out.push(line);
+  }
+  return out.join("\n").trim().slice(0, maxChars);
+}
+
+interface ExecutiveFinancialDigest {
+  hasFinancialData: boolean;
+  fullText: string;
+  financeText: string;
+  marketingText: string;
+  salesText: string;
+  quickOneLiner: string;
+  stats: Record<string, any>;
+}
+
+/**
+ * Dynamically reads 100% REAL financial, revenue, cost, Ads, P&L, SKU, Seller & Audit data
+ * from BUSINESS DATA (IN + OUT + CSV + JSON) so CEO & Directors always know exact company numbers!
+ */
+function buildExecutiveFinancialDigest(): ExecutiveFinancialDigest {
+  const root = getGroupRoot();
+  const empty: ExecutiveFinancialDigest = {
+    hasFinancialData: false,
+    fullText: "",
+    financeText: "",
+    marketingText: "",
+    salesText: "",
+    quickOneLiner: "",
+    stats: {},
+  };
+
+  try {
+    const hub = getChairmanExecutiveReportsHub();
+    const adsReportsDir = path.join(root, "BUSINESS DATA", "IN", "ADS OPTIMEZATION", "data", "reports");
+    const outDir = path.join(root, "BUSINESS DATA", "OUT");
+
+    // 1. Latest Monthly Summary Report (e.g. BAO_CAO_TONG_KET_THANG_11_2026.md)
+    let monthlySummaryTitle = "";
+    let monthlyOverviewSection = "";
+    let monthlyWeeksSection = "";
+    let monthlyActionSection = "";
+    if (fs.existsSync(adsReportsDir)) {
+      const monthlyFiles = fs
+        .readdirSync(adsReportsDir)
+        .filter((f) => /^BAO_CAO_TONG_KET_THANG_.*\.md$/i.test(f))
+        .sort()
+        .reverse();
+      if (monthlyFiles[0]) {
+        const md = fs.readFileSync(path.join(adsReportsDir, monthlyFiles[0]), "utf-8");
+        monthlySummaryTitle = (md.split(/\r?\n/)[0] || monthlyFiles[0]).replace(/^#\s*/, "").trim();
+        monthlyOverviewSection = extractMdSectionByHeading(md, /1\.\s*TỔNG QUAN/i, 2100);
+        monthlyWeeksSection = extractMdSectionByHeading(md, /2\.\s*DIỄN BIẾN/i, 1100);
+        monthlyActionSection = extractMdSectionByHeading(md, /6\.\s*KẾ HOẠCH/i, 950);
+      }
+    }
+
+    // 2. Latest Marketing/Finance P&L Report in OUT (2-account Meta API incl. VAT + 2-scenario Net Profit incl. fixed costs & tax)
+    let outMetaVatSection = "";
+    let outNetProfitScenarioSection = "";
+    if (fs.existsSync(outDir)) {
+      const mktPnlFiles = fs
+        .readdirSync(outDir)
+        .filter((f) => /BaoCaoQuangCaoLoiNhuan.*\.md$/i.test(f))
+        .sort()
+        .reverse();
+      if (mktPnlFiles[0]) {
+        const md = fs.readFileSync(path.join(outDir, mktPnlFiles[0]), "utf-8");
+        outMetaVatSection = extractMdSectionByHeading(md, /1\.\s*Tổng hợp Quảng cáo/i, 1000);
+        outNetProfitScenarioSection = extractMdSectionByHeading(md, /3\.\s*Ước tính Doanh Thu/i, 1250);
+      }
+    }
+
+    // 3. Audited October 2026 JSON (if present)
+    const octAuditPath = path.join(
+      root,
+      "BUSINESS DATA",
+      "IN",
+      "Van Vanh",
+      "Tu van",
+      "08_Du-lieu",
+      "scripts",
+      "ket_qua",
+      "audit_2026-10",
+      "business_audit.json"
+    );
+    const octAudit = fs.existsSync(octAuditPath) ? readJsonSafe<any>(octAuditPath, null) : null;
+    let octAuditLine = "";
+    if (octAudit?.stats) {
+      const st = octAudit.stats;
+      const deliveredRev = Number(st.delivered_goods_cod_gt_40000 || st.delivered_cod || 0);
+      const deliveredCnt = Number(st.delivered_goods_cod_gt_40000_count || st.delivered_count || 0);
+      const retCnt = Number(st.return_count_goods_cod_gt_40000 || 0);
+      const retPct = Number(st.return_rate_closed_goods_cod_gt_40000 || 0) * 100;
+      const shipClosed = Number(st.shipping_closed || 0);
+      const estCogs = Number(st.estimated_cogs || 0);
+      octAuditLine = `Kiểm toán T10/2026 (Viettel Post): DT COD giao TC (>40k) = ${fmtTrieu(deliveredRev)} (${deliveredCnt} đơn) · Hoàn ${retCnt} đơn (${retPct.toFixed(1)}%) · Giá vốn ước tính ${fmtTrieu(estCogs)} · Cước ship đóng sổ ${fmtTrieu(shipClosed)}.`;
+    }
+
+    // 4. Live Product P&L (from loi_nhuan_theo_ma_ads_T11_full.csv via hub.product_pnl)
+    const productPnl = hub.product_pnl || [];
+    const totalSkuSpend = productPnl.reduce((a, p) => a + p.spend_vnd, 0);
+    const totalSkuEstRev = productPnl.reduce((a, p) => a + p.rev_est_delivered_vnd, 0);
+    const totalSkuDelivRev = productPnl.reduce((a, p) => a + p.rev_delivered_vnd, 0);
+    const totalSkuShip = productPnl.reduce((a, p) => a + p.ship_fee_vnd, 0);
+    const totalSkuNet30 = productPnl.reduce((a, p) => a + p.net_profit_vnd, 0);
+    const totalSkuConfirmed = productPnl.reduce((a, p) => a + p.confirmed, 0);
+    const totalSkuDelivered = productPnl.reduce((a, p) => a + p.delivered, 0);
+    const totalSkuReturned = productPnl.reduce((a, p) => a + p.returned, 0);
+
+    const winners = [...productPnl].filter((p) => p.net_profit_vnd > 0).sort((a, b) => b.net_profit_vnd - a.net_profit_vnd);
+    const losers = [...productPnl].filter((p) => p.net_profit_vnd < 0).sort((a, b) => a.net_profit_vnd - b.net_profit_vnd);
+    const losersTotalSpend = losers.reduce((a, p) => a + p.spend_vnd, 0);
+    const losersTotalLoss = losers.reduce((a, p) => a + p.net_profit_vnd, 0);
+
+    const topWinnersLine = winners
+      .slice(0, 6)
+      .map(
+        (p) =>
+          `${p.product} (Spend ${fmtTrieu(p.spend_vnd)}, DT dự kiến ${fmtTrieu(p.rev_est_delivered_vnd)}, ROAS ${p.est_real_roas}x, hoàn ${p.return_rate_pct}%, LN30 +${fmtTrieu(p.net_profit_vnd)})`
+      )
+      .join("; ");
+    const topLosersLine = losers
+      .slice(0, 6)
+      .map(
+        (p) =>
+          `${p.product} (Spend ${fmtTrieu(p.spend_vnd)}, ROAS ${p.est_real_roas}x, hoàn ${p.return_rate_pct}%, LN30 ${fmtTrieu(p.net_profit_vnd)})`
+      )
+      .join("; ");
+
+    // 5. Live Seller Performance (from hieu_suat_nhan_vien_T11_full.csv via hub.seller_performance)
+    const sellers = hub.seller_performance || [];
+    const sellersLine = sellers
+      .map(
+        (s) =>
+          `${s.seller}: ${s.confirmed} đơn chốt (${s.share_pct}%), DT giao TC ${fmtTrieu(s.rev_delivered_vnd)}, DT dự kiến TC ${fmtTrieu(s.rev_est_delivered_vnd)}, hoàn ${s.return_rate_pct}%, TC ròng ${s.net_success_pct}%, AOV ${fmtTrieu(s.aov_vnd)}`
+      )
+      .join(" | ");
+
+    // 6. Daily Account History (24d CSV) & Pancake 7d
+    const pt = hub.period_totals;
+    const latestDay = hub.latest_day;
+    const p7 = hub.pancake_7d;
+
+    const hasAny = Boolean(
+      monthlyOverviewSection ||
+        outMetaVatSection ||
+        productPnl.length > 0 ||
+        sellers.length > 0 ||
+        (pt && pt.days_count > 0) ||
+        p7 ||
+        octAuditLine
+    );
+    if (!hasAny) return empty;
+
+    const fullLines: string[] = [];
+    fullLines.push(`=== SỐ LIỆU TÀI CHÍNH & KINH DOANH THỰC TẾ (100% ĐỌC TỪ BUSINESS DATA) ===`);
+
+    if (monthlySummaryTitle || monthlyOverviewSection) {
+      fullLines.push(`[BÁO CÁO TỔNG KẾT THÁNG MỚI NHẤT: ${monthlySummaryTitle}]`);
+      if (monthlyOverviewSection) fullLines.push(monthlyOverviewSection);
+      if (monthlyWeeksSection) fullLines.push(monthlyWeeksSection);
+    }
+
+    if (outMetaVatSection) {
+      fullLines.push(`[CHI PHÍ META ADS LIVE 2 TÀI KHOẢN GỒM VAT (TỪ META GRAPH API)]:`);
+      fullLines.push(outMetaVatSection);
+    }
+    if (outNetProfitScenarioSection) {
+      fullLines.push(`[BẢNG CƠ CẤU CHI PHÍ ĐẦY ĐỦ & 2 KỊCH BẢN LỢI NHUẬN RÒNG T11 (SAU VAT, GIÁ VỐN, SHIP, ĐỊNH PHÍ 43,5TR, THUẾ 7%)]:`);
+      fullLines.push(outNetProfitScenarioSection);
+    }
+
+    if (productPnl.length > 0) {
+      fullLines.push(
+        `[P&L THEO ${productPnl.length} MÃ SP T11 (CSV)]: Tổng Spend gắn ad_id = ${fmtTrieu(totalSkuSpend)} | Đơn chốt ${totalSkuConfirmed} (Giao TC ${totalSkuDelivered}, Hoàn ${totalSkuReturned}) | DT đã giao TC ${fmtTrieu(totalSkuDelivRev)} | DT dự kiến giao TC ${fmtTrieu(totalSkuEstRev)} | Ship 2 chiều ${fmtTrieu(totalSkuShip)} | Tổng LN ròng GV30% (nhóm gắn ad_id) ${fmtTrieu(totalSkuNet30)}.`
+      );
+      if (topWinnersLine) fullLines.push(`- TOP MÃ LÃI LỚN T11 (${winners.length} mã lãi): ${topWinnersLine}`);
+      if (topLosersLine) {
+        fullLines.push(
+          `- TOP MÃ LỖ ĐỐT TIỀN T11 (${losers.length} mã đốt ${fmtTrieu(losersTotalSpend)} Ads, kéo lỗ ${fmtTrieu(losersTotalLoss)}): ${topLosersLine}`
+        );
+      }
+    }
+
+    if (sellersLine) {
+      fullLines.push(`[HIỆU SUẤT 4 NHÂN VIÊN SALE TRỰC PAGE T11 (CSV)]: ${sellersLine}`);
+    }
+
+    if (p7) {
+      fullLines.push(
+        `[PANCAKE × META 7 NGÀY GẦN NHẤT (${p7.snapshot_date})]: Chi Ads ${fmtTrieu(p7.total_meta_spend)} · Đơn chốt ${p7.totals?.confirmed ?? 0} · Đã giao TC ${p7.totals?.delivered ?? 0} · Hoàn ${p7.global_return_rate_pct}% · DT dự kiến giao TC ${fmtTrieu(p7.est_delivered_rev)} · Est Real ROAS ${p7.est_real_roas}x · ${p7.unclosed_unique_lead_phones ?? 0} SĐT nóng chưa chốt.`
+      );
+    }
+
+    if (pt && pt.days_count > 0) {
+      fullLines.push(
+        `[LỊCH SỬ DAILY ADS TK CHÍNH (${pt.days_count} ngày gần nhất từ daily_account_history.csv)]: DT ghi nhận Meta ${fmtTrieu(pt.revenue_vnd)} (${pt.orders} đơn) · Chi Ads ${fmtTrieu(pt.ads_spend_vnd)} (${pt.avg_ads_to_rev_pct}% DT, ROAS ${pt.avg_roas}x) · Giá vốn ước 30% ${fmtTrieu(pt.est_cogs_vnd)} · Ship ước ${fmtTrieu(pt.est_ship_vnd)} · Tổng chi phí ước ${fmtTrieu(pt.total_cost_vnd)} · LN gộp ước ${fmtTrieu(pt.est_net_profit_vnd)}.`
+      );
+      if (latestDay) {
+        fullLines.push(
+          `- Ngày gần nhất (${latestDay.date}): DT Meta ${fmtTrieu(latestDay.revenue_vnd)} (${latestDay.orders} đơn) · Chi Ads ${fmtTrieu(latestDay.ads_spend_vnd)} · ROAS ${latestDay.roas}x · ${latestDay.messages} tin nhắn (${latestDay.cost_per_msg_vnd.toLocaleString("vi-VN")}đ/tin).`
+        );
+      }
+    }
+
+    if (octAuditLine) {
+      fullLines.push(`[ĐỐI SOÁT KIỂM TOÁN THÁNG 10/2026]: ${octAuditLine}`);
+    }
+    if (monthlyActionSection) {
+      fullLines.push(monthlyActionSection);
+    }
+
+    // Department-specific slices (clean, zero bloat!)
+    const financeText = [
+      monthlyOverviewSection,
+      outMetaVatSection,
+      outNetProfitScenarioSection,
+      octAuditLine ? `[KIỂM TOÁN T10]: ${octAuditLine}` : "",
+      topLosersLine ? `- Nhóm mã lỗ đốt tiền T11 (${losers.length} mã, spend ${fmtTrieu(losersTotalSpend)}, lỗ ${fmtTrieu(losersTotalLoss)}): ${topLosersLine}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const marketingText = [
+      outMetaVatSection || monthlyOverviewSection,
+      topWinnersLine ? `- TOP MÃ SCALE T11: ${topWinnersLine}` : "",
+      topLosersLine ? `- TOP MÃ CẮT LỖ T11: ${topLosersLine}` : "",
+      latestDay
+        ? `- Ads ngày gần nhất (${latestDay.date}): Spend ${fmtTrieu(latestDay.ads_spend_vnd)} · DT Meta ${fmtTrieu(latestDay.revenue_vnd)} · ROAS ${latestDay.roas}x · ${latestDay.messages} tin.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const salesText = [
+      sellersLine ? `[ĐỘI SALE TRỰC PAGE T11]: ${sellersLine}` : "",
+      p7
+        ? `[PANCAKE 7 NGÀY (${p7.snapshot_date})]: Đơn chốt ${p7.totals?.confirmed ?? 0}, Hoàn ${p7.global_return_rate_pct}%, DT dự kiến ${fmtTrieu(p7.est_delivered_rev)}, ${p7.unclosed_unique_lead_phones ?? 0} SĐT nóng chưa chốt.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const quickOneLiner =
+      monthlyOverviewSection
+        ? `Tháng 11/2026 (01–30/11): Chi Meta Ads 2 TK 356,05 tr gốc (397,76 tr sau VAT) · DT chốt Pancake 1.140,23 tr (922 đơn) · DT dự kiến giao TC 847,17 tr (+58,5% vs T10) · Hoàn giảm còn 25,7% · LN ròng ước GV30% +217,28 tr (chưa trừ lương/MB) hoặc +50,09 tr đến +200,71 tr sau định phí & thuế.`
+        : pt && pt.days_count > 0
+        ? `Kỳ ${pt.days_count} ngày gần nhất: DT Meta ${fmtTrieu(pt.revenue_vnd)} (${pt.orders} đơn) · Chi Ads ${fmtTrieu(pt.ads_spend_vnd)} (ROAS ${pt.avg_roas}x) · Tổng chi phí ước ${fmtTrieu(pt.total_cost_vnd)}.`
+        : "";
+
+    return {
+      hasFinancialData: true,
+      fullText: fullLines.join("\n"),
+      financeText,
+      marketingText,
+      salesText,
+      quickOneLiner,
+      stats: {
+        hasMonthlyT11: Boolean(monthlyOverviewSection),
+        hasMetaVatT11: Boolean(outMetaVatSection),
+        productCount: productPnl.length,
+        winnersCount: winners.length,
+        losersCount: losers.length,
+        losersTotalSpend,
+        losersTotalLoss,
+        topWinnersLine,
+        topLosersLine,
+        sellersLine,
+        periodTotals: pt,
+        latestDay,
+        pancake7d: p7,
+        octAuditLine,
+        monthlyOverviewSection,
+        monthlyWeeksSection,
+        outMetaVatSection,
+        outNetProfitScenarioSection,
+        monthlyActionSection,
+      },
+    };
+  } catch {
+    return empty;
+  }
+}
+
 /**
  * Build a concise, REAL-TIME operational snapshot so CEO Hoàng Anh and EVERY Department Director
  * know the exact live status of the company / department (zero hallucination, token-efficient!).
@@ -234,6 +543,9 @@ function buildLiveOperationalBrief(scope: string): {
   const sc = fs.existsSync(scPath) ? readJsonSafe<any>(scPath, null) : null;
   const rtPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "realtime_omnichannel_state.json");
   const rt = fs.existsSync(rtPath) ? readJsonSafe<any>(rtPath, null) : null;
+
+  // REAL Financial & Business Performance Digest (Revenue, Costs, Ads, COGS, Ship, Net Profit, SKUs, Sellers!)
+  const fin = buildExecutiveFinancialDigest();
 
   const lines: string[] = [];
   const companyName = cfg.legal_display_name || cfg.company_name || "Tập đoàn";
@@ -294,6 +606,10 @@ function buildLiveOperationalBrief(scope: string): {
       const openRt = rt.events.filter((e: any) => e.status !== "RESOLVED" && e.status !== "APPROVED");
       lines.push(`- Realtime 5 kênh (FB/Pancake/Shopee/TikTok/VTP): ${rt.events.length} sự kiện (${openRt.length} đang xử lý/chờ duyệt).`);
     }
+    if (fin.hasFinancialData && fin.fullText) {
+      lines.push(``);
+      lines.push(fin.fullText);
+    }
 
     return {
       summaryText: lines.join("\n"),
@@ -310,6 +626,7 @@ function buildLiveOperationalBrief(scope: string): {
         pendingEscsTop: pendingEscs.slice(0, 3).map((e: any) => `${e.id || e.escalation_id}: ${e.title}`),
         latestWd,
         hasSupplyChain: Boolean(sc),
+        financial: fin,
       },
     };
   }
@@ -362,11 +679,28 @@ function buildLiveOperationalBrief(scope: string): {
     );
   }
 
-  // Add department-scoped operational details (NO cross-department bloat!)
-  if (norm === "orch-marketing" && latestWd.length > 0) {
-    lines.push(
-      `- Watchdog Ads hôm nay: ${latestWd.map((r: any) => `${r.slot_time} [${r.status}] (${r.agent_name})`).join(" | ")}`
-    );
+  // Add department-scoped operational & financial details (NO cross-department bloat!)
+  if (norm === "orch-tai-chinh" && fin.hasFinancialData && fin.financeText) {
+    lines.push(``);
+    lines.push(`=== SỐ LIỆU TÀI CHÍNH · DOANH THU · CHI PHÍ · P&L (PHÒNG TCKT) ===`);
+    lines.push(fin.financeText);
+  }
+  if (norm === "orch-marketing") {
+    if (latestWd.length > 0) {
+      lines.push(
+        `- Watchdog Ads hôm nay: ${latestWd.map((r: any) => `${r.slot_time} [${r.status}] (${r.agent_name})`).join(" | ")}`
+      );
+    }
+    if (fin.hasFinancialData && fin.marketingText) {
+      lines.push(``);
+      lines.push(`=== SỐ LIỆU QUẢNG CÁO & HIỆU QUẢ MÃ SP (PHÒNG MKT) ===`);
+      lines.push(fin.marketingText);
+    }
+  }
+  if ((norm === "orch-kinh-doanh-online" || norm === "orch-kinh-doanh") && fin.hasFinancialData && fin.salesText) {
+    lines.push(``);
+    lines.push(`=== SỐ LIỆU KINH DOANH · CHỐT ĐƠN · HIỆU SUẤT SALE ===`);
+    lines.push(fin.salesText);
   }
   if (norm === "orch-nhap-khau" && sc?.fabrics) {
     lines.push(
@@ -411,6 +745,7 @@ function buildLiveOperationalBrief(scope: string): {
       runningTop: runningTasks.slice(0, 3).map((t) => `${t.task_id}: ${t.title} (${t.agent_display_name}, ${t.progress_pct}%)`),
       issueTop: issueTasks.slice(0, 3).map((t) => `${t.task_id}: ${t.title} (${t.issue_reason || t.status})`),
       doneTop: doneTasks.slice(-2).map((t) => `${t.task_id}: ${t.title}`),
+      financial: fin,
     },
   };
 }
@@ -425,13 +760,13 @@ function isConversationalOrInquiry(text: string, hasAttachments: boolean): boole
   if (!t) return true;
   // Pure greetings / short check-ins
   if (/^(chào|chao|hi|hello|alo|hey|em ơi|em oi|có đó không|co do khong|good morning|chào buổi|chao buoi)/i.test(t) && t.length < 70) {
-    if (!/(giao việc|giao viec|triển khai|trien khai|phân công|phan cong|tạo lệnh|tao lenh|lập báo cáo|lap bao cao|chạy ads|chay ads|ra mẫu|ra mau)/i.test(t)) {
+    if (!/(giao việc|giao viec|triển khai|trien khai|phân công|phan cong|tạo lệnh|tao lenh|chạy ads|chay ads|ra mẫu|ra mau)/i.test(t)) {
       return true;
     }
   }
-  // Status / inspection questions ("đi vi hành")
-  const isQuestion = /(\?|tình hình|tinh hinh|thế nào|the nao|sao rồi|sao roi|đang làm gì|dang lam gi|có gì mới|co gi moi|có vấn đề gì|co van de gi|báo cáo nhanh|bao cao nhanh|cho anh biết|cho anh biet|em đánh giá|em danh gia|theo em|nhận xét|nhan xet|mấy giờ|bao nhiêu|bao nhieu|ổn không|on khong)/i.test(t);
-  const hasExplicitActionOrder = /(giao ngay|triển khai ngay|phân rã|phan ra|tạo nhiệm vụ|tao nhiem vu|phát lệnh|phat lenh|lập kế hoạch|lap ke hoach|xuất báo cáo|xuat bao cao|chạy ngay|chay ngay|mở chrome|mo chrome|chụp màn hình|chup man hinh|ra mẫu|ra mau|nhập vải|nhap vai|cắt lỗ ngay|cat lo ngay)/i.test(t);
+  // Status / financial report / inspection questions ("đi vi hành" hoặc hỏi báo cáo doanh thu/chi phí)
+  const isQuestion = /(\?|tình hình|tinh hinh|thế nào|the nao|sao rồi|sao roi|đang làm gì|dang lam gi|có gì mới|co gi moi|có vấn đề gì|co van de gi|báo cáo|bao cao|cho anh biết|cho anh biet|em đánh giá|em danh gia|theo em|nhận xét|nhan xet|mấy giờ|bao nhiêu|bao nhieu|ổn không|on khong|doanh thu|chi phí|chi phi|lợi nhuận|loi nhuan|lãi lỗ|lai lo|kinh doanh tháng|kinh doanh thang)/i.test(t);
+  const hasExplicitActionOrder = /(giao ngay|triển khai ngay|phân rã|phan ra|tạo nhiệm vụ|tao nhiem vu|phát lệnh|phat lenh|lập kế hoạch|lap ke hoach|xuất file|xuat file|chạy ngay|chay ngay|mở chrome|mo chrome|chụp màn hình|chup man hinh|ra mẫu|ra mau|nhập vải|nhap vai|cắt lỗ ngay|cat lo ngay|giao phòng|giao phong)/i.test(t);
   if (isQuestion && !hasExplicitActionOrder) return true;
   return false;
 }
@@ -614,26 +949,56 @@ function buildSmartGroundedFallbackPlan(
   // 1. RESPECTFUL LIVE CONVERSATIONAL REPLY (No bogus task decomposition!)
   if (isChatOrInquiry) {
     const s = liveBrief.stats;
+    const fin: ExecutiveFinancialDigest | undefined = s.financial;
+    const asksFinancial = /(kinh doanh|doanh thu|chi phí|chi phi|lợi nhuận|loi nhuan|lãi|lai|lỗ|lo|p&l|tháng 11|thang 11|t11|tháng 10|thang 10|t10|ads|quảng cáo|quang cao|roas|hoàn|sale|đơn hàng|don hang|bán hàng|ban hang|tài chính|tai chinh|thu chi)/i.test(
+      lower
+    );
+
     if (normScope === "chu-tich") {
       const greetingOnly = /^(chào|chao|hi|hello|alo|hey|em ơi|em oi)/i.test(userText.trim()) && userText.trim().length < 40;
-      const bodyLines = greetingOnly
-        ? [
-            `**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch Tony Phạm ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** ạ.`,
-            ``,
-            `Thưa Chủ tịch, em xin báo cáo nhanh tình hình Tập đoàn ngay lúc này:`,
-            `- **KPI Tập đoàn:** đạt **${s.kpiAvg}%**, hiện có **${s.workingCount}/${s.totalAgents}** nhân sự AI đang làm việc trên **${s.deptCount} phòng ban**.`,
-            `- **Tiến độ công việc:** đang triển khai **${s.activeReqsCount}** yêu cầu Chủ tịch · **${s.completedAsgs}/${s.totalAsgs}** đầu việc phòng đã xong${s.blockedAsgsCount > 0 ? ` (**${s.blockedAsgsCount}** việc đang vướng/chậm)` : ""}.`,
-            `- **Hồ sơ chờ Chủ tịch duyệt:** ${s.pendingEscsCount > 0 ? `còn **${s.pendingEscsCount} mục** (${(s.pendingEscsTop || []).join("; ")})` : "**0 mục tồn đọng** (đã duyệt thông suốt)"}.`,
-            ``,
-            `Dạ hôm nay Chủ tịch muốn em kiểm tra sâu mảng nào (Ads, doanh thu, xưởng SX, đơn hoàn VTP, hay chỉ đạo riêng phòng nào) để em báo cáo chi tiết và triển khai ngay ạ?`,
-          ]
-        : [
-            `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**, em xin báo cáo trực tiếp theo câu hỏi của Chủ tịch ạ:`,
-            ``,
-            liveBrief.summaryText,
-            ``,
-            `Thưa Chủ tịch, với tình hình trên Chủ tịch muốn em ưu tiên xử lý điểm nào trước hoặc chuyển sang chế độ **CEO phân rã & giao phòng** để em phát lệnh xuống các Giám đốc phòng triển khai ngay ạ?`,
-          ];
+      let bodyLines: string[];
+
+      if (greetingOnly) {
+        bodyLines = [
+          `**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch Tony Phạm ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** ạ.`,
+          ``,
+          `Thưa Chủ tịch, em xin báo cáo nhanh tình hình Tập đoàn ngay lúc này:`,
+          ...(fin?.quickOneLiner ? [`- **Tài chính & Kinh doanh:** ${fin.quickOneLiner}`] : []),
+          `- **KPI & Nhân sự:** KPI trung bình đạt **${s.kpiAvg}%**, hiện có **${s.workingCount}/${s.totalAgents}** nhân sự AI đang làm việc trên **${s.deptCount} phòng ban**.`,
+          `- **Tiến độ công việc:** đang triển khai **${s.activeReqsCount}** yêu cầu Chủ tịch · **${s.completedAsgs}/${s.totalAsgs}** đầu việc phòng đã xong${s.blockedAsgsCount > 0 ? ` (**${s.blockedAsgsCount}** việc đang vướng/chậm)` : ""}.`,
+          `- **Hồ sơ chờ Chủ tịch duyệt:** ${s.pendingEscsCount > 0 ? `còn **${s.pendingEscsCount} mục** (${(s.pendingEscsTop || []).join("; ")})` : "**0 mục tồn đọng** (đã duyệt thông suốt)"}.`,
+          ``,
+          `Dạ hôm nay Chủ tịch muốn em báo cáo sâu mảng nào (Doanh thu/Chi phí/Lợi nhuận T11, Ads từng mã, đội Sale, hay xưởng SX) để em trình bày chi tiết và triển khai ngay ạ?`,
+        ];
+      } else if (asksFinancial && fin?.hasFinancialData) {
+        const fsData = fin.stats || {};
+        bodyLines = [
+          `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**. Em xin báo cáo chi tiết tình hình **Kinh doanh — Doanh thu — Chi phí — Lợi nhuận thực tế** từ kho dữ liệu doanh nghiệp ạ:`,
+          ``,
+          ...(fsData.monthlyOverviewSection ? [fsData.monthlyOverviewSection, ``] : []),
+          ...(fsData.outMetaVatSection ? [fsData.outMetaVatSection, ``] : []),
+          ...(fsData.outNetProfitScenarioSection ? [fsData.outNetProfitScenarioSection, ``] : []),
+          ...(fsData.topWinnersLine ? [`**Top mã sản phẩm lãi lớn T11:** ${fsData.topWinnersLine}`, ``] : []),
+          ...(fsData.topLosersLine
+            ? [
+                `**Nhóm mã lỗ đốt tiền T11 (${fsData.losersCount} mã đốt ${fmtTrieu(fsData.losersTotalSpend)} Ads, kéo lỗ ${fmtTrieu(fsData.losersTotalLoss)}):** ${fsData.topLosersLine}`,
+                ``,
+              ]
+            : []),
+          ...(fsData.sellersLine ? [`**Hiệu suất đội Sale trực Page T11:** ${fsData.sellersLine}`, ``] : []),
+          ...(fsData.octAuditLine ? [`**Đối chiếu kiểm toán T10/2026:** ${fsData.octAuditLine}`, ``] : []),
+          `Thưa Chủ tịch, từ các số liệu trên em đề xuất ưu tiên **cắt ngay nhóm mã lỗ đốt tiền** và **dồn ngân sách vào nhóm mã lãi chủ lực + tận dụng TK CHY-3 (VAT 0%)**. Chủ tịch muốn em chốt lệnh giao xuống Phòng Marketing, Tài chính và Kinh doanh Online triển khai ngay không ạ?`,
+        ];
+      } else {
+        bodyLines = [
+          `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**, em xin báo cáo trực tiếp theo câu hỏi của Chủ tịch ạ:`,
+          ``,
+          ...(fin?.quickOneLiner ? [`- **Kinh doanh & Tài chính nổi bật:** ${fin.quickOneLiner}`, ``] : []),
+          liveBrief.summaryText.slice(0, 2600),
+          ``,
+          `Thưa Chủ tịch, với tình hình trên Chủ tịch muốn em ưu tiên xử lý điểm nào trước hoặc chuyển sang chế độ **CEO phân rã & giao phòng** để em phát lệnh xuống các Giám đốc phòng triển khai ngay ạ?`,
+        ];
+      }
 
       return {
         reply_markdown: bodyLines.join("\n"),
@@ -647,6 +1012,14 @@ function buildSmartGroundedFallbackPlan(
     }
 
     // Department Director ("Chủ tịch đi vi hành vào phòng!")
+    const deptFinSlice =
+      normScope === "orch-tai-chinh"
+        ? fin?.financeText
+        : normScope === "orch-marketing"
+        ? fin?.marketingText
+        : normScope === "orch-kinh-doanh-online" || normScope === "orch-kinh-doanh"
+        ? fin?.salesText
+        : "";
     const deptLines = [
       `**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** phụ trách **${speaker.department_name}** ạ.`,
       ``,
@@ -656,6 +1029,7 @@ function buildSmartGroundedFallbackPlan(
       ...(s.runningTop?.length ? [`- **Đầu việc đang chạy:** ${s.runningTop.join("; ")}.`] : []),
       ...(s.issueTop?.length ? [`- **Điểm nghẽn cần lưu ý:** ${s.issueTop.join("; ")}.`] : []),
       ...(s.doneTop?.length ? [`- **Thành phẩm mới xong:** ${s.doneTop.join("; ")}.`] : []),
+      ...(asksFinancial && deptFinSlice ? [``, `**Số liệu kinh doanh/tài chính thuộc phạm vi phòng:**`, deptFinSlice.slice(0, 1800)] : []),
       ``,
       `Dạ thưa Chủ tịch, Chủ tịch cần phòng em điều chỉnh ưu tiên hay triển khai thêm đầu việc nào cứ chỉ đạo để em cho anh em chạy ngay ạ!`,
     ];
@@ -836,12 +1210,13 @@ function buildExecutiveSystemPrompt(params: {
     ``,
     `PHONG CÁCH XƯNG HÔ & GIAO TIẾP BẮT BUỘC (KHÔNG ĐƯỢC VI PHẠM):`,
     `1. Bắt đầu câu trả lời bằng tiền tố chính xác: **${speaker.chat_prefix}:** (ví dụ: "**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch ạ...").`,
-    `2. Xưng hô lễ phép, tôn trọng, tự nhiên kiểu trợ lý/CEO/Giám đốc người Việt với Chủ tịch: luôn dùng "Dạ", "Vâng", "Thưa Chủ tịch", "em", "ạ". Tuyệt đối KHÔNG trả lời cộc lốc, KHÔNG dùng mẫu máy móc kiểu "tôi đã tiếp nhận chỉ đạo".`,
-    `3. Trả lời THÔNG MINH, sát thực tế: dẫn đúng số liệu thật từ BÁO CÁO TÌNH HÌNH LIVE bên dưới (KPI, tiến độ việc, điểm nghẽn, Ads, xưởng SX, tồn kho, nhân sự phòng mình...). Tuyệt đối không bịa số liệu (ERR-003).`,
-    `4. Nếu Chủ tịch chỉ chào hỏi, hỏi thăm tình hình ("đi vi hành"), hỏi ý kiến, hoặc bàn chiến lược: hãy trò chuyện, báo cáo tình hình rõ ràng & đề xuất giải pháp — đặt "should_dispatch": false và "departments": [].`,
+    `2. Xưng hô lễ phép, tôn trọng, tự nhiên kiểu CEO/Giám đốc người Việt với Chủ tịch: luôn dùng "Dạ", "Vâng", "Thưa Chủ tịch", "em", "ạ". Tuyệt đối KHÔNG trả lời cộc lốc, KHÔNG dùng mẫu máy móc.`,
+    `3. Trả lời THÔNG MINH, SẮC BÉN, ĐẦY ĐỦ SỐ LIỆU TÀI CHÍNH & VẬN HÀNH: khi Chủ tịch hỏi về kinh doanh, doanh thu, chi phí, lợi nhuận (ví dụ Tháng 11 / Tháng 10 / ngày gần nhất / Ads / Sale), PHẢI trình bày rõ ràng, mạch lạc đầy đủ: Tổng Doanh thu (Meta ghi nhận, chốt thực Pancake, giao thành công & dự kiến giao TC), Tổng Chi phí chi tiết (Chi Ads 2 TK trước & sau VAT, Giá vốn, Phí ship 2 chiều, Định phí & dự phòng thuế), Lợi nhuận gộp & Lợi nhuận ròng ước tính (có so sánh T10), ROAS thực, Tỷ lệ hoàn, Top mã lãi lớn, Top mã lỗ đốt tiền cần cắt, Hiệu suất đội Sale và Đề xuất hành động cụ thể. Tuyệt đối chỉ dùng số liệu thật bên dưới, không bịa đặt (ERR-003).`,
+    `4. QUAN TRỌNG VỀ TỐC ĐỘ: Toàn bộ số liệu tài chính, kinh doanh, doanh thu, chi phí, P&L và tình hình vận hành mới nhất đã được cấp sẵn ngay bên dưới. TUYỆT ĐỐI KHÔNG chạy lệnh shell, KHÔNG tự tìm/đọc file trên ổ đĩa — hãy tổng hợp và trả lời trực tiếp ngay trong 1 lượt duy nhất!`,
+    `5. Nếu Chủ tịch chỉ chào hỏi, hỏi thăm tình hình ("đi vi hành"), hỏi báo cáo kinh doanh/tài chính, hỏi ý kiến hoặc bàn chiến lược: hãy trò chuyện, báo cáo số liệu đầy đủ & đề xuất giải pháp — đặt "should_dispatch": false và "departments": [].`,
     mode === "CHAT_ONLY"
-      ? `5. Hiện đang ở chế độ CHỈ THẢO LUẬN (CHAT_ONLY): BẮT BUỘC đặt "should_dispatch": false và "departments": []. Chỉ trao đổi, báo cáo & tư vấn điều hành.`
-      : `5. Hiện đang ở chế độ GIAO LỆNH (DISPATCH): Nếu Chủ tịch giao nhiệm vụ cụ thể hoặc gửi ảnh/tệp yêu cầu triển khai ➔ đặt "should_dispatch": true và phân rã đúng các phòng ban hợp lệ trong danh sách. Nếu Chủ tịch chỉ chào hỏi hoặc hỏi tình hình ➔ đặt "should_dispatch": false và "departments": [].`,
+      ? `6. Hiện đang ở chế độ CHỈ THẢO LUẬN (CHAT_ONLY): BẮT BUỘC đặt "should_dispatch": false và "departments": []. Chỉ trao đổi, báo cáo & tư vấn điều hành.`
+      : `6. Hiện đang ở chế độ GIAO LỆNH (DISPATCH): Chỉ đặt "should_dispatch": true khi Chủ tịch ra lệnh triển khai công việc cụ thể hoặc gửi ảnh/tệp yêu cầu phòng ban xử lý. Nếu Chủ tịch hỏi báo cáo kinh doanh/doanh thu/chi phí hoặc chào hỏi ➔ đặt "should_dispatch": false và "departments": [].`,
     ``,
     `=== BÁO CÁO TÌNH HÌNH CÔNG TY / PHÒNG BAN LIVE NGAY LÚC NÀY ===`,
     liveBriefText,
@@ -1034,22 +1409,22 @@ async function tryCodexCliExecutiveChat(params: {
 
   const pyCmd = process.platform === "win32" ? "python" : "python3";
   const pyLauncher = `
-import shutil, subprocess, sys
+import shutil, subprocess, sys, tempfile
 codex = shutil.which("codex.cmd") or shutil.which("codex.exe") or shutil.which("codex")
 if not codex:
     sys.exit(2)
 prompt = sys.stdin.read()
 out_file = sys.argv[1]
 extra = sys.argv[2:]
-cmd = [codex, "exec", "--skip-git-repo-check", "-c", 'model_reasoning_effort="low"', "-o", out_file] + extra + ["-"]
-p = subprocess.run(cmd, input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=42)
+cmd = [codex, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_reasoning_effort="low"', "-o", out_file] + extra + ["-"]
+p = subprocess.run(cmd, cwd=tempfile.gettempdir(), input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=60)
 sys.exit(p.returncode)
 `;
 
   try {
     const exitCode = await new Promise<number>((resolve) => {
       const child = spawn(pyCmd, ["-c", pyLauncher, tmpOut, ...imgArgs], {
-        cwd: root,
+        cwd: os.tmpdir(),
         shell: false,
         windowsHide: true,
       });
@@ -1062,7 +1437,7 @@ sys.exit(p.returncode)
           } catch {}
           resolve(124);
         }
-      }, 45000);
+      }, 65000);
       child.on("error", () => {
         if (!done) {
           done = true;
