@@ -10,6 +10,11 @@ import {
   writeJsonSafe,
 } from "./corp-service";
 import { buildCompliantFileName, recordPostTaskCompliance } from "./rules-service";
+import {
+  buildScopedAiContextForDepartment,
+  ensureStructuredBusinessDataDirs,
+  getDepartmentDataSlug,
+} from "./business-data-service";
 import { getModelRoutingConfig } from "./autonomy-service";
 import {
   type AgentTask,
@@ -204,6 +209,7 @@ function collectCorporateContext(task: AgentTask, dept: any): string {
   const root = getGroupRoot();
   const cfg = getCompanyConfig();
   const execRep = getExecutiveReport();
+  const deptId = String(dept?.id || "");
   const parts: string[] = [
     `Công ty: ${cfg.legal_display_name || cfg.company_name || "Doanh nghiệp"}`,
     `Phòng ban thực thi: ${dept.name} (Mã: PHONG-${dept.code})`,
@@ -211,55 +217,71 @@ function collectCorporateContext(task: AgentTask, dept: any): string {
     `KPI Tập đoàn hiện tại: ${execRep?.executive_kpis?.group_kpi_avg_pct ?? "N/A"}%`,
   ];
 
-  // Include FULL Minh Chau fashion supply chain & realtime data if present so Agents cite 100% real POs, factories, fabrics & VTP
+  // Extract any explicitly referenced BUSINESS DATA paths from task description (e.g. files uploaded in Chat)
+  const descText = `${task.title || ""}\n${task.description || ""}`;
+  const explicitPaths: string[] = [];
+  const pathRegex = /BUSINESS DATA\/[^\s)\]`"'<>]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = pathRegex.exec(descText)) !== null) {
+    const clean = m[0].replace(/[.,;:]+$/, "");
+    if (!explicitPaths.includes(clean)) explicitPaths.push(clean);
+  }
+
+  // Scoped Fashion Supply Chain slice (strictly filtered by department to avoid burning tokens!)
   const scPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "fashion_supply_chain.json");
   if (fs.existsSync(scPath)) {
     const sc = readJsonSafe<any>(scPath, null);
     if (sc) {
-      const partnerLines = (sc.partners || [])
-        .map((p: any) => `  - ${p.partner_id} | ${p.name} | Chuyên: ${p.specialty} | Công suất: ${p.capacity_per_week} sp/tuần`)
-        .join("\n");
-      const poLines = (sc.production_orders || [])
-        .map(
-          (po: any) =>
-            `  - ${po.po_id} | Xưởng: ${po.partner_name} (${po.partner_id}) | Mẫu: ${po.design_code} (${po.design_name}) | Tiến độ: ${po.completed_qty}/${po.total_qty} sp | Giai đoạn: ${po.stage} | Hạn: ${po.due_date}${po.issue_flag ? ` | CẢNH BÁO: ${po.issue_flag}` : ""}`
-        )
-        .join("\n");
-      const fabLines = (sc.fabrics || [])
-        .map((f: any) => `  - ${f.fabric_id} | ${f.name} | Tồn: ${f.stock_qty}/${f.min_threshold} ${f.unit} | NCC: ${f.supplier} | Trạng thái: ${f.qc_status}`)
-        .join("\n");
-      const skuLines = (sc.warehouse_skus || [])
-        .map((s: any) => `  - ${s.sku} | Kho thực: ${s.physical_stock} | Pancake: ${s.pancake_stock} | Shopee: ${s.shopee_stock} | TikTok: ${s.tiktok_stock} | Trạng thái: ${s.status}`)
-        .join("\n");
-      const vtpLines = (sc.shipments_vtp || [])
-        .map((v: any) => `  - ${v.tracking_code} | ${v.order_code} | COD: ${v.cod_amount}đ | VTP: ${v.vtp_status} | Ghi chú: ${v.vtp_note}`)
-        .join("\n");
-      parts.push(
-        `### Dữ liệu Chuỗi Cung Ứng Thời Trang Thật (fashion_supply_chain.json)\n` +
-          `Đối tác SX (${sc.partners?.length || 0}):\n${partnerLines}\n` +
-          `Lệnh SX đang chạy (${sc.production_orders?.length || 0}):\n${poLines}\n` +
-          `Vải đầu vào (${sc.fabrics?.length || 0}):\n${fabLines}\n` +
-          `Tồn kho SKU (${sc.warehouse_skus?.length || 0}):\n${skuLines}\n` +
-          `Vận đơn Viettel Post (${sc.shipments_vtp?.length || 0}):\n${vtpLines}`
-      );
+      const scBlocks: string[] = [];
+      const needSupply = ["orch-ceo", "orch-vp-chu-tich", "orch-ban-giam-sat", "orch-san-xuat", "orch-thiet-ke", "orch-tai-chinh"].includes(deptId);
+      const needFabric = ["orch-ceo", "orch-nhap-khau", "orch-thiet-ke", "orch-san-xuat"].includes(deptId);
+      const needStockVtp = ["orch-ceo", "orch-kho-dong-don", "orch-kinh-doanh-online", "orch-tai-chinh"].includes(deptId);
+
+      if (needSupply && Array.isArray(sc.partners)) {
+        scBlocks.push(
+          `Đối tác SX (${sc.partners.length}):\n` +
+            sc.partners.map((p: any) => `  - ${p.partner_id} | ${p.name} | Chuyên: ${p.specialty} | Công suất: ${p.capacity_per_week} sp/tuần`).join("\n")
+        );
+      }
+      if (needSupply && Array.isArray(sc.production_orders)) {
+        scBlocks.push(
+          `Lệnh SX đang chạy (${sc.production_orders.length}):\n` +
+            sc.production_orders
+              .map((po: any) => `  - ${po.po_id} | Xưởng: ${po.partner_name} | Mẫu: ${po.design_code} | ${po.completed_qty}/${po.total_qty} sp | ${po.stage} | Hạn: ${po.due_date}${po.issue_flag ? ` | CẢNH BÁO: ${po.issue_flag}` : ""}`)
+              .join("\n")
+        );
+      }
+      if (needFabric && Array.isArray(sc.fabrics)) {
+        scBlocks.push(
+          `Vải đầu vào (${sc.fabrics.length}):\n` +
+            sc.fabrics.map((f: any) => `  - ${f.fabric_id} | ${f.name} | Tồn: ${f.stock_qty}/${f.min_threshold} ${f.unit} | NCC: ${f.supplier} | QC: ${f.qc_status}`).join("\n")
+        );
+      }
+      if (needStockVtp && Array.isArray(sc.warehouse_skus)) {
+        scBlocks.push(
+          `Tồn kho SKU (${sc.warehouse_skus.length}):\n` +
+            sc.warehouse_skus.map((s: any) => `  - ${s.sku} | Kho thực: ${s.physical_stock} | Pancake: ${s.pancake_stock} | Shopee: ${s.shopee_stock} | TikTok: ${s.tiktok_stock} | ${s.status}`).join("\n")
+        );
+      }
+      if (needStockVtp && Array.isArray(sc.shipments_vtp)) {
+        scBlocks.push(
+          `Vận đơn Viettel Post (${sc.shipments_vtp.length}):\n` +
+            sc.shipments_vtp.map((v: any) => `  - ${v.tracking_code} | ${v.order_code} | COD: ${v.cod_amount}đ | ${v.vtp_status} | ${v.vtp_note}`).join("\n")
+        );
+      }
+      if (scBlocks.length > 0) {
+        parts.push(`### Dữ liệu Vận hành đúng phạm vi phòng (${dept.code})\n${scBlocks.join("\n")}`);
+      }
     }
   }
 
-  // Include recent BUSINESS DATA/OUT markdown executive summaries (first 2500 chars each, max 2 files)
-  const outDir = path.join(root, "BUSINESS DATA", "OUT");
-  if (fs.existsSync(outDir)) {
-    const mdFiles = fs
-      .readdirSync(outDir)
-      .filter((f) => f.endsWith(".md"))
-      .sort()
-      .slice(-2);
-    for (const f of mdFiles) {
-      try {
-        const txt = fs.readFileSync(path.join(outDir, f), "utf-8").slice(0, 2600);
-        parts.push(`--- Tài liệu nội bộ tham chiếu (${f}) ---\n${txt}`);
-      } catch {}
-    }
-  }
+  // Strictly Token-Budgeted Scoped Context from BUSINESS DATA (IN/<dept>, allowed data-sync, own OUT, IN/chung Index-Only)
+  const scoped = buildScopedAiContextForDepartment(deptId, descText, explicitPaths);
+  parts.push(
+    `### Kho Dữ Liệu Phân Vùng Tiết Kiệm Token (${scoped.estimated_tokens_used}/${scoped.token_budget} tokens · Tiết kiệm ~${scoped.savings_pct}%)\n` +
+      `Phạm vi đọc được cấp quyền: ${scoped.allowed_folders.join(", ")}\n` +
+      (scoped.context_text || "(Chưa có tệp mới trong kho riêng của phòng).")
+  );
 
   return parts.join("\n\n");
 }
@@ -555,8 +577,10 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       ext: "md",
     });
     const root = getGroupRoot();
+    ensureStructuredBusinessDataDirs();
+    const deptOutSlug = getDepartmentDataSlug(dept);
     const deptReportPath = path.join(root, dept.path, "BAO-CAO", fileName);
-    const bizOutPath = path.join(root, "BUSINESS DATA", "OUT", fileName);
+    const bizOutPath = path.join(root, "BUSINESS DATA", "OUT", deptOutSlug, fileName);
 
     const reportHeader =
       `<!-- Generated LIVE by ${aiRes.executedModel} | Task: ${task.task_id} | At: ${nowStr()} -->\n\n`;
@@ -565,7 +589,7 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
     fs.writeFileSync(deptReportPath, reportHeader + aiRes.content + "\n", "utf-8");
     fs.writeFileSync(bizOutPath, reportHeader + aiRes.content + "\n", "utf-8");
 
-    const relBizOut = `BUSINESS DATA/OUT/${fileName}`;
+    const relBizOut = `BUSINESS DATA/OUT/${deptOutSlug}/${fileName}`;
     finalTask.status = "COMPLETED";
     finalTask.execution_stage = "SUCCEEDED";
     finalTask.progress_pct = 100;

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Bot,
   CheckCircle2,
+  Cpu,
   FileText,
   FolderOpen,
   Image as ImageIcon,
@@ -24,17 +25,28 @@ interface PendingUpload {
 }
 
 interface CeoChatCommandBoxProps {
+  scope?: string; // "chu-tich" (default Bàn Chủ Tịch -> CEO) or a department_id like "orch-marketing"
+  departmentName?: string;
   onNavigatePath: (href: string) => void;
+  onOpenDataFolder?: (explorerPath: string) => void;
   onNotify: (msg: string, err?: boolean) => void;
   onDataChanged: () => Promise<void>;
 }
 
-const QUICK_PROMPTS = [
+const GLOBAL_QUICK_PROMPTS = [
   "Kiểm tra Ads hôm nay & đề xuất cắt lỗ/scale ngay cho MKT + TCKT",
   "Phân tích mẫu thiết kế theo ảnh đính kèm ➔ Thiết kế, Nhập khẩu vải & Xưởng SX",
   "Rà soát đơn hoàn Viettel Post & tồn kho 5 kênh ➔ KD Online + Kho xử lý ngay",
   "Lập báo cáo tổng hợp doanh thu, chi phí & dòng tiền tuần này trình Chủ tịch",
 ];
+
+function getDeptQuickPrompts(deptName: string): string[] {
+  return [
+    `Tổng hợp tiến độ & báo cáo kết quả trong ngày của ${deptName}`,
+    `Phân tích tệp/ảnh đính kèm trong kho IN của phòng & đề xuất phương án xử lý`,
+    `Rà soát điểm nghẽn / lỗi tồn đọng của ${deptName} và triển khai khắc phục ngay`,
+  ];
+}
 
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -63,10 +75,14 @@ function renderFormattedText(text: string) {
 }
 
 export default function CeoChatCommandBox({
+  scope = "chu-tich",
+  departmentName,
   onNavigatePath,
+  onOpenDataFolder,
   onNotify,
   onDataChanged,
 }: CeoChatCommandBoxProps) {
+  const isDept = scope !== "chu-tich";
   const [messages, setMessages] = useState<CeoChatMessage[]>([]);
   const [meta, setMeta] = useState<any>(null);
   const [input, setInput] = useState("");
@@ -82,13 +98,13 @@ export default function CeoChatCommandBox({
 
   const loadChat = useCallback(async () => {
     try {
-      const res = await fetch("/api/ceo/chat", { cache: "no-store" }).then((r) => r.json());
+      const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" }).then((r) => r.json());
       if (res.ok) {
         setMessages(res.store?.messages || []);
         setMeta(res.meta || null);
       }
     } catch {}
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     loadChat();
@@ -144,7 +160,7 @@ export default function CeoChatCommandBox({
     }
     if (pastedFiles.length > 0) {
       addFiles(pastedFiles);
-      onNotify(`Đã dán ${pastedFiles.length} ảnh/tệp từ clipboard vào khung chat CEO.`);
+      onNotify(`Đã dán ${pastedFiles.length} ảnh/tệp từ clipboard vào khung chat.`);
     }
   };
 
@@ -164,6 +180,7 @@ export default function CeoChatCommandBox({
     setSending(true);
     try {
       const form = new FormData();
+      form.append("scope", scope);
       form.append("text", textToSend);
       form.append("mode", effectiveMode);
       form.append("auto_run", "true");
@@ -171,7 +188,7 @@ export default function CeoChatCommandBox({
         form.append("files", pf.file, pf.file.name);
       }
 
-      const res = await fetch("/api/ceo/chat", {
+      const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, {
         method: "POST",
         body: form,
       }).then((r) => r.json());
@@ -188,31 +205,45 @@ export default function CeoChatCommandBox({
       const dr = res.ceo_message?.dispatch_result;
       if (dr) {
         onNotify(
-          `CEO đã tiếp nhận ${dr.request_id}, phân rã xuống ${dr.departments.length} phòng ban & kích chạy ${dr.auto_execution_started} Agent.`
+          isDept
+            ? `${departmentName || meta?.department_name || "Phòng"} đã nhận ${dr.request_id}, lưu tệp vào kho riêng & kích chạy ${dr.auto_execution_started} Agent.`
+            : `CEO đã tiếp nhận ${dr.request_id}, lưu tệp vào IN/chu-tich & phân rã xuống ${dr.departments.length} phòng ban.`
         );
         await onDataChanged();
       } else {
-        onNotify("CEO đã phản hồi chỉ đạo của Chủ tịch.");
+        onNotify(isDept ? "Giám đốc phòng đã phản hồi." : "CEO đã phản hồi chỉ đạo của Chủ tịch.");
       }
     } catch (err: any) {
-      onNotify(err?.message || "Lỗi gửi tin nhắn tới CEO", true);
+      onNotify(err?.message || "Lỗi gửi tin nhắn", true);
     } finally {
       setSending(false);
     }
   };
 
   const handleClearChat = async () => {
-    if (typeof window !== "undefined" && !window.confirm("Bắt đầu cuộc trò chuyện mới với CEO? (Các đầu việc đã giao xuống phòng ban vẫn được giữ nguyên).")) {
+    if (typeof window !== "undefined" && !window.confirm("Bắt đầu cuộc trò chuyện mới? (Các đầu việc và tệp đã lưu trong BUSINESS DATA vẫn được giữ nguyên).")) {
       return;
     }
     try {
-      const res = await fetch("/api/ceo/chat", { method: "DELETE" }).then((r) => r.json());
+      const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { method: "DELETE" }).then((r) => r.json());
       if (res.ok && res.store?.messages) {
         setMessages(res.store.messages);
-        onNotify("Đã mở cuộc hội thoại mới với Tổng Giám Đốc (CEO).");
+        onNotify("Đã mở cuộc hội thoại mới.");
       }
     } catch {}
   };
+
+  const openScopedExplorer = (targetExplorerPath: string) => {
+    if (onOpenDataFolder) {
+      onOpenDataFolder(targetExplorerPath);
+    } else {
+      onNavigatePath(`/du-lieu-doanh-nghiep?folder=${encodeURIComponent(targetExplorerPath)}`);
+    }
+  };
+
+  const quickPrompts = isDept
+    ? getDeptQuickPrompts(departmentName || meta?.department_name || "Phòng ban")
+    : GLOBAL_QUICK_PROMPTS;
 
   return (
     <div
@@ -231,14 +262,25 @@ export default function CeoChatCommandBox({
             <Sparkles size={17} />
           </div>
           <div>
-            <div style={{ fontWeight: 700, fontSize: "0.98rem", color: "#09090b", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span>Chat Chỉ Đạo Trực Tiếp Với CEO</span>
+            <div style={{ fontWeight: 700, fontSize: "0.96rem", color: "#09090b", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>
+                {isDept
+                  ? `Chat Đa Phương Thức Chủ Tịch / CEO ➔ ${departmentName || meta?.department_name || "Phòng ban"}`
+                  : "Chat Chỉ Đạo Trực Tiếp Với CEO"}
+              </span>
               <span className="pill pill-ok" style={{ fontSize: "0.7rem" }}>
-                {meta?.ceo_name || "Tổng Giám Đốc (CEO AI)"} · {meta?.total_departments || 12} phòng sẵn sàng
+                {meta?.ceo_name || (isDept ? "Giám đốc phòng" : "Tổng Giám Đốc (CEO AI)")}
+                {!isDept ? ` · ${meta?.total_departments || 12} phòng` : ` · ${meta?.dept_agents_count ?? ""} Agent`}
               </span>
             </div>
-            <div className="muted" style={{ fontSize: "0.78rem" }}>
-              Nhắn chỉ đạo, dán ảnh (<code>Ctrl+V</code>) hoặc kéo thả file ➔ CEO tự phân rã công việc xuống từng phòng ban &amp; kích Agent chạy ngay.
+            <div className="muted" style={{ fontSize: "0.76rem", marginTop: 2 }}>
+              File/ảnh tải ở đây tự lưu vào <code>{meta?.data_in_chat_folder || (isDept ? "BUSINESS DATA/IN/<phong>/tu-khung-chat" : "BUSINESS DATA/IN/chu-tich/tu-khung-chat")}</code> · Trần Token AI:{" "}
+              <b>{meta?.token_budget || 1800} tokens</b> (chống đọc thừa)
+              {(meta?.allowed_sync_sources || []).length > 0 && (
+                <>
+                  {" "}· Sync: <code>{(meta.allowed_sync_sources as string[]).join(", ")}</code>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -246,17 +288,23 @@ export default function CeoChatCommandBox({
         <div className="btn-row">
           <button
             type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => openScopedExplorer(meta?.explorer_in_path || "IN/chu-tich")}
+            title="Mở thư mục IN/OUT của phạm vi này trong Trình quản lý Windows Explorer"
+          >
+            <FolderOpen size={13} /> Kho dữ liệu {isDept ? "phòng" : "Chủ tịch"}
+          </button>
+          <button
+            type="button"
             className={`btn btn-sm ${mode === "DISPATCH" ? "btn-active-blue" : "btn-secondary"}`}
             onClick={() => setMode("DISPATCH")}
-            title="CEO tự động tạo Yêu cầu Chủ tịch, phân rã từng phòng và kích chạy Agent ngay"
           >
-            CEO phân rã &amp; giao phòng ngay
+            {isDept ? "Giao phòng chạy ngay" : "CEO phân rã & giao phòng"}
           </button>
           <button
             type="button"
             className={`btn btn-sm ${mode === "CHAT_ONLY" ? "btn-active-blue" : "btn-secondary"}`}
             onClick={() => setMode("CHAT_ONLY")}
-            title="Trao đổi chiến lược với CEO trước khi bấm đẩy việc"
           >
             Chỉ thảo luận
           </button>
@@ -272,7 +320,7 @@ export default function CeoChatCommandBox({
       </div>
 
       {/* MESSAGE THREAD */}
-      <div className="ceo-chat-thread" ref={threadRef}>
+      <div className="ceo-chat-thread" ref={threadRef} style={isDept ? { maxHeight: 300 } : undefined}>
         {messages.map((m) => {
           const isChairman = m.role === "chairman";
           return (
@@ -285,10 +333,11 @@ export default function CeoChatCommandBox({
 
               <div className={`ceo-msg-bubble ${isChairman ? "is-chairman" : "is-ceo"}`}>
                 <div className="ceo-msg-meta">
-                  <b>{isChairman ? "Chủ tịch Tony Phạm" : "Tổng Giám Đốc (CEO AI)"}</b>
+                  <b>{isChairman ? "Chủ tịch Tony Phạm" : isDept ? `Giám đốc ${departmentName || meta?.department_code || "Phòng"}` : "Tổng Giám Đốc (CEO AI)"}</b>
                   <span>{m.created_at}</span>
                   {!isChairman && m.ceo_brain_used && (
                     <span className="pill" style={{ fontSize: "0.68rem", padding: "0 6px" }}>
+                      <Cpu size={10} style={{ marginRight: 3 }} />
                       {m.ceo_brain_used}
                     </span>
                   )}
@@ -304,7 +353,7 @@ export default function CeoChatCommandBox({
                           type="button"
                           className="ceo-att-img-btn"
                           onClick={() => setLightboxImg({ url: att.preview_url, name: att.filename })}
-                          title={`Xem phóng to ${att.filename}`}
+                          title={`Xem phóng to ${att.filename} (${att.relative_path})`}
                         >
                           <img src={att.preview_url} alt={att.filename} />
                           <span>{att.filename}</span>
@@ -328,16 +377,16 @@ export default function CeoChatCommandBox({
 
                 <div className="ceo-msg-text">{renderFormattedText(m.content)}</div>
 
-                {/* LIVE CEO DECOMPOSITION RESULT CARD */}
+                {/* LIVE DECOMPOSITION RESULT CARD */}
                 {m.dispatch_result && (
                   <div className="ceo-dispatch-card">
                     <div className="row-head" style={{ alignItems: "center", marginBottom: 8 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                         <CheckCircle2 size={15} color="#15803d" />
                         <b style={{ color: "#135638" }}>
-                          CEO đã tạo {m.dispatch_result.request_id} &amp; phân rã xuống {m.dispatch_result.departments.length} phòng ban
+                          Đã tạo {m.dispatch_result.request_id} &amp; giao {m.dispatch_result.departments.length} đầu việc phòng ban
                         </b>
-                        <span className="pill pill-ok">Đã kích chạy {m.dispatch_result.auto_execution_started} Agent</span>
+                        <span className="pill pill-ok">Kích chạy {m.dispatch_result.auto_execution_started} Agent</span>
                       </div>
                       <button
                         type="button"
@@ -387,16 +436,15 @@ export default function CeoChatCommandBox({
                   </div>
                 )}
 
-                {/* Quick Escalate-to-Dispatch button if message was CHAT_ONLY */}
-                {!isChairman && m.mode === "CHAT_ONLY" && !m.dispatch_result && m.id !== "CEO-WELCOME-001" && (
+                {!isChairman && m.mode === "CHAT_ONLY" && !m.dispatch_result && !m.id.includes("WELCOME") && (
                   <div className="btn-row" style={{ marginTop: 8 }}>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={sending}
-                      onClick={() => submitMessage(`Triển khai ngay phương án CEO vừa đề xuất: ${m.content.slice(0, 260)}`, "DISPATCH")}
+                      onClick={() => submitMessage(`Triển khai ngay phương án vừa đề xuất: ${m.content.slice(0, 260)}`, "DISPATCH")}
                     >
-                      <Send size={12} /> Chốt &amp; Giao CEO phân rã xuống phòng ban ngay
+                      <Send size={12} /> Chốt &amp; Giao chạy ngay
                     </button>
                   </div>
                 )}
@@ -414,8 +462,8 @@ export default function CeoChatCommandBox({
               <span className="working-spinner" />
               <span>
                 {mode === "DISPATCH"
-                  ? "CEO đang phân tích nội dung/ảnh đính kèm, phân rã đầu việc xuống từng phòng ban & kích hoạt Agent..."
-                  : "CEO đang phân tích câu hỏi của Chủ tịch..."}
+                  ? "Đang lưu tệp vào đúng phân vùng BUSINESS DATA/IN, phân rã đầu việc & kích hoạt Agent..."
+                  : "Đang phân tích câu hỏi của Chủ tịch theo phạm vi dữ liệu tiết kiệm token..."}
               </span>
             </div>
           </div>
@@ -424,7 +472,7 @@ export default function CeoChatCommandBox({
 
       {/* QUICK PROMPT CHIPS */}
       <div className="ceo-quick-chips">
-        {QUICK_PROMPTS.map((qp, i) => (
+        {quickPrompts.map((qp, i) => (
           <button
             key={i}
             type="button"
@@ -494,7 +542,7 @@ export default function CeoChatCommandBox({
             className="btn btn-secondary btn-sm"
             disabled={sending}
             onClick={() => imgInputRef.current?.click()}
-            title="Thêm ảnh mẫu, ảnh chụp màn hình Ads/báo cáo (hoặc bấm Ctrl+V dán trực tiếp)"
+            title="Thêm ảnh mẫu, ảnh Ads/báo cáo (hoặc bấm Ctrl+V dán trực tiếp)"
           >
             <ImageIcon size={14} /> Thêm ảnh
           </button>
@@ -523,9 +571,11 @@ export default function CeoChatCommandBox({
             }
           }}
           placeholder={
-            mode === "DISPATCH"
-              ? "Nhắn chỉ đạo cho CEO (hoặc dán ảnh Ctrl+V / kéo thả file)... Nhấn Enter để CEO phân rã & giao thẳng xuống từng phòng ban!"
-              : "Hỏi đáp hoặc bàn chiến lược với Tổng Giám Đốc (CEO AI)... Nhấn Enter để gửi"
+            isDept
+              ? `Nhắn chỉ đạo trực tiếp cho ${departmentName || "phòng"} (dán ảnh Ctrl+V / kéo thả file ➔ lưu thẳng vào IN phòng)...`
+              : mode === "DISPATCH"
+              ? "Nhắn chỉ đạo cho CEO (hoặc dán ảnh Ctrl+V / kéo thả file ➔ lưu vào IN/chu-tich & phân rã xuống từng phòng ban)..."
+              : "Hỏi đáp chiến lược với Tổng Giám Đốc (CEO AI)... Nhấn Enter để gửi"
           }
         />
 
@@ -535,7 +585,7 @@ export default function CeoChatCommandBox({
           disabled={sending || (!input.trim() && pendingFiles.length === 0)}
           onClick={() => submitMessage()}
         >
-          <Send size={15} /> {mode === "DISPATCH" ? "Đẩy CEO phân rã" : "Gửi CEO"}
+          <Send size={15} /> {mode === "DISPATCH" ? (isDept ? "Giao phòng chạy" : "Đẩy CEO phân rã") : "Gửi"}
         </button>
       </div>
 

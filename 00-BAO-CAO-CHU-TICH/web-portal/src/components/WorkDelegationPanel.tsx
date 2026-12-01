@@ -39,6 +39,7 @@ import type {
   TaskFrequency,
 } from "@/lib/work-service";
 import AdsWatchdogPanel from "./AdsWatchdogPanel";
+import CeoChatCommandBox from "./CeoChatCommandBox";
 import {
   buildDeptSeoSlug,
   buildWorkAgentLeafPath,
@@ -1539,6 +1540,21 @@ export default function WorkDelegationPanel({
               </div>
             </div>
           </div>
+
+          {/* KHUNG CHAT ĐA PHƯƠNG THỨC (ẢNH/FILE) TRỰC TIẾP VỚI GIÁM ĐỐC PHÒNG */}
+          {!activeTaskLeaf && selectedDeptId && (
+            <CeoChatCommandBox
+              key={`work-dept-chat-${selectedDeptId}`}
+              scope={selectedDeptId}
+              departmentName={selectedDeptDisplayName}
+              onNavigatePath={(href) => onNavigatePath?.(href)}
+              onNotify={onNotify}
+              onDataChanged={async () => {
+                await loadDeptBoard(selectedDeptId);
+                await onDataChanged();
+              }}
+            />
+          )}
 
           {/* LEAF DETAIL CARD: CHI TIẾT 1 NHIỆM VỤ AGENT (/phong-ban/[dept]/nhiem-vu/[task]) */}
           {deptSubView === "tasks" && activeTaskLeaf && (

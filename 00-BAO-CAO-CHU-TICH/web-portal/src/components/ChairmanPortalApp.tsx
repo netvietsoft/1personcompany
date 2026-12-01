@@ -167,6 +167,7 @@ export default function ChairmanPortalApp({
   const [workInitialDept, setWorkInitialDept] = useState("orch-marketing");
   const [workInitialSubView, setWorkInitialSubView] = useState<"ceo" | "dept">("ceo");
   const [autonomyInitialSubView, setAutonomyInitialSubView] = useState<"routing" | "connectors" | "discovery">("routing");
+  const [businessDataFolder, setBusinessDataFolder] = useState<string>("");
 
   // Sub-views
   const [deptSubtab, setDeptSubtab] = useState<"detail" | "intervene" | "handoffs">("detail");
@@ -764,7 +765,13 @@ export default function ChairmanPortalApp({
 
   const navigatePath = useCallback(
     (href: string) => {
-      const parsed = parsePortalSlugPath(href);
+      const [cleanPath, queryStr] = (href || "").split("?");
+      if (queryStr) {
+        const sp = new URLSearchParams(queryStr);
+        const f = sp.get("folder");
+        if (f) setBusinessDataFolder(f);
+      }
+      const parsed = parsePortalSlugPath(cleanPath);
       setTab(parsed.tab);
       setMobileDrawerOpen(false);
       if (href && pathname !== href) {
@@ -772,6 +779,14 @@ export default function ChairmanPortalApp({
       }
     },
     [pathname, router]
+  );
+
+  const openDataFolder = useCallback(
+    (folderPath: string) => {
+      setBusinessDataFolder(folderPath);
+      navigatePath(`/du-lieu-doanh-nghiep?folder=${encodeURIComponent(folderPath)}`);
+    },
+    [navigatePath]
   );
 
   const selectTab = (next: TabKey) => {
@@ -1219,7 +1234,9 @@ export default function ChairmanPortalApp({
           <>
             {/* KHUNG CHAT ĐA PHƯƠNG THỨC (ẢNH/FILE) TRỰC TIẾP VỚI CEO -> PHÂN RÃ PHÒNG BAN */}
             <CeoChatCommandBox
+              scope="chu-tich"
               onNavigatePath={navigatePath}
+              onOpenDataFolder={openDataFolder}
               onNotify={notify}
               onDataChanged={loadAll}
             />
@@ -1466,7 +1483,12 @@ export default function ChairmanPortalApp({
 
         {/* TAB 1F: BUSINESS DATA LAKE (IN = EXISTING BUSINESS INPUT, OUT = CLEANED HEALTH REPORTS & FINISHED PRODUCTS) */}
         {tab === "businessdata" && (
-          <BusinessDataPanel departments={departments} onNotify={notify} onDataChanged={loadAll} />
+          <BusinessDataPanel
+            departments={departments}
+            initialFolder={businessDataFolder}
+            onNotify={notify}
+            onDataChanged={loadAll}
+          />
         )}
 
         {/* TAB 1E: CORPORATE RESOURCES (AVAILABLE / REMAINING / RESOURCE REQUESTS) */}
@@ -2087,6 +2109,20 @@ export default function ChairmanPortalApp({
                             </div>
                           )}
                         </div>
+
+                        {/* KHUNG CHAT ĐA PHƯƠNG THỨC (ẢNH/FILE) CHỦ TỊCH / CEO -> PHÒNG BAN */}
+                        <CeoChatCommandBox
+                          key={`dept-chat-${deptDetail.manifest.id}`}
+                          scope={deptDetail.manifest.id}
+                          departmentName={deptDetail.manifest.name}
+                          onNavigatePath={navigatePath}
+                          onOpenDataFolder={openDataFolder}
+                          onNotify={notify}
+                          onDataChanged={async () => {
+                            await loadDepartmentDetail(deptDetail.manifest.id);
+                            await loadAll();
+                          }}
+                        />
 
                         <div className="card">
                           <div className="card-head">

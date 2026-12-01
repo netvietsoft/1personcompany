@@ -2513,3 +2513,343 @@ textarea:focus {
     width: 100%;
   }
 }
+
+/* =========================================================
+   WINDOWS EXPLORER — BUSINESS DATA MANAGER
+   ========================================================= */
+.win-exp-shell {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  background: #ffffff;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  overflow: hidden;
+  min-height: 560px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+}
+
+.win-exp-tree {
+  background: #f8fafc;
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.win-exp-tree-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #09090b;
+  border-bottom: 1px solid var(--border-hairline);
+  background: #ffffff;
+}
+
+.win-exp-tree-body {
+  padding: 8px 6px;
+  overflow-y: auto;
+  max-height: 640px;
+}
+
+.win-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: #18181b;
+  user-select: none;
+  transition: background 0.12s ease;
+}
+
+.win-tree-row:hover {
+  background: #e2e8f0;
+}
+
+.win-tree-row.is-selected {
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.win-tree-chevron {
+  border: none;
+  background: transparent;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.win-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.win-tree-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.win-tree-row.is-selected .win-tree-badge {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.win-exp-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #ffffff;
+}
+
+.win-exp-main.is-drag-over {
+  background: #f0f9ff;
+  outline: 2px dashed #2563eb;
+  outline-offset: -4px;
+}
+
+.win-exp-addressbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: #ffffff;
+  flex-wrap: wrap;
+}
+
+.win-exp-breadcrumbs {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.win-crumb-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.win-crumb-btn:hover {
+  background: #e2e8f0;
+  color: #09090b;
+}
+
+.win-crumb-btn.is-current {
+  color: #135638;
+  font-weight: 700;
+}
+
+.win-exp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 3px 8px;
+  background: #f8fafc;
+  width: 210px;
+}
+
+.win-exp-search input {
+  border: none !important;
+  background: transparent !important;
+  padding: 2px 0 !important;
+  font-size: 0.78rem;
+  outline: none !important;
+  width: 100%;
+}
+
+.btn-icon-xs {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  color: #64748b;
+}
+
+.win-exp-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border-hairline);
+  flex-wrap: wrap;
+}
+
+.win-exp-quickbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: #f0fdf4;
+  border-bottom: 1px solid #bbf7d0;
+  flex-wrap: wrap;
+}
+
+.win-exp-body {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.win-exp-empty {
+  padding: 46px 16px;
+  text-align: center;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.win-exp-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.win-exp-table th,
+.win-exp-table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+
+.win-row-folder {
+  background: #fafcff;
+}
+
+.win-entry-btn {
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  cursor: pointer;
+  color: #09090b;
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.win-entry-btn:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.win-mini-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.win-exp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.win-grid-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 10px;
+  background: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.win-grid-card:hover {
+  border-color: #2563eb;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
+}
+
+.win-grid-thumb {
+  width: 100%;
+  height: 82px;
+  border-radius: 7px;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.win-grid-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.win-grid-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #09090b;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.win-code-editor {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  padding: 12px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: #fcfcfd;
+  color: #09090b;
+  resize: vertical;
+}
+
+@media (max-width: 960px) {
+  .win-exp-shell {
+    grid-template-columns: 1fr;
+  }
+  .win-exp-tree {
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+  .win-exp-tree-body {
+    max-height: 220px;
+  }
+}

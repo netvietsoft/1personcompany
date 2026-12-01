@@ -4,6 +4,7 @@ import {
   clearCeoChatHistory,
   getCeoChatHistory,
   getCeoChatSummaryMeta,
+  normalizeChatScope,
   saveUploadedChatFiles,
   sendChairmanMessageToCeo,
   type CeoChatAttachment,
@@ -11,15 +12,18 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const url = new URL(req.url);
+    const scope = normalizeChatScope(url.searchParams.get("scope"));
     return NextResponse.json({
       ok: true,
-      store: getCeoChatHistory(),
-      meta: getCeoChatSummaryMeta(),
+      scope,
+      store: getCeoChatHistory(scope),
+      meta: getCeoChatSummaryMeta(scope),
     });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Lỗi tải hội thoại CEO" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: err?.message || "Lỗi tải hội thoại" }, { status: 500 });
   }
 }
 
@@ -33,6 +37,8 @@ export async function POST(req: Request) {
 
   try {
     const contentType = (req.headers.get("content-type") || "").toLowerCase();
+    const url = new URL(req.url);
+    let scope = normalizeChatScope(url.searchParams.get("scope"));
     let text = "";
     let mode: "DISPATCH" | "CHAT_ONLY" = "DISPATCH";
     let autoRun = true;
@@ -41,16 +47,18 @@ export async function POST(req: Request) {
 
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
+      if (form.get("scope")) scope = normalizeChatScope(String(form.get("scope")));
       text = String(form.get("text") || "");
       mode = String(form.get("mode") || "DISPATCH") === "CHAT_ONLY" ? "CHAT_ONLY" : "DISPATCH";
       autoRun = String(form.get("auto_run") || "true") !== "false";
       useLiveLlm = String(form.get("use_live_llm") || "true") !== "false";
       const fileEntries = form.getAll("files").filter((x): x is File => typeof x !== "string" && x.size > 0);
       if (fileEntries.length > 0) {
-        attachments = await saveUploadedChatFiles(fileEntries);
+        attachments = await saveUploadedChatFiles(fileEntries, scope);
       }
     } else {
       const body = await req.json();
+      if (body.scope) scope = normalizeChatScope(String(body.scope));
       text = String(body.text || "");
       mode = body.mode === "CHAT_ONLY" ? "CHAT_ONLY" : "DISPATCH";
       autoRun = body.auto_run !== false;
@@ -64,12 +72,13 @@ export async function POST(req: Request) {
       text,
       attachments,
       mode,
+      scope,
       auto_run: autoRun,
       use_live_llm: useLiveLlm,
     });
-    return NextResponse.json({ ok: true, ...res, meta: getCeoChatSummaryMeta() });
+    return NextResponse.json({ ok: true, scope, ...res, meta: getCeoChatSummaryMeta(scope) });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Lỗi gửi chỉ đạo tới CEO" }, { status: 400 });
+    return NextResponse.json({ ok: false, error: err?.message || "Lỗi gửi chỉ đạo" }, { status: 400 });
   }
 }
 
@@ -77,8 +86,10 @@ export async function DELETE(req: Request) {
   const auth = checkChairmanPin(req.headers);
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
   try {
-    const store = clearCeoChatHistory();
-    return NextResponse.json({ ok: true, store });
+    const url = new URL(req.url);
+    const scope = normalizeChatScope(url.searchParams.get("scope"));
+    const store = clearCeoChatHistory(scope);
+    return NextResponse.json({ ok: true, scope, store });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message || "Lỗi tạo cuộc trò chuyện mới" }, { status: 400 });
   }

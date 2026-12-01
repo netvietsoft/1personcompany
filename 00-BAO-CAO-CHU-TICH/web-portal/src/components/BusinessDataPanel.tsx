@@ -1,32 +1,52 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Check,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
+  FileCode2,
+  FileImage,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Folder,
   FolderInput,
+  FolderOpen,
   FolderOutput,
-  Mail,
-  MailOpen,
+  FolderPlus,
+  FolderSync,
+  Grid,
+  HardDrive,
+  List,
+  MoveRight,
+  RefreshCw,
+  Save,
+  Search,
   Send,
-  Share2,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import type { DepartmentSummary } from "@/lib/types";
-import type { BusinessDataFileItem, BusinessDataZone } from "@/lib/business-data-service";
+import type {
+  BusinessDataFileItem,
+  BusinessDataZone,
+  DataSyncSourceDef,
+  DepartmentDataScopeRule,
+  ExplorerTreeNode,
+} from "@/lib/business-data-service";
 
 interface BusinessDataPanelProps {
   departments: DepartmentSummary[];
+  initialFolder?: string;
   onNotify: (msg: string, err?: boolean) => void;
   onDataChanged?: () => Promise<void>;
 }
@@ -37,58 +57,156 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function findTreeNode(root: ExplorerTreeNode | null, targetPath: string): ExplorerTreeNode | null {
+  if (!root) return null;
+  if (root.path === targetPath) return root;
+  for (const child of root.children || []) {
+    const found = findTreeNode(child, targetPath);
+    if (found) return found;
+  }
+  return null;
+}
+
+function collectAllFolders(root: ExplorerTreeNode | null, acc: Array<{ path: string; label: string; depth: number }> = [], depth = 0) {
+  if (!root) return acc;
+  if (root.path) {
+    acc.push({ path: root.path, label: root.label, depth });
+  }
+  for (const c of root.children || []) {
+    collectAllFolders(c, acc, depth + 1);
+  }
+  return acc;
+}
+
+const ORIGIN_META: Record<BusinessDataFileItem["source_origin"], { label: string; cls: string }> = {
+  "tu-khung-chat": { label: "1. Từ khung Chat", cls: "pill-blue" },
+  "upload-truc-tiep": { label: "2. Upload trực tiếp", cls: "pill-ok" },
+  "data-sync": { label: "Data Sync", cls: "pill-warn" },
+  "ai-output": { label: "Thành phẩm AI / OUT", cls: "pill-ok" },
+  legacy: { label: "Dữ liệu sẵn có", cls: "pill" },
+};
+
 export default function BusinessDataPanel({
   departments,
+  initialFolder,
   onNotify,
   onDataChanged,
 }: BusinessDataPanelProps) {
-  const [subView, setSubView] = useState<"in" | "out" | "rules">("in");
+  const [subView, setSubView] = useState<"explorer" | "token_policy" | "cloud_guide">("explorer");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [currentFolder, setCurrentFolder] = useState<string>(initialFolder || "IN");
+  const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({
+    "": true,
+    IN: true,
+    OUT: true,
+    "IN/chu-tich": true,
+    "IN/chung": true,
+    "IN/data-sync": true,
+  });
   const [search, setSearch] = useState("");
-  const [readFilter, setReadFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
   const [busy, setBusy] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
 
   const [summary, setSummary] = useState<any>(null);
+  const [tree, setTree] = useState<ExplorerTreeNode | null>(null);
+  const [scopePolicy, setScopePolicy] = useState<{
+    principles: string[];
+    departments: DepartmentDataScopeRule[];
+    sync_sources: DataSyncSourceDef[];
+  } | null>(null);
   const [inFiles, setInFiles] = useState<BusinessDataFileItem[]>([]);
   const [outFiles, setOutFiles] = useState<BusinessDataFileItem[]>([]);
   const [promotableReports, setPromotableReports] = useState<
     Array<{ relative_path: string; filename: string; department_name: string; folder_kind: string; updated_at: string }>
   >([]);
 
-  // Modals
-  const [showUploadModal, setShowUploadModal] = useState(false);
-  const [uploadZone, setUploadZone] = useState<BusinessDataZone>("IN");
-  const [uploadSubfolder, setUploadSubfolder] = useState("");
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  // File / Folder CRUD Modals
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
 
-  const [showTextModal, setShowTextModal] = useState(false);
-  const [textForm, setTextForm] = useState({
-    zone: "IN" as BusinessDataZone,
-    filename: "du_lieu_doanh_nghiep.csv",
-    subfolder: "",
-    content: "",
+  const [showNewFileModal, setShowNewFileModal] = useState(false);
+  const [newFileForm, setNewFileForm] = useState({
+    filename: "ghi_chu_du_lieu.md",
+    content: "# Ghi chú dữ liệu\n\n",
   });
 
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [publishSource, setPublishSource] = useState("");
-  const [publishSubfolder, setPublishSubfolder] = useState("");
+  const [publishSubfolder, setPublishSubfolder] = useState("chu-tich");
+
+  const [renameTarget, setRenameTarget] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
+  const [renameInput, setRenameInput] = useState("");
+
+  const [moveTarget, setMoveTarget] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
+  const [moveDest, setMoveDest] = useState("IN/chung/upload-truc-tiep");
 
   const [assignTarget, setAssignTarget] = useState<BusinessDataFileItem | null>(null);
   const [assignForm, setAssignForm] = useState({
-    department_id: "orch-tai-chinh",
-    instruction: "Làm sạch dữ liệu, phân tích sức khỏe doanh nghiệp và xuất báo cáo chuẩn sang BUSINESS DATA/OUT/.",
+    department_id: departments[0]?.department_id || "orch-ceo",
+    instruction: "Phân tích tệp dữ liệu trong phạm vi phòng và xuất báo cáo chuẩn sang BUSINESS DATA/OUT.",
     priority: "HIGH" as "LOW" | "MEDIUM" | "HIGH" | "URGENT",
     deadline: "2026-12-20",
   });
 
-  // Live Docs Reader Modal
-  const [previewMode, setPreviewMode] = useState<"docs" | "raw">("docs");
-  const [previewFile, setPreviewFile] = useState<any>(null);
+  // Preview + Inline Editor Modal
+  const [editorFile, setEditorFile] = useState<{
+    explorer_path: string;
+    relative_path: string;
+    filename: string;
+    ext: string;
+    size_bytes: number;
+    estimated_tokens: number;
+    is_image: boolean;
+    is_editable_text: boolean;
+    raw_url: string;
+    download_url: string;
+    updated_at: string;
+    content: string | null;
+    truncated: boolean;
+    seo_slug?: string;
+    seo_url?: string;
+  } | null>(null);
+  const [editorText, setEditorText] = useState("");
+  const [editorDirty, setEditorDirty] = useState(false);
+
+  // Sync URL ?folder=... if provided on first load or when initialFolder prop changes
+  useEffect(() => {
+    if (initialFolder) {
+      setCurrentFolder(initialFolder);
+      setSubView("explorer");
+      const segs = initialFolder.split("/").filter(Boolean);
+      const nextExp: Record<string, boolean> = { "": true };
+      let acc = "";
+      for (const s of segs) {
+        acc = acc ? `${acc}/${s}` : s;
+        nextExp[acc] = true;
+      }
+      setExpandedPaths((prev) => ({ ...prev, ...nextExp }));
+    } else if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const f = sp.get("folder");
+      if (f) {
+        setCurrentFolder(f);
+        const segs = f.split("/").filter(Boolean);
+        const nextExp: Record<string, boolean> = { "": true };
+        let acc = "";
+        for (const s of segs) {
+          acc = acc ? `${acc}/${s}` : s;
+          nextExp[acc] = true;
+        }
+        setExpandedPaths((prev) => ({ ...prev, ...nextExp }));
+      }
+    }
+  }, [initialFolder]);
 
   const loadData = useCallback(async () => {
     try {
-      const r = await fetch("/api/business-data").then((x) => x.json());
+      const r = await fetch("/api/business-data", { cache: "no-store" }).then((x) => x.json());
       if (r.ok) {
         setSummary(r.summary || null);
+        setTree(r.tree || null);
+        setScopePolicy(r.scope_policy || null);
         setInFiles(r.in_files || []);
         setOutFiles(r.out_files || []);
         setPromotableReports(r.promotable_reports || []);
@@ -106,127 +224,291 @@ export default function BusinessDataPanel({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setShowUploadModal(false);
-      setShowTextModal(false);
+      setShowNewFolderModal(false);
+      setShowNewFileModal(false);
       setShowPublishModal(false);
+      setRenameTarget(null);
+      setMoveTarget(null);
       setAssignTarget(null);
-      setPreviewFile(null);
+      setEditorFile(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const exportUrl = (slug: string, format: "docx" | "xlsx" | "docs" | "original") =>
-    `/api/deliverables/export?slug=${encodeURIComponent(slug)}&format=${format}`;
+  const allFiles = useMemo(() => [...inFiles, ...outFiles], [inFiles, outFiles]);
+  const allFoldersList = useMemo(() => collectAllFolders(tree), [tree]);
 
-  const openPreview = async (item: BusinessDataFileItem) => {
-    setBusy(true);
-    try {
-      const r = await fetch(
-        `/api/deliverables?file=${encodeURIComponent(item.relative_path)}&markRead=1`
-      ).then((x) => x.json());
-      if (!r.ok) throw new Error(r.error);
-      setPreviewMode("docs");
-      setPreviewFile(r.file);
-      await loadData();
-      if (onDataChanged) await onDataChanged();
-    } catch (err: any) {
-      onNotify(err?.message || "Không mở xem trực tiếp tệp này (hãy dùng nút Tải file gốc).", true);
-    } finally {
-      setBusy(false);
+  const activeNode = useMemo(() => {
+    if (!tree) return null;
+    return findTreeNode(tree, currentFolder) || findTreeNode(tree, "IN") || tree;
+  }, [tree, currentFolder]);
+
+  const navigateToFolder = useCallback((folderPath: string) => {
+    setCurrentFolder(folderPath);
+    setSubView("explorer");
+    const segs = folderPath.split("/").filter(Boolean);
+    const nextExp: Record<string, boolean> = { "": true };
+    let acc = "";
+    for (const s of segs) {
+      acc = acc ? `${acc}/${s}` : s;
+      nextExp[acc] = true;
     }
-  };
+    setExpandedPaths((prev) => ({ ...prev, ...nextExp }));
+  }, []);
 
-  const handleToggleRead = async (item: BusinessDataFileItem) => {
-    setBusy(true);
-    try {
-      const nextRead = !item.is_read;
-      const r = await fetch("/api/deliverables", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: nextRead ? "MARK_READ" : "MARK_UNREAD",
-          relative_path: item.relative_path,
-        }),
-      }).then((x) => x.json());
-      if (!r.ok) throw new Error(r.error);
-      onNotify(nextRead ? "Đã đánh dấu Đã đọc." : "Đã chuyển về Chưa đọc.");
-      await loadData();
-      if (onDataChanged) await onDataChanged();
-    } catch (err: any) {
-      onNotify(err?.message || "Lỗi cập nhật trạng thái đọc", true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleShareSeoLink = async (item: BusinessDataFileItem) => {
-    const fullUrl =
-      typeof window !== "undefined" ? `${window.location.origin}${item.seo_url}` : item.seo_url;
-    try {
-      await navigator.clipboard?.writeText(fullUrl);
-      await fetch("/api/deliverables/share", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          relative_path: item.relative_path,
-          channel: "SHARE_LINK",
-          format: "docs",
-          recipient: "Link chia sẻ SEO",
-        }),
-      });
-      onNotify(`Đã sao chép URL chuẩn SEO: ${item.seo_url}`);
-    } catch {
-      onNotify(`URL chuẩn SEO: ${fullUrl}`);
-    }
-  };
-
-  const handleUploadSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!uploadFile) {
-      onNotify("Vui lòng chọn tệp cần tải lên.", true);
+  const goUpOneLevel = () => {
+    if (!currentFolder) return;
+    if (!currentFolder.includes("/")) {
+      navigateToFolder("");
       return;
     }
+    navigateToFolder(currentFolder.slice(0, currentFolder.lastIndexOf("/")));
+  };
+
+  // Direct subfolders & direct files inside currentFolder (or recursive search when search query is typed)
+  const visibleFolders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = activeNode?.children || [];
+    if (!q) return list;
+    return list.filter((c) => c.label.toLowerCase().includes(q) || c.name.toLowerCase().includes(q));
+  }, [activeNode, search]);
+
+  const visibleFiles = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      // Search inside currentFolder subtree!
+      const prefix = currentFolder ? `${currentFolder}/` : "";
+      return allFiles.filter((f) => {
+        const inScope = !prefix || f.explorer_path.startsWith(prefix);
+        if (!inScope) return false;
+        return (
+          f.filename.toLowerCase().includes(q) ||
+          f.explorer_path.toLowerCase().includes(q) ||
+          f.scope_label.toLowerCase().includes(q)
+        );
+      });
+    }
+    // Direct files inside activeNode.path
+    const folderPath = activeNode?.path || "";
+    return allFiles.filter((f) => {
+      const parent = f.explorer_path.includes("/")
+        ? f.explorer_path.slice(0, f.explorer_path.lastIndexOf("/"))
+        : "";
+      return parent === folderPath;
+    });
+  }, [allFiles, activeNode, currentFolder, search]);
+
+  const uploadFilesIntoCurrentFolder = async (files: FileList | File[]) => {
+    const arr = Array.from(files || []);
+    if (arr.length === 0) return;
+    let targetFolder = currentFolder || "IN/chung/upload-truc-tiep";
+    // If user drops into a department/chu-tich/chung parent folder under IN, guide cleanly to upload-truc-tiep if desired, OR keep exact folder!
+    if (targetFolder === "") targetFolder = "IN/chung/upload-truc-tiep";
     setBusy(true);
     try {
       const fd = new FormData();
-      fd.append("file", uploadFile);
-      fd.append("zone", uploadZone);
-      if (uploadSubfolder.trim()) fd.append("subfolder", uploadSubfolder.trim());
+      fd.append("explorer_folder", targetFolder);
+      for (const f of arr) {
+        fd.append("files", f, f.name);
+      }
       const r = await fetch("/api/business-data", { method: "POST", body: fd }).then((x) => x.json());
       if (!r.ok) throw new Error(r.error);
       onNotify(r.message);
-      setShowUploadModal(false);
-      setUploadFile(null);
-      setUploadSubfolder("");
-      setSubView(uploadZone === "OUT" ? "out" : "in");
       await loadData();
       if (onDataChanged) await onDataChanged();
     } catch (err: any) {
-      onNotify(err?.message || "Lỗi tải tệp lên BUSINESS DATA", true);
+      onNotify(err?.message || "Lỗi tải tệp lên", true);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleTextCreateSubmit = async (e: React.FormEvent) => {
+  const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newFolderName.trim()) return;
+    const parentPath = currentFolder || "IN/chung";
     setBusy(true);
     try {
       const r = await fetch("/api/business-data", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "CREATE_TEXT_DATA", ...textForm }),
+        body: JSON.stringify({
+          action: "CREATE_FOLDER",
+          parent_path: parentPath,
+          folder_name: newFolderName.trim(),
+        }),
       }).then((x) => x.json());
       if (!r.ok) throw new Error(r.error);
       onNotify(r.message);
-      setShowTextModal(false);
-      setTextForm({ ...textForm, content: "" });
-      setSubView(textForm.zone === "OUT" ? "out" : "in");
+      setNewFolderName("");
+      setShowNewFolderModal(false);
+      await loadData();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi tạo thư mục", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateNewFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFileForm.filename.trim()) return;
+    const targetFolder = currentFolder || "IN/chung/upload-truc-tiep";
+    setBusy(true);
+    try {
+      const r = await fetch("/api/business-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CREATE_TEXT_DATA",
+          explorer_folder: targetFolder,
+          filename: newFileForm.filename.trim(),
+          content: newFileForm.content,
+        }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      setShowNewFileModal(false);
+      setNewFileForm({ filename: "ghi_chu_du_lieu.md", content: "# Ghi chú dữ liệu\n\n" });
+      await loadData();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi tạo tệp", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openFileViewerEditor = async (item: BusinessDataFileItem) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/business-data/content?path=${encodeURIComponent(item.explorer_path)}`, {
+        cache: "no-store",
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      setEditorFile({ ...r.file, seo_slug: item.seo_slug, seo_url: item.seo_url });
+      setEditorText(r.file.content ?? "");
+      setEditorDirty(false);
+    } catch (err: any) {
+      onNotify(err?.message || "Không thể mở tệp này.", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveEditedFile = async () => {
+    if (!editorFile) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/business-data", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "EDIT_CONTENT",
+          path: editorFile.explorer_path,
+          content: editorText,
+        }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      setEditorDirty(false);
       await loadData();
       if (onDataChanged) await onDataChanged();
     } catch (err: any) {
-      onNotify(err?.message || "Lỗi lưu dữ liệu", true);
+      onNotify(err?.message || "Lỗi lưu tệp", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameInput.trim()) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/business-data", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "RENAME",
+          path: renameTarget.path,
+          new_name: renameInput.trim(),
+        }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      setRenameTarget(null);
+      await loadData();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi đổi tên", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMoveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveTarget || !moveDest) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/business-data", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "MOVE",
+          path: moveTarget.path,
+          target_folder: moveDest,
+        }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      setMoveTarget(null);
+      await loadData();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi di chuyển tệp", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entryPath: string, entryName: string, isDir: boolean) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Xóa vĩnh viễn ${isDir ? "thư mục (kèm tệp bên trong)" : "tệp"} "${entryName}" khỏi BUSINESS DATA/${entryPath}?`)
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/business-data?path=${encodeURIComponent(entryPath)}`, {
+        method: "DELETE",
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      if (editorFile?.explorer_path === entryPath) setEditorFile(null);
+      await loadData();
+      if (onDataChanged) await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa", true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSyncDataSources = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch("/api/business-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "SYNC_DATA_SOURCES" }),
+      }).then((x) => x.json());
+      if (!r.ok) throw new Error(r.error);
+      onNotify(r.message);
+      await loadData();
+      navigateToFolder("IN/data-sync");
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi đồng bộ Data Sync", true);
     } finally {
       setBusy(false);
     }
@@ -249,11 +531,10 @@ export default function BusinessDataPanel({
       if (!r.ok) throw new Error(r.error);
       onNotify(r.message);
       setShowPublishModal(false);
-      setSubView("out");
       await loadData();
       if (onDataChanged) await onDataChanged();
     } catch (err: any) {
-      onNotify(err?.message || "Lỗi xuất bản sang BUSINESS DATA/OUT", true);
+      onNotify(err?.message || "Lỗi xuất bản sang OUT", true);
     } finally {
       setBusy(false);
     }
@@ -278,644 +559,922 @@ export default function BusinessDataPanel({
       setAssignTarget(null);
       if (onDataChanged) await onDataChanged();
     } catch (err: any) {
-      onNotify(err?.message || "Lỗi giao phân tích dữ liệu", true);
+      onNotify(err?.message || "Lỗi giao việc phân tích", true);
     } finally {
       setBusy(false);
     }
   };
 
-  const filteredIn = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return inFiles.filter(
-      (f) => !q || `${f.filename} ${f.subfolder} ${f.category} ${f.relative_path}`.toLowerCase().includes(q)
+  // Recursive Windows Explorer Tree Renderer
+  const renderTreeNode = (node: ExplorerTreeNode, depth = 0) => {
+    const isExpanded = Boolean(expandedPaths[node.path]);
+    const isSelected = currentFolder === node.path;
+    const hasChildren = (node.children || []).length > 0;
+
+    return (
+      <div key={node.path || "ROOT"}>
+        <div
+          className={`win-tree-row ${isSelected ? "is-selected" : ""}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          onClick={() => navigateToFolder(node.path)}
+        >
+          <button
+            type="button"
+            className="win-tree-chevron"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpandedPaths((prev) => ({ ...prev, [node.path]: !prev[node.path] }));
+            }}
+            style={{ visibility: hasChildren ? "visible" : "hidden" }}
+            aria-label="Mở/thu gọn"
+          >
+            {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+
+          {node.kind === "root" ? (
+            <HardDrive size={14} color="#135638" />
+          ) : node.kind === "data-sync" || node.kind === "sync-source" ? (
+            <FolderSync size={14} color="#d97706" />
+          ) : node.zone === "OUT" ? (
+            <FolderOutput size={14} color="#15803d" />
+          ) : isSelected || isExpanded ? (
+            <FolderOpen size={14} color="#2563eb" />
+          ) : (
+            <Folder size={14} color="#475569" />
+          )}
+
+          <span className="win-tree-label" title={node.label}>
+            {node.label}
+          </span>
+          {node.file_count > 0 && <span className="win-tree-badge">{node.file_count}</span>}
+        </div>
+
+        {hasChildren && isExpanded && (
+          <div>{node.children.map((child) => renderTreeNode(child, depth + 1))}</div>
+        )}
+      </div>
     );
-  }, [inFiles, search]);
+  };
 
-  const filteredOut = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return outFiles.filter((f) => {
-      if (readFilter === "UNREAD" && f.is_read) return false;
-      if (readFilter === "READ" && !f.is_read) return false;
-      if (q && !`${f.filename} ${f.subfolder} ${f.category} ${f.seo_slug}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [outFiles, readFilter, search]);
+  const breadcrumbs = useMemo(() => {
+    const crumbs: Array<{ label: string; path: string }> = [{ label: "BUSINESS DATA", path: "" }];
+    if (!currentFolder) return crumbs;
+    const segs = currentFolder.split("/").filter(Boolean);
+    let acc = "";
+    for (const s of segs) {
+      acc = acc ? `${acc}/${s}` : s;
+      crumbs.push({ label: s, path: acc });
+    }
+    return crumbs;
+  }, [currentFolder]);
 
-  const outUnreadCount = summary?.out_unread_count ?? outFiles.filter((f) => !f.is_read).length;
+  const fileIcon = (f: BusinessDataFileItem) => {
+    if (f.is_image) return <FileImage size={16} color="#2563eb" />;
+    if (f.category === "EXCEL") return <FileSpreadsheet size={16} color="#15803d" />;
+    if (f.category === "DATA") return <FileCode2 size={16} color="#7c3aed" />;
+    return <FileText size={16} color="#475569" />;
+  };
 
   return (
-    <div className="rules-left-scope">
-      {/* 4 LIVE METRICS */}
-      <div className="metric-grid">
+    <div>
+      {/* TOP KPI STRIP */}
+      <div className="metric-grid" style={{ marginBottom: 14 }}>
         <div className="metric-card">
-          <div className="metric-label">Dữ liệu Đầu vào (BUSINESS DATA/IN)</div>
-          <div className="metric-value" style={{ color: "var(--accent-blue)" }}>{summary?.in_count ?? inFiles.length}</div>
-          <div className="metric-sub">{formatSize(summary?.in_size_bytes ?? 0)} · Dữ liệu gốc hiện có (AI chỉ đọc)</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">Dữ liệu Đầu ra &amp; Thành phẩm (OUT)</div>
-          <div className="metric-value" style={{ color: "var(--signal-ok)" }}>{summary?.out_count ?? outFiles.length}</div>
-          <div className="metric-sub">{formatSize(summary?.out_size_bytes ?? 0)} · Báo cáo sức khỏe &amp; sản phẩm</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">Báo cáo OUT chưa đọc</div>
-          <div className="metric-value" style={{ color: outUnreadCount > 0 ? "var(--accent-blue)" : "var(--signal-ok)" }}>
-            {outUnreadCount}
+          <div className="metric-label">BUSINESS DATA / IN (Đầu vào)</div>
+          <div className="metric-value" style={{ color: "#2563eb" }}>{summary?.in_count ?? 0}</div>
+          <div className="metric-sub">
+            {formatSize(summary?.in_size_bytes ?? 0)} · 2 nguồn: Khung Chat &amp; Upload trực tiếp
           </div>
-          <div className="metric-sub">Tự đồng bộ trạng thái đọc với Web Portal</div>
         </div>
         <div className="metric-card">
-          <div className="metric-label">Kết nối luồng Tập đoàn</div>
-          <div className="metric-value">CT-09</div>
-          <div className="metric-sub">IN ➔ 10 Phòng ban phân tích ➔ OUT</div>
+          <div className="metric-label">BUSINESS DATA / OUT (Thành phẩm)</div>
+          <div className="metric-value" style={{ color: "#15803d" }}>{summary?.out_count ?? 0}</div>
+          <div className="metric-sub">
+            {summary?.out_unread_count ?? 0} chưa đọc · {formatSize(summary?.out_size_bytes ?? 0)}
+          </div>
+        </div>
+        <div className="metric-card">
+          <div className="metric-label">Data Sync &amp; Phân vùng Phòng ban</div>
+          <div className="metric-value">{summary?.sync_sources_count ?? 8} nguồn</div>
+          <div className="metric-sub">
+            {summary?.department_folders_count ?? departments.length} thư mục phòng + Chủ tịch + Chung
+          </div>
+        </div>
+        <div className="metric-card">
+          <div className="metric-label">Chống đốt Token AI (Scoped Context)</div>
+          <div className="metric-value" style={{ color: "#135638" }}>
+            ~{summary?.estimated_token_savings_pct ?? 90}%
+          </div>
+          <div className="metric-sub">
+            Trần ~{summary?.avg_scoped_token_budget ?? 1800} tok/phòng (toàn kho thô: {(summary?.total_raw_tokens_estimate ?? 0).toLocaleString()} tok)
+          </div>
         </div>
       </div>
 
-      {/* SEGMENTED SWITCHER (NO SCROLL, MONOCHROME INACTIVE / COLORED ACTIVE) + ACTIONS */}
-      <div className="row-head" style={{ marginBottom: 16, alignItems: "center" }}>
-        <div className="segmented-wrap">
-          <div className="segmented">
-            <button className={`segmented-btn ${subView === "in" ? "active" : ""}`} onClick={() => setSubView("in")}>
-              <FolderInput size={14} /> Dữ liệu Đầu vào · IN ({inFiles.length})
-            </button>
-            <button className={`segmented-btn ${subView === "out" ? "active" : ""}`} onClick={() => setSubView("out")}>
-              <FolderOutput size={14} /> Đầu ra &amp; Thành phẩm · OUT ({outFiles.length})
-              {outUnreadCount > 0 && <span className="nav-badge">{outUnreadCount} mới</span>}
-            </button>
-            <button className={`segmented-btn ${subView === "rules" ? "active" : ""}`} onClick={() => setSubView("rules")}>
-              <ShieldCheck size={14} /> Luồng dữ liệu &amp; Quy tắc CT-09
-            </button>
-          </div>
+      {/* SEGMENTED NAVIGATION */}
+      <div className="row-head" style={{ marginBottom: 12, alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+        <div className="segmented">
+          <button
+            className={`segmented-btn ${subView === "explorer" ? "active" : ""}`}
+            onClick={() => setSubView("explorer")}
+          >
+            <FolderOpen size={14} style={{ marginRight: 5 }} />
+            Quản lý Thư mục kiểu Windows Explorer
+          </button>
+          <button
+            className={`segmented-btn ${subView === "token_policy" ? "active" : ""}`}
+            onClick={() => setSubView("token_policy")}
+          >
+            <Cpu size={14} style={{ marginRight: 5 }} />
+            Phân quyền đọc AI &amp; Chống đốt Token
+          </button>
+          <button
+            className={`segmented-btn ${subView === "cloud_guide" ? "active" : ""}`}
+            onClick={() => setSubView("cloud_guide")}
+          >
+            <ShieldCheck size={14} style={{ marginRight: 5 }} />
+            Cấu trúc Cloud 2 nguồn nạp (Chat &amp; Upload)
+          </button>
         </div>
 
         <div className="btn-row">
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setTextForm({
-                zone: subView === "out" ? "OUT" : "IN",
-                filename: subView === "out" ? "BaoCaoSucKhoeDN_NextAI_PHONG-VPCT_30_11_2026.md" : "du_lieu_dau_vao.csv",
-                subfolder: "",
-                content: "",
-              });
-              setShowTextModal(true);
-            }}
-          >
-            <FilePlus2 size={14} /> Nhập dữ liệu nhanh
+          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={handleSyncDataSources}>
+            <FolderSync size={13} /> Đồng bộ Data Sync (8 nguồn)
           </button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setShowPublishModal(true)}>
-            <ArrowUpFromLine size={14} /> Đẩy báo cáo vào OUT
-          </button>
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={() => {
-              setUploadZone(subView === "out" ? "OUT" : "IN");
-              setShowUploadModal(true);
-            }}
-          >
-            <Upload size={14} /> Import / Tải file lên {subView === "out" ? "OUT" : "IN"}
+          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setShowPublishModal(true)}>
+            <FolderOutput size={13} /> Đưa báo cáo phòng vào OUT
           </button>
         </div>
       </div>
 
-      {/* VIEW 1: BUSINESS DATA / IN */}
-      {subView === "in" && (
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <h2><ArrowDownToLine size={16} /> Kho Dữ Liệu Đầu Vào Doanh Nghiệp (<code>BUSINESS DATA/IN/</code>)</h2>
-              <div className="muted">
-                Nơi Chủ tịch đưa vào / import dữ liệu hiện có của doanh nghiệp đã vận hành từ trước (Excel, Word, CSV, PDF, JSON, TXT...). Mọi AI Agent chỉ có quyền <b>ĐỌC</b> (cấm sửa/xóa gốc) và có thể bấm <b>Giao phòng phân tích</b> ngay.
-              </div>
+      {/* VIEW 1: WINDOWS EXPLORER FILE MANAGER */}
+      {subView === "explorer" && (
+        <div className="win-exp-shell">
+          {/* LEFT PANE: WINDOWS FOLDER TREE */}
+          <aside className="win-exp-tree">
+            <div className="win-exp-tree-head">
+              <HardDrive size={14} color="#135638" />
+              <span>Cây thư mục Tập đoàn</span>
             </div>
-            <div className="filter-bar">
-              <input placeholder="Tìm tệp đầu vào trong IN..." value={search} onChange={(e) => setSearch(e.target.value)} />
+            <div className="win-exp-tree-body">
+              {tree ? renderTreeNode(tree, 0) : <div className="muted" style={{ padding: 12 }}>Đang tải cây thư mục...</div>}
             </div>
-          </div>
+          </aside>
 
-          {filteredIn.length === 0 ? (
-            <p className="muted">Chưa có tệp nào khớp bộ lọc trong <code>BUSINESS DATA/IN/</code>. Hãy bấm <b>Import / Tải file lên IN</b>.</p>
-          ) : (
-            <>
-              <div className="desktop-table-only table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Tệp dữ liệu đầu vào (IN)</th>
-                      <th>Phân loại</th>
-                      <th>Cập nhật &amp; Dung lượng</th>
-                      <th>Thao tác (Xem · Xuất Office · Giao phòng phân tích)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredIn.map((f) => (
-                      <tr key={f.id}>
-                        <td>
-                          <b>{f.filename}</b>
-                          <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>
-                            <code>{f.relative_path}</code>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="pill">{f.category}</span>
-                          {f.subfolder && <div className="muted" style={{ fontSize: "0.74rem", marginTop: 3 }}>/{f.subfolder}</div>}
-                        </td>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          {f.updated_at}
-                          <div className="muted" style={{ fontSize: "0.75rem" }}>{formatSize(f.size_bytes)}</div>
-                        </td>
-                        <td>
-                          <div className="btn-row" style={{ gap: 6 }}>
-                            <button className="btn btn-primary btn-sm" onClick={() => setAssignTarget(f)}>
-                              <Send size={12} /> Giao phòng phân tích
-                            </button>
-                            {f.can_export_office && (
-                              <>
-                                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => openPreview(f)}>
-                                  <Eye size={12} /> Xem Docs
-                                </button>
-                                <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                                  <FileSpreadsheet size={12} /> Excel
-                                </a>
-                                <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                                  <FileText size={12} /> Word
-                                </a>
-                              </>
-                            )}
-                            <a className="btn btn-ghost btn-sm" href={exportUrl(f.seo_slug, "original")} style={{ textDecoration: "none" }}>
-                              <Download size={12} /> Tải gốc
-                            </a>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          {/* RIGHT PANE: WINDOWS EXPLORER MAIN WORKSPACE */}
+          <section
+            className={`win-exp-main ${dragOver ? "is-drag-over" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              if (e.dataTransfer?.files?.length) {
+                uploadFilesIntoCurrentFolder(e.dataTransfer.files);
+              }
+            }}
+          >
+            {/* ADDRESS BAR */}
+            <div className="win-exp-addressbar">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={!currentFolder}
+                onClick={goUpOneLevel}
+                title="Lên thư mục cha"
+              >
+                <ArrowUp size={13} />
+              </button>
 
-              <div className="mobile-card-list">
-                {filteredIn.map((f) => (
-                  <div key={f.id} className="data-card">
-                    <div className="row-head">
-                      <span className="pill">IN · {f.category}</span>
-                      <span className="muted" style={{ fontSize: "0.76rem" }}>{formatSize(f.size_bytes)}</span>
-                    </div>
-                    <div className="data-card-title">{f.filename}</div>
-                    <div className="muted" style={{ fontSize: "0.76rem" }}><code>{f.relative_path}</code> · {f.updated_at}</div>
-                    <div className="btn-row">
-                      <button className="btn btn-primary btn-sm" onClick={() => setAssignTarget(f)}>
-                        <Send size={12} /> Giao phòng phân tích
-                      </button>
-                      {f.can_export_office && (
-                        <>
-                          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => openPreview(f)}>
-                            <Eye size={12} /> Xem Docs
-                          </button>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                            Excel
-                          </a>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                            Word
-                          </a>
-                        </>
-                      )}
-                      <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "original")} style={{ textDecoration: "none" }}>
-                        Tải gốc
-                      </a>
-                    </div>
-                  </div>
+              <div className="win-exp-breadcrumbs">
+                {breadcrumbs.map((b, i) => (
+                  <React.Fragment key={b.path || "root"}>
+                    {i > 0 && <ChevronRight size={12} color="#94a3b8" />}
+                    <button
+                      type="button"
+                      className={`win-crumb-btn ${i === breadcrumbs.length - 1 ? "is-current" : ""}`}
+                      onClick={() => navigateToFolder(b.path)}
+                    >
+                      {b.label}
+                    </button>
+                  </React.Fragment>
                 ))}
               </div>
-            </>
-          )}
-        </div>
-      )}
 
-      {/* VIEW 2: BUSINESS DATA / OUT */}
-      {subView === "out" && (
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <h2><ArrowUpFromLine size={16} /> Kho Dữ Liệu Đầu Ra, Báo Cáo Sức Khỏe &amp; Thành Phẩm (<code>BUSINESS DATA/OUT/</code>)</h2>
-              <div className="muted">
-                Dữ liệu đã được làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm đầu ra. Hỗ trợ đầy đủ Chưa đọc / Đã đọc, tải Word / Excel / Docs và chia sẻ URL chuẩn SEO.
-              </div>
-            </div>
-            <div className="filter-bar">
-              <select value={readFilter} onChange={(e) => setReadFilter(e.target.value as any)}>
-                <option value="ALL">Tất cả ({outFiles.length})</option>
-                <option value="UNREAD">Chưa đọc · Mới ({outUnreadCount})</option>
-                <option value="READ">Đã đọc ({outFiles.length - outUnreadCount})</option>
-              </select>
-              <input placeholder="Tìm báo cáo, thành phẩm OUT..." value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
-          </div>
-
-          {filteredOut.length === 0 ? (
-            <p className="muted">Chưa có tệp nào khớp bộ lọc trong <code>BUSINESS DATA/OUT/</code>.</p>
-          ) : (
-            <>
-              <div className="desktop-table-only table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Trạng thái đọc</th>
-                      <th>Báo cáo / Thành phẩm đầu ra &amp; URL SEO</th>
-                      <th>Cập nhật</th>
-                      <th>Xem Docs · Tải Word / Excel · Chia sẻ</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredOut.map((f) => (
-                      <tr key={f.id} className={!f.is_read ? "report-row-unread" : undefined}>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          <button
-                            type="button"
-                            className={`btn btn-sm ${f.is_read ? "btn-active-ok" : "btn-secondary"}`}
-                            aria-pressed={f.is_read}
-                            disabled={busy}
-                            onClick={() => handleToggleRead(f)}
-                          >
-                            {f.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> {f.updated_since_read ? "Mới cập nhật" : "Chưa đọc"}</>}
-                          </button>
-                        </td>
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <b>{f.filename}</b>
-                            <span className="pill">{f.category}</span>
-                            {f.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
-                          </div>
-                          <div className="muted" style={{ fontSize: "0.75rem", marginTop: 3 }}>
-                            URL SEO:{" "}
-                            <Link href={f.seo_url} style={{ color: "var(--accent-blue)", fontWeight: 600, textDecoration: "none" }}>
-                              {f.seo_url}
-                            </Link>{" "}
-                            · {formatSize(f.size_bytes)}
-                          </div>
-                        </td>
-                        <td style={{ whiteSpace: "nowrap" }}>{f.updated_at}</td>
-                        <td>
-                          <div className="btn-row" style={{ gap: 6 }}>
-                            {f.can_export_office && (
-                              <>
-                                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => openPreview(f)}>
-                                  <Eye size={12} /> Xem Docs
-                                </button>
-                                <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                                  <FileText size={12} /> Word
-                                </a>
-                                <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                                  <FileSpreadsheet size={12} /> Excel
-                                </a>
-                                <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docs")} style={{ textDecoration: "none" }}>
-                                  <Download size={12} /> Docs
-                                </a>
-                              </>
-                            )}
-                            <a className="btn btn-ghost btn-sm" href={exportUrl(f.seo_slug, "original")} style={{ textDecoration: "none" }}>
-                              Tải gốc
-                            </a>
-                            <button className="btn btn-ghost btn-sm" onClick={() => handleShareSeoLink(f)}>
-                              <Share2 size={12} /> Chia sẻ
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="win-exp-search">
+                <Search size={13} color="#64748b" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm trong thư mục..."
+                />
+                {search && (
+                  <button type="button" className="btn-icon-xs" onClick={() => setSearch("")}>
+                    <X size={12} />
+                  </button>
+                )}
               </div>
 
-              <div className="mobile-card-list">
-                {filteredOut.map((f) => (
-                  <div key={f.id} className={`data-card ${!f.is_read ? "report-row-unread" : ""}`}>
-                    <div className="row-head" style={{ alignItems: "center" }}>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${f.is_read ? "btn-active-ok" : "btn-secondary"}`}
-                        aria-pressed={f.is_read}
-                        disabled={busy}
-                        onClick={() => handleToggleRead(f)}
-                      >
-                        {f.is_read ? <><MailOpen size={12} /> Đã đọc</> : <><span className="unread-dot" /> Chưa đọc</>}
-                      </button>
-                      <span className="pill">OUT · {f.category}</span>
-                    </div>
-                    <div className="data-card-title">{f.filename}</div>
-                    <div className="kv-list kv-left">
-                      <div className="kv-row">
-                        <span className="kv-label">URL chuẩn SEO</span>
-                        <span className="kv-value">
-                          <Link href={f.seo_url} style={{ color: "var(--accent-blue)", fontWeight: 600, textDecoration: "none" }}>
-                            {f.seo_url}
-                          </Link>
-                        </span>
-                      </div>
-                      <div className="kv-row">
-                        <span className="kv-label">Cập nhật &amp; Dung lượng</span>
-                        <span className="kv-value">{f.updated_at} · {formatSize(f.size_bytes)}</span>
-                      </div>
-                    </div>
-                    <div className="btn-row">
-                      {f.can_export_office && (
-                        <>
-                          <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => openPreview(f)}>
-                            <Eye size={12} /> Xem Docs
-                          </button>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                            Word
-                          </a>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                            Excel
-                          </a>
-                          <a className="btn btn-secondary btn-sm" href={exportUrl(f.seo_slug, "docs")} style={{ textDecoration: "none" }}>
-                            Docs
-                          </a>
-                        </>
-                      )}
-                      <button className="btn btn-secondary btn-sm" onClick={() => handleShareSeoLink(f)}>
-                        <Share2 size={12} /> Chia sẻ
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* VIEW 3: DATA PIPELINE & CT-09 GOVERNANCE */}
-      {subView === "rules" && (
-        <div className="card">
-          <div className="card-head">
-            <h2><ShieldCheck size={16} /> Quy chuẩn kết nối Kho Dữ Liệu Doanh Nghiệp (Hợp đồng CT-09)</h2>
-          </div>
-          <div className="kv-list kv-left">
-            <div className="kv-row">
-              <span className="kv-label">Thư mục Đầu vào (IN)</span>
-              <span className="kv-value">
-                <code>BUSINESS DATA/IN/</code> — Chứa dữ liệu hiện có của doanh nghiệp đã vận hành từ trước do Chủ tịch đưa vào / import. <b>Chỉ đọc (`READ-ONLY`) đối với toàn bộ 10 phòng ban &amp; AI Agents</b> (Ranh giới đỏ 16 — cấm ghi đè/xóa gốc).
-              </span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">Thư mục Đầu ra (OUT)</span>
-              <span className="kv-value">
-                <code>BUSINESS DATA/OUT/</code> — Chứa dữ liệu đã được làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm chính thức. Tự động hiển thị trên Web Portal tại <code>/du-lieu-doanh-nghiep</code> và <code>/bao-cao-ket-qua-hoan-thanh</code> kèm xuất Word/Excel/Docs &amp; URL SEO.
-              </span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">Sổ mục lục tự động</span>
-              <span className="kv-value">
-                <code>BUSINESS DATA/data_catalog.json</code> — Tự động cập nhật cho mọi AI Model (Claude, Codex, Gemini, DeepSeek, Local...) đọc nhanh danh sách dữ liệu IN/OUT.
-              </span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">Nhân bản Công ty mới</span>
-              <span className="kv-value">
-                Khi nhân bản sang công ty 1 người mới qua <code>company_blueprint_generator.py</code>, hệ thống tự tạo sẵn kho <code>BUSINESS DATA/IN</code> &amp; <code>OUT</code> sạch (tuyệt đối không sao chép nhầm dữ liệu nhạy cảm của công ty mẫu).
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP 1: UPLOAD / IMPORT FILE */}
-      {showUploadModal && (
-        <div className="modal-backdrop" onClick={() => setShowUploadModal(false)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Import / Tải Tệp Lên BUSINESS DATA</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowUploadModal(false)}><X size={16} /></button>
-            </div>
-            <form onSubmit={handleUploadSubmit}>
-              <div className="modal-body form-stack">
-                <div className="form-row-2">
-                  <label>
-                    Khu vực lưu trữ
-                    <select value={uploadZone} onChange={(e) => setUploadZone(e.target.value as BusinessDataZone)}>
-                      <option value="IN">BUSINESS DATA / IN (Dữ liệu đầu vào hiện có)</option>
-                      <option value="OUT">BUSINESS DATA / OUT (Báo cáo &amp; Thành phẩm đầu ra)</option>
-                    </select>
-                  </label>
-                  <label>
-                    Thư mục con (tùy chọn)
-                    <input placeholder="VD: tai-chinh / khach-hang / 2026" value={uploadSubfolder} onChange={(e) => setUploadSubfolder(e.target.value)} />
-                  </label>
-                </div>
-                <label>
-                  Chọn tệp từ máy tính / điện thoại (Excel, Word, CSV, PDF, JSON, TXT, MD — tối đa 25MB)
-                  <input type="file" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
-                </label>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>
-                  An toàn dữ liệu (CT-09): Nếu tên tệp đã tồn tại, hệ thống tự tạo phiên bản mới <code>_v2</code> — không bao giờ ghi đè mất dữ liệu gốc.
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowUploadModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  <Upload size={14} /> Tải lên ngay
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP 2: QUICK TEXT / CSV / JSON / MD DATA ENTRY */}
-      {showTextModal && (
-        <div className="modal-backdrop" onClick={() => setShowTextModal(false)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Nhập Dữ Liệu Nhanh Vào BUSINESS DATA</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowTextModal(false)}><X size={16} /></button>
-            </div>
-            <form onSubmit={handleTextCreateSubmit}>
-              <div className="modal-body form-stack">
-                <div className="form-row-2">
-                  <label>
-                    Khu vực lưu trữ
-                    <select value={textForm.zone} onChange={(e) => setTextForm({ ...textForm, zone: e.target.value as BusinessDataZone })}>
-                      <option value="IN">BUSINESS DATA / IN (Đầu vào)</option>
-                      <option value="OUT">BUSINESS DATA / OUT (Đầu ra / Báo cáo)</option>
-                    </select>
-                  </label>
-                  <label>
-                    Thư mục con (tùy chọn)
-                    <input placeholder="VD: crm / doanh-thu" value={textForm.subfolder} onChange={(e) => setTextForm({ ...textForm, subfolder: e.target.value })} />
-                  </label>
-                </div>
-                <label>
-                  Tên tệp (.csv, .json, .md, .txt)
-                  <input required value={textForm.filename} onChange={(e) => setTextForm({ ...textForm, filename: e.target.value })} />
-                </label>
-                <label>
-                  Nội dung dữ liệu
-                  <textarea rows={7} required placeholder="Dán dữ liệu CSV, JSON, bảng số liệu hoặc ghi chú doanh nghiệp tại đây..." value={textForm.content} onChange={(e) => setTextForm({ ...textForm, content: e.target.value })} />
-                </label>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowTextModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  <Check size={14} /> Lưu vào BUSINESS DATA/{textForm.zone}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP 3: PUBLISH DEPARTMENT DELIVERABLE TO BUSINESS DATA / OUT */}
-      {showPublishModal && (
-        <div className="modal-backdrop" onClick={() => setShowPublishModal(false)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Xuất Bản Báo Cáo Phòng Ban Vào BUSINESS DATA/OUT</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowPublishModal(false)}><X size={16} /></button>
-            </div>
-            <form onSubmit={handlePublishSubmit}>
-              <div className="modal-body form-stack">
-                <label>
-                  Chọn báo cáo / thành phẩm đã hoàn thành từ 10 phòng ban
-                  <select required value={publishSource} onChange={(e) => setPublishSource(e.target.value)}>
-                    {promotableReports.map((r) => (
-                      <option key={r.relative_path} value={r.relative_path}>
-                        [{r.department_name}] {r.filename}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Nhóm thư mục trong OUT (tùy chọn)
-                  <input placeholder="VD: bao-cao-suc-khoe / san-pham" value={publishSubfolder} onChange={(e) => setPublishSubfolder(e.target.value)} />
-                </label>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowPublishModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  <ArrowUpFromLine size={14} /> Đưa vào BUSINESS DATA/OUT
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP 4: ASSIGN BUSINESS DATA/IN FILE TO DEPARTMENT FOR ANALYSIS */}
-      {assignTarget && (
-        <div className="modal-backdrop" onClick={() => setAssignTarget(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Giao Phòng Ban Phân Tích Dữ Liệu Đầu Vào</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setAssignTarget(null)}><X size={16} /></button>
-            </div>
-            <form onSubmit={handleAssignSubmit}>
-              <div className="modal-body form-stack">
-                <div className="muted">
-                  Tệp nguồn (READ-ONLY): <code>{assignTarget.relative_path}</code> ({formatSize(assignTarget.size_bytes)})
-                </div>
-                <label>
-                  Giao cho Đơn vị / Phòng ban thực hiện
-                  <select value={assignForm.department_id} onChange={(e) => setAssignForm({ ...assignForm, department_id: e.target.value })}>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
-                    ))}
-                  </select>
-                </label>
-                <div className="form-row-2">
-                  <label>
-                    Mức độ ưu tiên
-                    <select value={assignForm.priority} onChange={(e) => setAssignForm({ ...assignForm, priority: e.target.value as any })}>
-                      <option value="URGENT">Khẩn cấp</option>
-                      <option value="HIGH">Cao</option>
-                      <option value="MEDIUM">Trung bình</option>
-                      <option value="LOW">Thấp</option>
-                    </select>
-                  </label>
-                  <label>
-                    Deadline bàn giao vào OUT
-                    <input type="date" value={assignForm.deadline} onChange={(e) => setAssignForm({ ...assignForm, deadline: e.target.value })} />
-                  </label>
-                </div>
-                <label>
-                  Yêu cầu làm sạch / phân tích sức khỏe doanh nghiệp
-                  <textarea rows={3} required value={assignForm.instruction} onChange={(e) => setAssignForm({ ...assignForm, instruction: e.target.value })} />
-                </label>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setAssignTarget(null)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  <Send size={14} /> Tạo đầu việc CEO &amp; Giao ngay
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP 5: OFFICE DOCS READER */}
-      {previewFile && (
-        <div className="modal-backdrop" onClick={() => setPreviewFile(null)}>
-          <div className="modal-sheet" style={{ maxWidth: 900 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ minWidth: 0 }}>
-                <h2>{previewFile.filename}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>
-                  <code>{previewFile.relative_path}</code> · <code>{previewFile.seo_url}</code>
-                </div>
-              </div>
-              <button className="btn btn-ghost btn-sm" onClick={() => setPreviewFile(null)}><X size={16} /></button>
-            </div>
-            <div className="modal-body">
-              <div className="row-head" style={{ marginBottom: 12, alignItems: "center" }}>
-                <div className="segmented-wrap">
-                  <div className="segmented">
-                    <button className={`segmented-btn ${previewMode === "docs" ? "active" : ""}`} onClick={() => setPreviewMode("docs")}>
-                      Bản văn phòng (Docs)
-                    </button>
-                    <button className={`segmented-btn ${previewMode === "raw" ? "active" : ""}`} onClick={() => setPreviewMode("raw")}>
-                      Mã nguồn gốc ({previewFile.ext})
-                    </button>
-                  </div>
-                </div>
-                <div className="btn-row" style={{ gap: 6 }}>
-                  <a className="btn btn-secondary btn-sm" href={exportUrl(previewFile.seo_slug, "docx")} style={{ textDecoration: "none" }}>
-                    <FileText size={12} /> Word (.docx)
-                  </a>
-                  <a className="btn btn-secondary btn-sm" href={exportUrl(previewFile.seo_slug, "xlsx")} style={{ textDecoration: "none" }}>
-                    <FileSpreadsheet size={12} /> Excel (.xlsx)
-                  </a>
-                  <Link href={previewFile.seo_url} className="btn btn-secondary btn-sm" style={{ textDecoration: "none" }}>
-                    <ExternalLink size={12} /> Trang SEO
-                  </Link>
-                </div>
-              </div>
-
-              {previewMode === "docs" ? (
-                <div className="office-docs-paper" dangerouslySetInnerHTML={{ __html: previewFile.docs_html }} />
-              ) : (
-                <pre
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    fontFamily: "var(--font-mono)",
-                    fontSize: "0.84rem",
-                    lineHeight: 1.65,
-                    margin: 0,
-                    padding: 16,
-                    background: "#f8fafc",
-                    border: "1px solid var(--border-hairline)",
-                    borderRadius: 12,
-                    color: "#09090b",
-                  }}
+              <div className="btn-row" style={{ gap: 4 }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${viewMode === "list" ? "btn-active-blue" : "btn-secondary"}`}
+                  onClick={() => setViewMode("list")}
+                  title="Chế độ Danh sách"
                 >
-                  {previewFile.content}
-                </pre>
+                  <List size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${viewMode === "grid" ? "btn-active-blue" : "btn-secondary"}`}
+                  onClick={() => setViewMode("grid")}
+                  title="Chế độ Biểu tượng / Ảnh thu nhỏ"
+                >
+                  <Grid size={13} />
+                </button>
+              </div>
+            </div>
+
+            {/* ACTION RIBBON */}
+            <div className="win-exp-ribbon">
+              <input
+                ref={uploadInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files?.length) uploadFilesIntoCurrentFolder(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={busy}
+                onClick={() => uploadInputRef.current?.click()}
+              >
+                <Upload size={13} /> Upload tệp / ảnh vào đây
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy || !currentFolder}
+                onClick={() => {
+                  setNewFolderName("");
+                  setShowNewFolderModal(true);
+                }}
+              >
+                <FolderPlus size={13} /> Thư mục mới
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy || !currentFolder}
+                onClick={() => setShowNewFileModal(true)}
+              >
+                <FilePlus2 size={13} /> Tạo file mới
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={busy}
+                onClick={loadData}
+                title="Làm mới danh sách"
+              >
+                <RefreshCw size={13} /> Làm mới
+              </button>
+
+              <span className="muted" style={{ fontSize: "0.75rem", marginLeft: "auto" }}>
+                Kéo thả nhiều tệp/ảnh trực tiếp vào khung bên dưới để Upload Cloud
+              </span>
+            </div>
+
+            {/* QUICK JUMP PILLS WHEN AT IN OR OUT ROOT */}
+            {(currentFolder === "IN" || currentFolder === "OUT") && (
+              <div className="win-exp-quickbar">
+                <span className="muted" style={{ fontSize: "0.75rem", fontWeight: 600 }}>Mở nhanh:</span>
+                <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(`${currentFolder}/chu-tich`)}>
+                  Chủ tịch ({currentFolder}/chu-tich)
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(`${currentFolder}/chung`)}>
+                  Dùng chung Tập đoàn ({currentFolder}/chung)
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(`${currentFolder}/data-sync`)}>
+                  Data Sync 8 nguồn ({currentFolder}/data-sync)
+                </button>
+              </div>
+            )}
+
+            {/* EXPLORER CONTENT AREA */}
+            <div className="win-exp-body">
+              {visibleFolders.length === 0 && visibleFiles.length === 0 ? (
+                <div className="win-exp-empty">
+                  <FolderOpen size={30} color="#94a3b8" />
+                  <div style={{ fontWeight: 600, color: "#09090b", marginTop: 6 }}>Thư mục đang trống</div>
+                  <div className="muted" style={{ fontSize: "0.82rem", marginTop: 2 }}>
+                    Kéo thả file/ảnh vào đây hoặc bấm <b>Upload tệp / ảnh vào đây</b> / <b>Thư mục mới</b>.
+                  </div>
+                </div>
+              ) : viewMode === "grid" ? (
+                <div className="win-exp-grid">
+                  {visibleFolders.map((folder) => (
+                    <div
+                      key={folder.path}
+                      className="win-grid-card is-folder"
+                      onClick={() => navigateToFolder(folder.path)}
+                    >
+                      <div className="win-grid-thumb">
+                        {folder.kind === "data-sync" || folder.kind === "sync-source" ? (
+                          <FolderSync size={34} color="#d97706" />
+                        ) : folder.zone === "OUT" ? (
+                          <FolderOutput size={34} color="#15803d" />
+                        ) : (
+                          <Folder size={34} color="#2563eb" />
+                        )}
+                      </div>
+                      <div className="win-grid-name" title={folder.label}>{folder.label}</div>
+                      <div className="muted" style={{ fontSize: "0.72rem" }}>
+                        {folder.file_count} tệp · {formatSize(folder.total_bytes)}
+                      </div>
+                    </div>
+                  ))}
+
+                  {visibleFiles.map((f) => (
+                    <div key={f.id} className="win-grid-card" onClick={() => openFileViewerEditor(f)}>
+                      <div className="win-grid-thumb">
+                        {f.is_image ? (
+                          <img src={f.raw_url} alt={f.filename} />
+                        ) : (
+                          fileIcon(f)
+                        )}
+                      </div>
+                      <div className="win-grid-name" title={f.filename}>{f.filename}</div>
+                      <div className="muted" style={{ fontSize: "0.7rem" }}>
+                        {formatSize(f.size_bytes)} · ~{f.estimated_tokens} tok
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="win-exp-table">
+                    <thead>
+                      <tr>
+                        <th>Tên thư mục / tệp</th>
+                        <th>Nguồn / Phạm vi</th>
+                        <th>Dung lượng &amp; Token</th>
+                        <th>Cập nhật</th>
+                        <th style={{ textAlign: "right" }}>Thao tác (Xem · Sửa · Di chuyển · Xóa)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {/* SUBFOLDERS FIRST (WINDOWS STYLE) */}
+                      {visibleFolders.map((folder) => (
+                        <tr key={folder.path} className="win-row-folder">
+                          <td>
+                            <button
+                              type="button"
+                              className="win-entry-btn"
+                              onClick={() => navigateToFolder(folder.path)}
+                            >
+                              {folder.kind === "data-sync" || folder.kind === "sync-source" ? (
+                                <FolderSync size={16} color="#d97706" />
+                              ) : folder.zone === "OUT" ? (
+                                <FolderOutput size={16} color="#15803d" />
+                              ) : (
+                                <Folder size={16} color="#2563eb" />
+                              )}
+                              <span><b>{folder.label}</b></span>
+                              <code style={{ fontSize: "0.7rem", opacity: 0.7 }}>{folder.name}</code>
+                            </button>
+                          </td>
+                          <td>
+                            <span className="pill" style={{ fontSize: "0.7rem" }}>
+                              {folder.protected ? "Khung chuẩn hệ thống" : "Thư mục tùy chỉnh"}
+                            </span>
+                          </td>
+                          <td className="muted" style={{ fontSize: "0.78rem" }}>
+                            {folder.file_count} tệp · {formatSize(folder.total_bytes)}
+                          </td>
+                          <td className="muted" style={{ fontSize: "0.78rem" }}>Thư mục</td>
+                          <td style={{ textAlign: "right" }}>
+                            <div className="btn-row" style={{ justifyContent: "flex-end", gap: 4 }}>
+                              <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(folder.path)}>
+                                Mở
+                              </button>
+                              {!folder.protected && (
+                                <>
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    title="Đổi tên thư mục"
+                                    onClick={() => {
+                                      setRenameTarget({ path: folder.path, name: folder.name, isDir: true });
+                                      setRenameInput(folder.name);
+                                    }}
+                                  >
+                                    <Edit3 size={12} />
+                                  </button>
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    title="Di chuyển thư mục"
+                                    onClick={() => {
+                                      setMoveTarget({ path: folder.path, name: folder.name, isDir: true });
+                                      setMoveDest("IN/chung");
+                                    }}
+                                  >
+                                    <MoveRight size={12} />
+                                  </button>
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ color: "#dc2626" }}
+                                    title="Xóa thư mục"
+                                    onClick={() => handleDeleteEntry(folder.path, folder.name, true)}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+
+                      {/* FILES */}
+                      {visibleFiles.map((f) => {
+                        const om = ORIGIN_META[f.source_origin] || ORIGIN_META.legacy;
+                        return (
+                          <tr key={f.id}>
+                            <td>
+                              <button
+                                type="button"
+                                className="win-entry-btn"
+                                onClick={() => openFileViewerEditor(f)}
+                              >
+                                {f.is_image ? (
+                                  <img src={f.raw_url} alt={f.filename} className="win-mini-thumb" />
+                                ) : (
+                                  fileIcon(f)
+                                )}
+                                <span style={{ textAlign: "left" }}>
+                                  <b>{f.filename}</b>
+                                  {search && (
+                                    <div className="muted" style={{ fontSize: "0.7rem" }}>
+                                      {f.explorer_path}
+                                    </div>
+                                  )}
+                                </span>
+                              </button>
+                            </td>
+                            <td>
+                              <span className={`pill ${om.cls}`} style={{ fontSize: "0.7rem" }}>{om.label}</span>
+                            </td>
+                            <td style={{ fontSize: "0.78rem" }}>
+                              <div>{formatSize(f.size_bytes)}</div>
+                              <div className="muted" style={{ fontSize: "0.7rem" }}>~{f.estimated_tokens} tok</div>
+                            </td>
+                            <td className="muted" style={{ fontSize: "0.76rem", whiteSpace: "nowrap" }}>{f.updated_at}</td>
+                            <td style={{ textAlign: "right" }}>
+                              <div className="btn-row" style={{ justifyContent: "flex-end", gap: 4, flexWrap: "nowrap" }}>
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => openFileViewerEditor(f)}
+                                  title={f.is_editable_text ? "Xem & Sửa trực tiếp nội dung" : "Xem tệp"}
+                                >
+                                  <Eye size={12} /> {f.is_editable_text ? "Xem/Sửa" : "Xem"}
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  title="Đổi tên tệp"
+                                  onClick={() => {
+                                    setRenameTarget({ path: f.explorer_path, name: f.filename, isDir: false });
+                                    setRenameInput(f.filename);
+                                  }}
+                                >
+                                  <Edit3 size={12} />
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  title="Di chuyển sang thư mục khác"
+                                  onClick={() => {
+                                    setMoveTarget({ path: f.explorer_path, name: f.filename, isDir: false });
+                                    setMoveDest(f.zone === "IN" ? "IN/chung/upload-truc-tiep" : "OUT/chu-tich");
+                                  }}
+                                >
+                                  <MoveRight size={12} />
+                                </button>
+                                {f.zone === "IN" && (
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    title="Giao AI phòng ban phân tích tệp này"
+                                    onClick={() => setAssignTarget(f)}
+                                  >
+                                    <Send size={12} />
+                                  </button>
+                                )}
+                                <a className="btn btn-ghost btn-sm" href={f.download_url} title="Tải xuống">
+                                  <Download size={12} />
+                                </a>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ color: "#dc2626" }}
+                                  title="Xóa tệp"
+                                  onClick={() => handleDeleteEntry(f.explorer_path, f.filename, false)}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-primary" onClick={() => setPreviewFile(null)}>Đóng</button>
+          </section>
+        </div>
+      )}
+
+      {/* VIEW 2: TOKEN-SAVER AI SCOPE POLICY */}
+      {subView === "token_policy" && (
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h2>Chính sách Phân vùng Dữ liệu AI &amp; Chống Đốt Token</h2>
+              <div className="muted">
+                Mỗi phòng ban AI chỉ được đọc đúng thư mục riêng của phòng + các nguồn Data Sync liên quan + mục lục gọn nhẹ của <code>IN/chung/</code>.
+              </div>
             </div>
+            <span className="pill pill-ok">
+              Tiết kiệm ~{summary?.estimated_token_savings_pct ?? 90}% Token
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gap: 6, marginBottom: 14 }}>
+            {(scopePolicy?.principles || []).map((p, idx) => (
+              <div key={idx} style={{ fontSize: "0.84rem", color: "#18181b" }}>
+                <b>{idx + 1}.</b> {p}
+              </div>
+            ))}
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Phòng ban</th>
+                  <th>Kho IN riêng (Chat &amp; Upload)</th>
+                  <th>Kho OUT riêng</th>
+                  <th>Data Sync được đọc</th>
+                  <th>Trần Token</th>
+                  <th>Mở nhanh</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(scopePolicy?.departments || []).map((d) => (
+                  <tr key={d.department_id}>
+                    <td>
+                      <b>{d.department_name}</b>
+                      <div className="muted" style={{ fontSize: "0.74rem" }}>{d.rationale}</div>
+                    </td>
+                    <td><code>IN/{d.folder_slug}</code></td>
+                    <td><code>OUT/{d.folder_slug}</code></td>
+                    <td>
+                      {d.allowed_sync_sources.length > 0 ? (
+                        <div className="btn-row" style={{ gap: 4 }}>
+                          {d.allowed_sync_sources.map((s) => (
+                            <span key={s} className="pill pill-warn" style={{ fontSize: "0.68rem" }}>{s}</span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="pill" style={{ fontSize: "0.7rem" }}>Chặn đọc Sync thừa</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className="pill pill-ok">{d.token_budget} tok</span>
+                    </td>
+                    <td>
+                      <div className="btn-row" style={{ gap: 4 }}>
+                        <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(`IN/${d.folder_slug}`)}>
+                          IN
+                        </button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder(`OUT/${d.folder_slug}`)}>
+                          OUT
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 3: CLOUD 2-SOURCE UPLOAD GUIDE & QUICK SHORTCUTS */}
+      {subView === "cloud_guide" && (
+        <div className="grid-2">
+          <div className="card">
+            <h2>Nguồn 1: Dữ liệu vào từ Khung Chat (tu-khung-chat)</h2>
+            <p className="muted" style={{ fontSize: "0.85rem" }}>
+              Khi triển khai trên Cloud Server, Chủ tịch hoặc Trưởng phòng gửi ảnh/file qua khung Chat kiểu Gemini/ChatGPT sẽ được tự động phân loại chuẩn:
+            </p>
+            <ul style={{ fontSize: "0.85rem", lineHeight: 1.7, paddingLeft: 18 }}>
+              <li>Chat tại <b>Bàn Chủ Tịch ➔ CEO</b>: lưu vào <code>BUSINESS DATA/IN/chu-tich/tu-khung-chat/</code> ➔ CEO điều phối xuống đúng phòng liên quan.</li>
+              <li>Chat tại <b>từng Phòng ban</b>: lưu thẳng vào <code>BUSINESS DATA/IN/&lt;phong-ban&gt;/tu-khung-chat/</code> ➔ chỉ phòng đó sử dụng, không rò rỉ token sang phòng khác.</li>
+            </ul>
+            <div className="btn-row">
+              <button className="btn btn-primary btn-sm" onClick={() => navigateToFolder("IN/chu-tich/tu-khung-chat")}>
+                <FolderInput size={13} /> Mở IN/chu-tich/tu-khung-chat
+              </button>
+            </div>
+          </div>
+
+          <div className="card">
+            <h2>Nguồn 2: Upload trực tiếp lên Cloud (upload-truc-tiep) &amp; Data Sync</h2>
+            <p className="muted" style={{ fontSize: "0.85rem" }}>
+              Upload trực tiếp bảng giá, ảnh mẫu, file Excel, hợp đồng hoặc kéo tự động từ các nền tảng ngoài:
+            </p>
+            <ul style={{ fontSize: "0.85rem", lineHeight: 1.7, paddingLeft: 18 }}>
+              <li><b>Kho dùng chung Tập đoàn:</b> <code>BUSINESS DATA/IN/chung/upload-truc-tiep/</code> (AI đọc Index-Only tiết kiệm token).</li>
+              <li><b>Kho riêng từng Phòng:</b> <code>BUSINESS DATA/IN/&lt;phong-ban&gt;/upload-truc-tiep/</code>.</li>
+              <li><b>Data Sync đa nguồn:</b> <code>BUSINESS DATA/IN/data-sync/</code> chia riêng <code>shopee</code>, <code>pancake</code>, <code>facebook</code>, <code>tiktok</code>, <code>viettel-post</code>, <code>ga4</code>, <code>meta-ads</code>, <code>khac</code>.</li>
+            </ul>
+            <div className="btn-row">
+              <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder("IN/chung/upload-truc-tiep")}>
+                Mở Kho Chung Tập đoàn
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder("IN/data-sync")}>
+                Mở Data Sync (8 nguồn)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PREVIEW & INLINE FILE EDITOR */}
+      {editorFile && (
+        <div className="modal-backdrop" onClick={() => setEditorFile(null)}>
+          <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 style={{ margin: 0 }}>{editorFile.filename}</h2>
+                <div className="muted" style={{ fontSize: "0.76rem" }}>
+                  <code>{editorFile.relative_path}</code> · {formatSize(editorFile.size_bytes)} · ~{editorFile.estimated_tokens} tokens · Cập nhật {editorFile.updated_at}
+                </div>
+              </div>
+              <div className="btn-row">
+                {editorFile.is_editable_text && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={busy || !editorDirty}
+                    onClick={handleSaveEditedFile}
+                  >
+                    <Save size={13} /> {editorDirty ? "Lưu thay đổi" : "Đã lưu"}
+                  </button>
+                )}
+                {editorFile.seo_url && (
+                  <Link className="btn btn-secondary btn-sm" href={editorFile.seo_url} target="_blank">
+                    <ExternalLink size={13} /> Trang đọc SEO
+                  </Link>
+                )}
+                <a className="btn btn-secondary btn-sm" href={editorFile.download_url}>
+                  <Download size={13} /> Tải về
+                </a>
+                <button className="btn btn-ghost btn-sm" onClick={() => setEditorFile(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="modal-body">
+              {editorFile.is_image ? (
+                <div style={{ textAlign: "center", padding: 12, background: "#f8fafc", borderRadius: 10 }}>
+                  <img
+                    src={editorFile.raw_url}
+                    alt={editorFile.filename}
+                    style={{ maxWidth: "100%", maxHeight: "66vh", borderRadius: 8 }}
+                  />
+                </div>
+              ) : editorFile.is_editable_text ? (
+                <div>
+                  {editorFile.truncated && (
+                    <div className="pill pill-warn" style={{ marginBottom: 8 }}>
+                      Tệp lớn hơn 512KB — đang hiển thị phần đầu để chỉnh sửa nhanh.
+                    </div>
+                  )}
+                  <textarea
+                    className="win-code-editor"
+                    rows={18}
+                    value={editorText}
+                    onChange={(e) => {
+                      setEditorText(e.target.value);
+                      setEditorDirty(true);
+                    }}
+                  />
+                </div>
+              ) : (
+                <div style={{ padding: 24, textAlign: "center", background: "#f8fafc", borderRadius: 10 }}>
+                  <FileSpreadsheet size={36} color="#15803d" />
+                  <div style={{ fontWeight: 600, marginTop: 8 }}>{editorFile.filename}</div>
+                  <div className="muted" style={{ fontSize: "0.84rem", marginTop: 4 }}>
+                    Tệp định dạng <code>{editorFile.ext}</code> ({formatSize(editorFile.size_bytes)}). Bấm <b>Tải về</b> để mở bằng Office/PDF.
+                  </div>
+                  <div className="btn-row" style={{ justifyContent: "center", marginTop: 12 }}>
+                    <a className="btn btn-primary btn-sm" href={editorFile.download_url}>
+                      <Download size={13} /> Tải file gốc xuống máy
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: NEW FOLDER */}
+      {showNewFolderModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewFolderModal(false)}>
+          <div className="modal-sheet" style={{ width: "min(460px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Tạo thư mục mới</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowNewFolderModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleCreateFolder} className="modal-body" style={{ display: "grid", gap: 12 }}>
+              <div className="muted" style={{ fontSize: "0.8rem" }}>
+                Tạo bên trong: <code>BUSINESS DATA/{currentFolder || "IN/chung"}</code>
+              </div>
+              <input
+                autoFocus
+                required
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="VD: bst-xuan-he-2026, bao-cao-thang-12..."
+              />
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowNewFolderModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Tạo thư mục</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: NEW TEXT / MARKDOWN / CSV / JSON FILE */}
+      {showNewFileModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewFileModal(false)}>
+          <div className="modal-sheet" style={{ width: "min(640px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Tạo tệp dữ liệu mới</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowNewFileModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleCreateNewFile} className="modal-body" style={{ display: "grid", gap: 10 }}>
+              <div className="muted" style={{ fontSize: "0.8rem" }}>
+                Lưu vào: <code>BUSINESS DATA/{currentFolder || "IN/chung/upload-truc-tiep"}</code>
+              </div>
+              <input
+                required
+                value={newFileForm.filename}
+                onChange={(e) => setNewFileForm({ ...newFileForm, filename: e.target.value })}
+                placeholder="VD: ghi_chu.md, danh_sach_sku.csv, cau_hinh.json"
+              />
+              <textarea
+                className="win-code-editor"
+                rows={10}
+                value={newFileForm.content}
+                onChange={(e) => setNewFileForm({ ...newFileForm, content: e.target.value })}
+              />
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowNewFileModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Tạo &amp; Lưu tệp</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: RENAME */}
+      {renameTarget && (
+        <div className="modal-backdrop" onClick={() => setRenameTarget(null)}>
+          <div className="modal-sheet" style={{ width: "min(460px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Đổi tên {renameTarget.isDir ? "thư mục" : "tệp"}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setRenameTarget(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleRenameSubmit} className="modal-body" style={{ display: "grid", gap: 12 }}>
+              <div className="muted" style={{ fontSize: "0.78rem" }}>
+                Hiện tại: <code>BUSINESS DATA/{renameTarget.path}</code>
+              </div>
+              <input
+                autoFocus
+                required
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+              />
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRenameTarget(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Đổi tên</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: MOVE */}
+      {moveTarget && (
+        <div className="modal-backdrop" onClick={() => setMoveTarget(null)}>
+          <div className="modal-sheet" style={{ width: "min(520px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Di chuyển &ldquo;{moveTarget.name}&rdquo;</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setMoveTarget(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleMoveSubmit} className="modal-body" style={{ display: "grid", gap: 12 }}>
+              <div className="muted" style={{ fontSize: "0.78rem" }}>
+                Chọn thư mục đích trong <code>BUSINESS DATA</code>:
+              </div>
+              <select value={moveDest} onChange={(e) => setMoveDest(e.target.value)}>
+                {allFoldersList.map((fl) => (
+                  <option key={fl.path} value={fl.path}>
+                    {"\u00A0".repeat(Math.max(0, fl.depth - 1) * 3)}
+                    {fl.path} — {fl.label}
+                  </option>
+                ))}
+              </select>
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setMoveTarget(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Di chuyển</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PUBLISH REPORT TO OUT */}
+      {showPublishModal && (
+        <div className="modal-backdrop" onClick={() => setShowPublishModal(false)}>
+          <div className="modal-sheet" style={{ width: "min(540px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Đưa báo cáo phòng vào BUSINESS DATA/OUT</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowPublishModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handlePublishSubmit} className="modal-body" style={{ display: "grid", gap: 12 }}>
+              <label style={{ fontSize: "0.82rem", fontWeight: 600 }}>Chọn báo cáo nguồn:</label>
+              <select value={publishSource} onChange={(e) => setPublishSource(e.target.value)}>
+                {promotableReports.map((pr) => (
+                  <option key={pr.relative_path} value={pr.relative_path}>
+                    [{pr.department_name}] {pr.filename}
+                  </option>
+                ))}
+              </select>
+              <label style={{ fontSize: "0.82rem", fontWeight: 600 }}>Thư mục con đích trong OUT/ (VD: chu-tich, chung, phong-marketing):</label>
+              <input value={publishSubfolder} onChange={(e) => setPublishSubfolder(e.target.value)} />
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowPublishModal(false)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Xuất bản sang OUT</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ASSIGN FILE TO AI DEPARTMENT */}
+      {assignTarget && (
+        <div className="modal-backdrop" onClick={() => setAssignTarget(null)}>
+          <div className="modal-sheet" style={{ width: "min(540px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Giao AI phân tích tệp: {assignTarget.filename}</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setAssignTarget(null)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleAssignSubmit} className="modal-body" style={{ display: "grid", gap: 10 }}>
+              <div className="muted" style={{ fontSize: "0.78rem" }}>
+                Đường dẫn đọc (chỉ đọc tệp này, tiết kiệm token): <code>{assignTarget.relative_path}</code>
+              </div>
+              <label style={{ fontSize: "0.82rem", fontWeight: 600 }}>Phòng ban phụ trách:</label>
+              <select
+                value={assignForm.department_id}
+                onChange={(e) => setAssignForm({ ...assignForm, department_id: e.target.value })}
+              >
+                {departments.map((d) => (
+                  <option key={d.department_id} value={d.department_id}>
+                    {d.department_name}
+                  </option>
+                ))}
+              </select>
+              <label style={{ fontSize: "0.82rem", fontWeight: 600 }}>Yêu cầu xử lý:</label>
+              <textarea
+                rows={3}
+                value={assignForm.instruction}
+                onChange={(e) => setAssignForm({ ...assignForm, instruction: e.target.value })}
+              />
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAssignTarget(null)}>Hủy</button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Giao ngay cho AI</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

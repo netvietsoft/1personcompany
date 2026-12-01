@@ -1,0 +1,253 @@
+{
+  "schema_version": "2.0.0",
+  "updated_at": "2026-12-01 13:42:05",
+  "principles": [
+    "Phân vùng cứng theo thư mục (Scope Isolation): Phòng ban chỉ đọc BUSINESS DATA/IN/<phong-minh>/ + nguồn Data Sync được cấp quyền.",
+    "Tách rõ 2 nguồn nạp Cloud: tu-khung-chat/ (ảnh/file từ khung chat) và upload-truc-tiep/ (tải trực tiếp qua Web Explorer).",
+    "Kho dùng chung (IN/chung/): AI chỉ đọc Mục lục gọn nhẹ (Index-Only) — chỉ mở nội dung chi tiết khi lệnh giao việc nhắc trực tiếp tới tên tệp.",
+    "Cắt cứng trần Token (Hard Token Cap ~1,500–2,200 tokens/tác vụ): Tự động loại bỏ .venv, node_modules, tệp nhị phân & cắt tóm tắt tệp lớn.",
+    "Đầu ra chuẩn hóa: Mỗi phòng xuất báo cáo vào BUSINESS DATA/OUT/<phong-minh>/; báo cáo trình Chủ tịch gắn vào OUT/chu-tich/."
+  ],
+  "sync_sources": [
+    {
+      "slug": "shopee",
+      "label": "Shopee",
+      "description": "Đơn hàng, tồn kho sàn, doanh thu & đối soát Shopee"
+    },
+    {
+      "slug": "pancake",
+      "label": "Pancake CRM/POS",
+      "description": "Đơn chốt page, hội thoại khách hàng, thẻ phân loại Pancake"
+    },
+    {
+      "slug": "facebook",
+      "label": "Facebook Page",
+      "description": "Tin nhắn, bình luận, bài viết & tương tác Fanpage"
+    },
+    {
+      "slug": "tiktok",
+      "label": "TikTok Shop",
+      "description": "Đơn hàng TikTok Shop, livestream, affiliate & đánh giá"
+    },
+    {
+      "slug": "viettel-post",
+      "label": "Viettel Post",
+      "description": "Vận đơn, trạng thái giao hàng, đơn hoàn & đối soát COD"
+    },
+    {
+      "slug": "ga4",
+      "label": "Google Analytics (GA4)",
+      "description": "Lưu lượng web, hành vi chuyển đổi & phễu thương mại điện tử"
+    },
+    {
+      "slug": "meta-ads",
+      "label": "Meta Ads",
+      "description": "Chi tiêu quảng cáo, ROAS, CPA, chiến dịch & tệp khách hàng"
+    },
+    {
+      "slug": "khac",
+      "label": "Nguồn khác",
+      "description": "Webhook, API ERP, ngân hàng hoặc nguồn đồng bộ mở rộng"
+    }
+  ],
+  "departments": [
+    {
+      "department_id": "orch-vp-chu-tich",
+      "department_code": "VPCT",
+      "department_name": "VĂN PHÒNG CHỦ TỊCH",
+      "folder_slug": "van-phong-chu-tich",
+      "in_folder": "BUSINESS DATA/IN/van-phong-chu-tich",
+      "in_chat_folder": "BUSINESS DATA/IN/van-phong-chu-tich/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/van-phong-chu-tich/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/van-phong-chu-tich",
+      "shared_in_mode": "FULL_SUMMARY",
+      "chairman_in_access": true,
+      "allowed_sync_sources": [
+        "shopee",
+        "pancake",
+        "facebook",
+        "tiktok",
+        "viettel-post",
+        "ga4",
+        "meta-ads"
+      ],
+      "token_budget": 2200,
+      "rationale": "Điều phối/Giám sát cấp Tập đoàn: đọc IN/chu-tich, IN/chung & tóm tắt chỉ số (KHÔNG nạp tệp thô nặng)."
+    },
+    {
+      "department_id": "orch-ban-giam-sat",
+      "department_code": "BGS",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "folder_slug": "ban-giam-sat",
+      "in_folder": "BUSINESS DATA/IN/ban-giam-sat",
+      "in_chat_folder": "BUSINESS DATA/IN/ban-giam-sat/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/ban-giam-sat/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/ban-giam-sat",
+      "shared_in_mode": "FULL_SUMMARY",
+      "chairman_in_access": true,
+      "allowed_sync_sources": [
+        "shopee",
+        "pancake",
+        "facebook",
+        "tiktok",
+        "viettel-post",
+        "ga4",
+        "meta-ads"
+      ],
+      "token_budget": 2200,
+      "rationale": "Điều phối/Giám sát cấp Tập đoàn: đọc IN/chu-tich, IN/chung & tóm tắt chỉ số (KHÔNG nạp tệp thô nặng)."
+    },
+    {
+      "department_id": "orch-ceo",
+      "department_code": "CEO",
+      "department_name": "TỔNG GIÁM ĐỐC (CEO)",
+      "folder_slug": "tong-giam-doc-ceo",
+      "in_folder": "BUSINESS DATA/IN/tong-giam-doc-ceo",
+      "in_chat_folder": "BUSINESS DATA/IN/tong-giam-doc-ceo/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/tong-giam-doc-ceo/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/tong-giam-doc-ceo",
+      "shared_in_mode": "FULL_SUMMARY",
+      "chairman_in_access": true,
+      "allowed_sync_sources": [
+        "shopee",
+        "pancake",
+        "facebook",
+        "tiktok",
+        "viettel-post",
+        "ga4",
+        "meta-ads"
+      ],
+      "token_budget": 2200,
+      "rationale": "Điều phối/Giám sát cấp Tập đoàn: đọc IN/chu-tich, IN/chung & tóm tắt chỉ số (KHÔNG nạp tệp thô nặng)."
+    },
+    {
+      "department_id": "orch-marketing",
+      "department_code": "MKT",
+      "department_name": "PHÒNG MARKETING",
+      "folder_slug": "phong-marketing",
+      "in_folder": "BUSINESS DATA/IN/phong-marketing",
+      "in_chat_folder": "BUSINESS DATA/IN/phong-marketing/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/phong-marketing/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/phong-marketing",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [
+        "meta-ads",
+        "facebook",
+        "ga4",
+        "tiktok"
+      ],
+      "token_budget": 2000,
+      "rationale": "Chỉ đọc IN/phong-marketing + Sync (Meta Ads, Facebook, GA4, TikTok). Chặn đọc sổ vải/xưởng/kho tránh đốt token."
+    },
+    {
+      "department_id": "orch-kinh-doanh",
+      "department_code": "KD",
+      "department_name": "PHÒNG KINH DOANH",
+      "folder_slug": "phong-kinh-doanh",
+      "in_folder": "BUSINESS DATA/IN/phong-kinh-doanh",
+      "in_chat_folder": "BUSINESS DATA/IN/phong-kinh-doanh/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/phong-kinh-doanh/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/phong-kinh-doanh",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [
+        "shopee",
+        "pancake",
+        "tiktok",
+        "facebook"
+      ],
+      "token_budget": 1900,
+      "rationale": "Chỉ đọc IN của phòng + Sync (Shopee, Pancake, TikTok, Facebook). Không đọc dữ liệu thiết kế/nhập khẩu thừa."
+    },
+    {
+      "department_id": "orch-tai-chinh",
+      "department_code": "TCKT",
+      "department_name": "PHÒNG TÀI CHÍNH - KẾ TOÁN",
+      "folder_slug": "phong-tai-chinh-ke-toan",
+      "in_folder": "BUSINESS DATA/IN/phong-tai-chinh-ke-toan",
+      "in_chat_folder": "BUSINESS DATA/IN/phong-tai-chinh-ke-toan/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/phong-tai-chinh-ke-toan/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/phong-tai-chinh-ke-toan",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [
+        "shopee",
+        "pancake",
+        "viettel-post",
+        "meta-ads",
+        "tiktok"
+      ],
+      "token_budget": 2000,
+      "rationale": "Chỉ đọc IN/phong-tai-chinh-ke-toan + tổng hợp doanh thu/chi phí từ Sync 5 kênh."
+    },
+    {
+      "department_id": "orch-nhan-su",
+      "department_code": "NS",
+      "department_name": "PHÒNG NHÂN SỰ",
+      "folder_slug": "phong-nhan-su",
+      "in_folder": "BUSINESS DATA/IN/phong-nhan-su",
+      "in_chat_folder": "BUSINESS DATA/IN/phong-nhan-su/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/phong-nhan-su/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/phong-nhan-su",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [],
+      "token_budget": 1500,
+      "rationale": "Chỉ đọc IN/phong-nhan-su & sổ bộ nhân sự. Tiết kiệm >90% token."
+    },
+    {
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_code": "SPCN",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "folder_slug": "khoi-cong-nghe-san-pham",
+      "in_folder": "BUSINESS DATA/IN/khoi-cong-nghe-san-pham",
+      "in_chat_folder": "BUSINESS DATA/IN/khoi-cong-nghe-san-pham/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/khoi-cong-nghe-san-pham/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/khoi-cong-nghe-san-pham",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [
+        "ga4",
+        "shopee",
+        "pancake",
+        "facebook",
+        "tiktok",
+        "viettel-post",
+        "meta-ads"
+      ],
+      "token_budget": 1800,
+      "rationale": "Kiểm tra schema & sức khỏe luồng đồng bộ (chỉ đọc metadata & mẫu nhỏ)."
+    },
+    {
+      "department_id": "orch-van-hanh-ho-tro",
+      "department_code": "VHHT",
+      "department_name": "KHỐI VẬN HÀNH & HỖ TRỢ",
+      "folder_slug": "khoi-van-hanh-ho-tro",
+      "in_folder": "BUSINESS DATA/IN/khoi-van-hanh-ho-tro",
+      "in_chat_folder": "BUSINESS DATA/IN/khoi-van-hanh-ho-tro/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/khoi-van-hanh-ho-tro/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/khoi-van-hanh-ho-tro",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [],
+      "token_budget": 1800,
+      "rationale": "Chỉ đọc kho riêng của phòng & mục lục tệp chung để tiết kiệm tối đa token."
+    },
+    {
+      "department_id": "orch-dau-tu-du-an",
+      "department_code": "DTDA",
+      "department_name": "BAN ĐẦU TƯ & PHÁT TRIỂN DỰ ÁN",
+      "folder_slug": "ban-dau-tu-du-an",
+      "in_folder": "BUSINESS DATA/IN/ban-dau-tu-du-an",
+      "in_chat_folder": "BUSINESS DATA/IN/ban-dau-tu-du-an/tu-khung-chat",
+      "in_upload_folder": "BUSINESS DATA/IN/ban-dau-tu-du-an/upload-truc-tiep",
+      "out_folder": "BUSINESS DATA/OUT/ban-dau-tu-du-an",
+      "shared_in_mode": "INDEX_ONLY",
+      "chairman_in_access": false,
+      "allowed_sync_sources": [],
+      "token_budget": 1800,
+      "rationale": "Chỉ đọc kho riêng của phòng & mục lục tệp chung để tiết kiệm tối đa token."
+    }
+  ]
+}
