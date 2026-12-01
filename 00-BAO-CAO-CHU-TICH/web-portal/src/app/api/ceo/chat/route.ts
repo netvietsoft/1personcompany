@@ -7,6 +7,7 @@ import {
   normalizeChatScope,
   saveUploadedChatFiles,
   sendChairmanMessageToCeo,
+  updateChatScopeModelPref,
   type CeoChatAttachment,
 } from "@/lib/ceo-chat-service";
 
@@ -85,6 +86,25 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, scope, ...res, meta: getCeoChatSummaryMeta(scope) });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message || "Lỗi gửi chỉ đạo" }, { status: 400 });
+  }
+}
+
+export async function PATCH(req: Request) {
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+  try {
+    const url = new URL(req.url);
+    const body = await req.json();
+    const scope = normalizeChatScope(body.scope || url.searchParams.get("scope"));
+    const pref = updateChatScopeModelPref(scope, {
+      ai_provider: body.ai_provider,
+      ai_model: body.ai_model,
+      reasoning_effort: body.reasoning_effort,
+      permission_mode: body.permission_mode,
+    });
+    return NextResponse.json({ ok: true, scope, pref, meta: getCeoChatSummaryMeta(scope) });
+  } catch (err: any) {
+    return NextResponse.json({ ok: false, error: err?.message || "Lỗi cập nhật Model / Quyền Chat" }, { status: 400 });
   }
 }
 

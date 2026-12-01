@@ -30,14 +30,22 @@ interface OfficeOrgManagementPanelProps {
   onDataChanged: () => Promise<void>;
 }
 
-const AI_MODEL_OPTIONS: Array<{ provider: string; model: string; label: string }> = [
+const DEFAULT_AI_MODEL_OPTIONS: Array<{ provider: string; model: string; label: string }> = [
+  { provider: "google", model: "gemini-4-neon", label: "Google · Gemini 4 Neon (Low · Medium · High · XHigh)" },
+  { provider: "google", model: "gemini-4-hydrogen", label: "Google · Gemini 4 Hydrogen (Frontier Agentic)" },
+  { provider: "google", model: "gemini-4-argon", label: "Google · Gemini 4 Argon (High-Speed Executive)" },
+  { provider: "google", model: "gemini-4-carbon", label: "Google · Gemini 4 Carbon (Deep Reasoning)" },
+  { provider: "google", model: "gemini-3.8-flash", label: "Google · Gemini 3.8 Flash (Ultra-Fast)" },
+  { provider: "google", model: "gemini-3.1-pro-preview", label: "Google · Gemini 3.1 Pro" },
+  { provider: "google", model: "gemini-3-pro-image-preview", label: "Google · Nano Banana Pro (Sinh ảnh Lookbook)" },
+  { provider: "google", model: "imagen-4.0-generate-001", label: "Google · Imagen 4 (Studio Photorealistic)" },
+  { provider: "google", model: "veo-3.1-generate-001", label: "Google · Veo 3.1 (Video + Audio)" },
   { provider: "openai", model: "gpt-5.4", label: "OpenAI · GPT-5.4 (Điều hành / Chiến lược)" },
   { provider: "openai", model: "gpt-5-codex", label: "OpenAI · GPT-5 Codex (Code / Tự động hóa)" },
+  { provider: "openai", model: "o3", label: "OpenAI · o3 (Deep Audit)" },
   { provider: "anthropic", model: "claude-opus-4-6", label: "Claude · Opus 4.6 (Phân tích sâu / Điều hành)" },
-  { provider: "anthropic", model: "claude-sonnet-4-5", label: "Claude · Sonnet 4.5 (Đa năng tốc độ cao)" },
-  { provider: "google", model: "gemini-2.5-pro", label: "Google · Gemini 2.5 Pro (Tổng hợp dữ liệu lớn)" },
-  { provider: "google", model: "gemini-2.5-flash", label: "Google · Gemini 2.5 Flash (Tác vụ nhanh)" },
-  { provider: "google", model: "gemini-2.5-flash-image", label: "Google · Gemini Flash Image (Thiết kế ảnh)" },
+  { provider: "anthropic", model: "claude-sonnet-4-6", label: "Claude · Sonnet 4.6 (Đa năng tốc độ cao)" },
+  { provider: "anthropic", model: "claude-haiku-4-5", label: "Claude · Haiku 4.5 (Siêu nhanh)" },
   { provider: "deepseek", model: "deepseek-reasoner", label: "DeepSeek · Reasoner (Kiểm toán / Đối soát)" },
 ];
 
@@ -170,6 +178,32 @@ export default function OfficeOrgManagementPanel({
   const [modalMode, setModalMode] = useState<"CREATE" | "EDIT" | null>(null);
   const [form, setForm] = useState<DeptFormState>(emptyForm());
   const [lastReceipt, setLastReceipt] = useState<OrgSyncReceipt | null>(null);
+  const [modelOptions, setModelOptions] = useState(DEFAULT_AI_MODEL_OPTIONS);
+
+  useEffect(() => {
+    fetch("/api/providers", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((res) => {
+        if (!res.ok || !Array.isArray(res.providers)) return;
+        const dynamicList: Array<{ provider: string; model: string; label: string }> = [];
+        const seen = new Set<string>();
+        for (const p of res.providers) {
+          for (const m of p.models || []) {
+            const key = `${p.id}|${m.id}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const eff = Array.isArray(m.effort_levels) && m.effort_levels.length > 0 ? ` (${m.effort_levels.join("/")})` : "";
+            dynamicList.push({
+              provider: p.id,
+              model: m.id,
+              label: `${p.id.toUpperCase()} · ${m.id}${eff} — ${m.tier || ""}`,
+            });
+          }
+        }
+        if (dynamicList.length > 0) setModelOptions(dynamicList);
+      })
+      .catch(() => {});
+  }, []);
 
   const loadDepartments = useCallback(async () => {
     try {
@@ -376,8 +410,8 @@ export default function OfficeOrgManagementPanel({
         <div
           className="card"
           style={{
-            background: "#f0fdf4",
-            border: "1px solid #86efac",
+            background: "#ffffff",
+            border: "1px solid #cbd5e1",
           }}
         >
           <div className="row-head" style={{ alignItems: "flex-start" }}>
@@ -728,7 +762,7 @@ export default function OfficeOrgManagementPanel({
                           setForm({ ...form, director: { ...form.director, ai_provider, ai_model } });
                         }}
                       >
-                        {AI_MODEL_OPTIONS.map((m) => (
+                        {modelOptions.map((m) => (
                           <option key={`${m.provider}|${m.model}`} value={`${m.provider}|${m.model}`}>
                             {m.label}
                           </option>
@@ -843,7 +877,7 @@ export default function OfficeOrgManagementPanel({
                                   updateEmployeeField(idx, "ai_model", mod);
                                 }}
                               >
-                                {AI_MODEL_OPTIONS.map((m) => (
+                                {modelOptions.map((m) => (
                                   <option key={`${m.provider}|${m.model}`} value={`${m.provider}|${m.model}`}>
                                     {m.label}
                                   </option>

@@ -486,22 +486,19 @@ export default function ChairmanReportsPanel({
                             )}
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              onClick={() => openReportDoc(d)}
+                            <a
+                              href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docs&inline=1`}
+                              target="_blank"
+                              rel="noopener noreferrer"
                               style={{
-                                background: "none",
-                                border: "none",
-                                padding: 0,
-                                textAlign: "left",
-                                cursor: "pointer",
+                                textDecoration: "none",
                                 fontWeight: 700,
                                 color: "var(--text-primary)",
                                 fontSize: "0.9rem",
                               }}
                             >
                               {d.title}
-                            </button>
+                            </a>
                           </td>
                           <td>
                             <b>{d.department_name}</b>
@@ -511,9 +508,15 @@ export default function ChairmanReportsPanel({
                           <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{d.updated_at}</td>
                           <td>
                             <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
-                              <button className="btn btn-primary btn-sm" onClick={() => openReportDoc(d)}>
+                              <a
+                                className="btn btn-primary btn-sm"
+                                href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docs&inline=1`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ textDecoration: "none" }}
+                              >
                                 <Eye size={12} /> Xem
-                              </button>
+                              </a>
                               <a
                                 className="btn btn-secondary btn-sm"
                                 href={`/api/deliverables/export?path=${encodeURIComponent(d.relative_path)}&format=docx`}

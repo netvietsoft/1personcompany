@@ -45,6 +45,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Settings,
   ShieldAlert,
   Trash2,
   TrendingUp,
@@ -64,6 +65,7 @@ import BusinessDataPanel from "./BusinessDataPanel";
 import ChairmanReportsPanel from "./ChairmanReportsPanel";
 import CeoChatCommandBox from "./CeoChatCommandBox";
 import OfficeOrgManagementPanel from "./OfficeOrgManagementPanel";
+import SystemSettingsPanel from "./SystemSettingsPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -888,6 +890,7 @@ export default function ChairmanPortalApp({
     office_org: { title: "Quản lý Khối Văn phòng", sub: "Thêm, sửa, xóa phòng ban, Giám đốc phòng (quyền hạn, nhiệm vụ, kỹ năng) & Nhân viên phòng — tự động đồng bộ DB, thư mục & khai báo CEO" },
     departments: { title: "Phòng ban, Báo cáo Phòng & Can thiệp", sub: "Orchestrators độc lập, báo cáo nhân viên từng phòng gửi lên và điều phối đa kênh" },
     knowledge: { title: "Luật Cứng, Tri Thức & Nhân Bản", sub: "Thư mục Rule_for_Agents, luật đặt tên file cứng, sổ Log/Memory/Kinh nghiệm, kho lỗi chưng cất & nhân bản công ty" },
+    settings: { title: "Cài đặt Hệ thống & AI", sub: "Cấu hình linh hoạt theo chuẩn Paseo: Chung · Giao diện · Chat · Host & Daemon · Providers (Gemini 4 Neon) · Kho Tài khoản AI" },
   };
 
   const alertCount = criticalProviders.length + warningProviders.length;
@@ -1239,6 +1242,14 @@ export default function ChairmanPortalApp({
             <button className="btn btn-secondary" disabled={busy} onClick={() => handleSync(false, false)}>
               <RefreshCw size={15} /> Đồng bộ dữ liệu
             </button>
+            <Link
+              href={ROUTE_BY_TAB.settings.href}
+              className={`btn btn-sm ${tab === "settings" ? "btn-primary" : "btn-secondary"}`}
+              style={{ textDecoration: "none" }}
+              title="Cài đặt hệ thống (Host · Daemon · Providers · Chat · Tài khoản AI)"
+            >
+              <Settings size={14} /> Cài đặt
+            </Link>
             {tab === "hr" ? (
               <button className="btn btn-primary" onClick={() => setShowHireModal(true)}>
                 <Plus size={15} /> Cấp nhân sự mới
@@ -2258,12 +2269,15 @@ export default function ChairmanPortalApp({
                                       </div>
                                     </div>
                                     <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
-                                      <button
+                                      <a
                                         className="btn btn-primary btn-sm"
-                                        onClick={() => openDeptReportQuickView(doc.relative_path, doc.title)}
+                                        href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docs&inline=1`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        style={{ textDecoration: "none" }}
                                       >
                                         <Eye size={12} /> Xem
-                                      </button>
+                                      </a>
                                       <a
                                         className="btn btn-secondary btn-sm"
                                         href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docx`}
@@ -2541,6 +2555,11 @@ export default function ChairmanPortalApp({
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB: PASEO-STYLE SYSTEM SETTINGS */}
+        {tab === "settings" && (
+          <SystemSettingsPanel onNotify={notify} onNavigatePath={navigatePath} />
         )}
       </main>
 

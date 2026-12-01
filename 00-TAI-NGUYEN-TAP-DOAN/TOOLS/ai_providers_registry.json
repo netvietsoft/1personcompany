@@ -55,9 +55,27 @@
       "cli_command": "codex",
       "models": [
         {
+          "id": "gpt-5.4",
+          "tier": "GPT-5.4 Executive Frontier",
+          "modality": "text",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "recommended_for": "Điều hành CEO, phân tích kinh doanh & phản hồi đa phương thức tốc độ cao"
+        },
+        {
           "id": "gpt-5-codex",
           "tier": "Autonomous Coding (Codex)",
           "modality": "code",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
           "recommended_for": "Chuyên lập trình, sửa bug, refactor, viết test & tự đẩy PR"
         },
         {
@@ -100,28 +118,52 @@
       "cli_command": "gemini",
       "models": [
         {
+          "id": "gemini-4-neon",
+          "tier": "Gemini 4 Neon · Complex Multimodal",
+          "modality": "text",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "recommended_for": "Model Gemini 4 Neon mới nhất hỗ trợ Low / Medium / High / XHigh — xử lý ảnh mẫu, PDF & điều hành nhanh"
+        },
+        {
           "id": "gemini-4-hydrogen",
           "tier": "Gemini 4 Frontier Agentic (Default)",
           "modality": "text",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
           "recommended_for": "Agent mặc định đa bước, lập trình, gọi công cụ & điều phối doanh nghiệp (1M+ token)"
         },
         {
           "id": "gemini-4-argon",
           "tier": "Gemini 4 High-Speed Executive",
           "modality": "text",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
           "recommended_for": "CEO & Giám đốc phòng phân tích doanh thu, lợi nhuận, KPI tốc độ cao"
         },
         {
           "id": "gemini-4-carbon",
           "tier": "Gemini 4 Deep Reasoning",
           "modality": "text",
+          "effort_levels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
           "recommended_for": "Phân tích chiến lược sâu, kiểm toán độc lập & tối ưu biên lợi nhuận"
-        },
-        {
-          "id": "gemini-4-neon",
-          "tier": "Gemini 4 Complex Multimodal",
-          "modality": "text",
-          "recommended_for": "Xử lý tài liệu đa phương thức, ảnh mẫu, PDF & chuỗi cung ứng phức tạp"
         },
         {
           "id": "gemini-3.8-flash",

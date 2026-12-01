@@ -172,12 +172,9 @@ export default function AdsWatchdogPanel({
       <div className="card">
         <div className="card-head">
           <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ShieldCheck size={18} color="#135638" /> Watchdog Báo Cáo Ads Hàng Ngày (07:30 · 12:00 · 20:00 ICT)
+            <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+              <ShieldCheck size={18} color="#135638" /> Báo Cáo Ads Hàng Ngày (07:30 · 12:00 · 20:00)
             </h2>
-            <div className="muted">
-              Giám sát Agent lập báo cáo đúng giờ ➔ <b>Trưởng phòng kiểm tra</b> ➔ <b>Trình Chủ tịch xem &amp; duyệt phương án triển khai</b>.
-            </div>
           </div>
           <div className="btn-row">
             <span className={`pill ${data?.enabled ? "pill-ok" : "pill-danger"}`}>
@@ -350,7 +347,7 @@ export default function AdsWatchdogPanel({
                     </div>
 
                     {(run.action_plan_bullets || []).length > 0 && (
-                      <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10, padding: "10px 12px" }}>
+                      <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
                         <div style={{ fontWeight: 700, fontSize: "0.82rem", color: "#135638", marginBottom: 4 }}>
                           Phương án &amp; Giải pháp triển khai tiếp theo:
                         </div>
@@ -381,12 +378,15 @@ export default function AdsWatchdogPanel({
                 <div className="btn-row">
                   {hasReport && (
                     <>
-                      <button
+                      <a
                         className="btn btn-primary btn-sm"
-                        onClick={() => openReportPreview(run.report_relative_path, `${run.short_label} (${run.date}) — ${run.title}`)}
+                        href={`/api/deliverables/export?path=${encodeURIComponent(run.report_relative_path)}&format=docs&inline=1`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ textDecoration: "none" }}
                       >
                         <Eye size={13} /> Xem báo cáo
-                      </button>
+                      </a>
                       <a
                         className="btn btn-secondary btn-sm"
                         href={`/api/deliverables/export?path=${encodeURIComponent(run.report_relative_path)}&format=docx`}
@@ -495,12 +495,15 @@ export default function AdsWatchdogPanel({
                         <code>{h.date} · {h.scheduled_time}</code> <b>{h.short_label}</b>
                       </div>
                       {h.report_relative_path && (
-                        <button
+                        <a
                           className="btn btn-secondary btn-sm"
-                          onClick={() => openReportPreview(h.report_relative_path, `${h.short_label} (${h.date})`)}
+                          href={`/api/deliverables/export?path=${encodeURIComponent(h.report_relative_path)}&format=docs&inline=1`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ textDecoration: "none" }}
                         >
                           <Eye size={12} /> Xem
-                        </button>
+                        </a>
                       )}
                     </div>
                   </div>

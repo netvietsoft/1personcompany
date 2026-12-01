@@ -188,12 +188,33 @@ export function getCompletedDeliverablesOverview() {
   ) => {
     const ext = path.extname(filename).toLowerCase();
     if (!ALL_DELIVERABLE_EXTS.has(ext)) return;
-    // Skip internal portal state ledgers in 00-BAO-CAO-CHU-TICH from user report list
+    // Skip internal machine ledgers, watchdogs, activity logs, and chat transcripts from Chairman Report list
+    const upperName = filename.toUpperCase();
+    const INTERNAL_LOG_EXACT = new Set([
+      "REPORT_READ_STATE.JSON",
+      "REPORT_DISPATCH_LOG.JSON",
+      "SYSTEM_CONTROL_STATE.JSON",
+      "DAILY_ADS_WATCHDOG.JSON",
+      "ACTION_ACTIVITY_LOG.JSON",
+      "CEO_CHAT_HISTORY.JSON",
+      "CHAT_MODEL_PREFS.JSON",
+      "SYSTEM_SETTINGS.JSON",
+      "RUNTIME_EXECUTION_JOBS.JSON",
+      "RUNTIME_BASE_CONFIG.JSON",
+      "ESCALATIONS_CHU_TICH.JSON",
+      "EXECUTIVE_REPORT_CHAIRMAN.JSON",
+      "DEPARTMENT_REPORT.JSON",
+      "POST_TASK_LOGS.JSONL",
+      "DEPARTMENT_MEMORY.MD",
+      "BROWSER_AUTH_VAULT.JSON",
+      "PRODUCT_COSTBASE_LEDGER.JSON",
+    ]);
     if (
-      folderKind === "CHU-TICH" &&
-      (filename === "REPORT_READ_STATE.json" ||
-        filename === "REPORT_DISPATCH_LOG.json" ||
-        filename === "SYSTEM_CONTROL_STATE.json")
+      INTERNAL_LOG_EXACT.has(upperName) ||
+      /^DEPARTMENT_CHAT_/i.test(filename) ||
+      /_CHAT_HISTORY\./i.test(filename) ||
+      /^ACTION_ACTIVITY_LOG/i.test(filename) ||
+      /^DAILY_ADS_WATCHDOG/i.test(filename)
     ) {
       return;
     }

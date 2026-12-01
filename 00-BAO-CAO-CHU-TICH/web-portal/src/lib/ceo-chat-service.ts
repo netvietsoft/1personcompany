@@ -1784,6 +1784,107 @@ export async function sendChairmanMessageToCeo(input: {
   };
 }
 
+export interface ChatModelRuntimeOverride {
+  ai_provider: string;
+  ai_model: string;
+  reasoning_effort: "low" | "medium" | "high" | "xhigh";
+  permission_mode: "full-access" | "standard" | "read-only";
+  updated_at: string;
+}
+
+function getChatModelPrefsPath(): string {
+  return path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "CHAT_MODEL_PREFS.json");
+}
+
+export function getChatScopeModelPref(scope = "chu-tich"): ChatModelRuntimeOverride {
+  const normScope = normalizeChatScope(scope);
+  const prefs = readJsonSafe<Record<string, ChatModelRuntimeOverride>>(getChatModelPrefsPath(), {});
+  if (prefs[normScope]) return prefs[normScope];
+
+  // Fall back to live department/CEO configured model from registry/manifest
+  const reg = readJsonSafe<any>(
+    path.join(getGroupRoot(), "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "ai_providers_registry.json"),
+    {}
+  );
+  if (normScope === "chu-tich") {
+    return {
+      ai_provider: reg?.ceo_dispatch_policy?.ceo_master_provider || "google",
+      ai_model: reg?.ceo_dispatch_policy?.ceo_master_model || "gemini-4-neon",
+      reasoning_effort: "xhigh",
+      permission_mode: "full-access",
+      updated_at: "",
+    };
+  }
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find((d: any) => d.id === normScope);
+  const manifest = dept ? readJsonSafe<any>(path.join(getGroupRoot(), dept.path, "department.manifest.json"), {}) : {};
+  return {
+    ai_provider: manifest?.orchestrator?.provider || "google",
+    ai_model: manifest?.orchestrator?.model || "gemini-4-neon",
+    reasoning_effort: "high",
+    permission_mode: "full-access",
+    updated_at: "",
+  };
+}
+
+export function updateChatScopeModelPref(
+  scope: string,
+  patch: Partial<Omit<ChatModelRuntimeOverride, "updated_at">>
+): ChatModelRuntimeOverride {
+  const normScope = normalizeChatScope(scope);
+  const prefs = readJsonSafe<Record<string, ChatModelRuntimeOverride>>(getChatModelPrefsPath(), {});
+  const cur = getChatScopeModelPref(normScope);
+  const next: ChatModelRuntimeOverride = {
+    ai_provider: (patch.ai_provider || cur.ai_provider || "google").trim(),
+    ai_model: (patch.ai_model || cur.ai_model || "gemini-4-neon").trim(),
+    reasoning_effort:
+      patch.reasoning_effort && ["low", "medium", "high", "xhigh"].includes(patch.reasoning_effort)
+        ? patch.reasoning_effort
+        : cur.reasoning_effort || "high",
+    permission_mode:
+      patch.permission_mode && ["full-access", "standard", "read-only"].includes(patch.permission_mode)
+        ? patch.permission_mode
+        : cur.permission_mode || "full-access",
+    updated_at: nowStr(),
+  };
+  prefs[normScope] = next;
+  writeJsonSafe(getChatModelPrefsPath(), prefs);
+
+  // Also mirror into CEO dispatch policy or department manifest so the entire OS stays in sync!
+  if (normScope === "chu-tich") {
+    const regPath = path.join(getGroupRoot(), "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "ai_providers_registry.json");
+    const reg = readJsonSafe<any>(regPath, null);
+    if (reg) {
+      reg.ceo_dispatch_policy = {
+        ...(reg.ceo_dispatch_policy || {}),
+        ceo_master_provider: next.ai_provider,
+        ceo_master_model: next.ai_model,
+        reasoning_effort: next.reasoning_effort,
+        permission_mode: next.permission_mode,
+      };
+      writeJsonSafe(regPath, reg);
+    }
+  } else {
+    const cfg = getCompanyConfig();
+    const dept = (cfg.departments_registry || []).find((d: any) => d.id === normScope);
+    if (dept) {
+      const mPath = path.join(getGroupRoot(), dept.path, "department.manifest.json");
+      const manifest = readJsonSafe<any>(mPath, null);
+      if (manifest) {
+        manifest.orchestrator = {
+          ...(manifest.orchestrator || {}),
+          provider: next.ai_provider,
+          model: next.ai_model,
+          reasoning_effort: next.reasoning_effort,
+          permission_mode: next.permission_mode,
+        };
+        writeJsonSafe(mPath, manifest);
+      }
+    }
+  }
+  return next;
+}
+
 export function getCeoChatSummaryMeta(scope = "chu-tich") {
   const normScope = normalizeChatScope(scope);
   const board = getCeoWorkBoard();
@@ -1791,6 +1892,7 @@ export function getCeoChatSummaryMeta(scope = "chu-tich") {
   const policy = getAiDataScopePolicy();
   const folderSlug = getScopeFolderSlug(normScope);
   const speaker = resolveExecutiveSpeaker(normScope);
+  const modelPref = getChatScopeModelPref(normScope);
 
   const ruleId = normScope === "chu-tich" ? "orch-ceo" : normScope;
   const rule = policy.departments.find((d) => d.department_id === ruleId);
@@ -1818,5 +1920,9 @@ export function getCeoChatSummaryMeta(scope = "chu-tich") {
     allowed_sync_sources: rule?.allowed_sync_sources || [],
     scope_rationale: rule?.rationale || "Đọc đúng phạm vi phòng để tiết kiệm tối đa token.",
     has_gemini_multimodal_key: Boolean(readEnvLocalKey("GEMINI_API_KEY") || readEnvLocalKey("GOOGLE_API_KEY")),
+    active_provider: modelPref.ai_provider,
+    active_model: modelPref.ai_model,
+    reasoning_effort: modelPref.reasoning_effort,
+    permission_mode: modelPref.permission_mode,
   };
 }

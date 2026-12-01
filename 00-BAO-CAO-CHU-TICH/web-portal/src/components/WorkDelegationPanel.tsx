@@ -2139,12 +2139,15 @@ export default function WorkDelegationPanel({
                             <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{doc.updated_at}</td>
                             <td>
                               <div className="btn-row" style={{ flexWrap: "nowrap", gap: 5 }}>
-                                <button
+                                <a
                                   className="btn btn-primary btn-sm"
-                                  onClick={() => openArtifactPreview(doc.relative_path, doc.title)}
+                                  href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docs&inline=1`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ textDecoration: "none" }}
                                 >
                                   <Eye size={12} /> Xem
-                                </button>
+                                </a>
                                 <a
                                   className="btn btn-secondary btn-sm"
                                   href={`/api/deliverables/export?path=${encodeURIComponent(doc.relative_path)}&format=docx`}

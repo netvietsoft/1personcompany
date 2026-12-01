@@ -12,7 +12,8 @@ export type PortalTabKey =
   | "hr"
   | "office_org"
   | "departments"
-  | "knowledge";
+  | "knowledge"
+  | "settings";
 
 export interface PortalRouteMeta {
   tab: PortalTabKey;
@@ -183,6 +184,16 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     seoTitle: "Luật Cứng Rule_for_Agents, Chưng Cất Lỗi & Nhân Bản Công Ty — NextAI",
     seoDescription:
       "Quản lý thư mục luật cứng Rule_for_Agents, công cụ kiểm định tên file, sổ hậu kiểm 6 hạng mục, kho lỗi chưng cất và nhân bản mô hình công ty 1 người.",
+  },
+  {
+    tab: "settings",
+    slug: "cai-dat-he-thong",
+    href: "/cai-dat-he-thong",
+    navLabel: "Cài đặt hệ thống",
+    pageTitle: "Cài đặt Hệ thống — Host · Daemon · Providers · Chat",
+    seoTitle: "Cài Đặt Hệ Thống & Nhà Cung Cấp AI (Gemini 4 Neon · Daemon · Vault) — NextAI",
+    seoDescription:
+      "Cài đặt toàn diện chuẩn Paseo: ngôn ngữ, giao diện, phím tắt Chat, kiểm tra Paseo Daemon, bật/tắt nhà cung cấp AI (Gemini 4 Neon, GPT-5.4, Claude 4.6) và Kho Tài khoản AI.",
   },
 ];
 

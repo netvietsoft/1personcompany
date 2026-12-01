@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowUp,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cpu,
   Download,
@@ -27,6 +28,7 @@ import {
   List,
   MoveRight,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Send,
@@ -34,6 +36,8 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type { DepartmentSummary } from "@/lib/types";
 import type {
@@ -379,9 +383,44 @@ export default function BusinessDataPanel({
     }
   };
 
-  const openFileViewerEditor = async (item: BusinessDataFileItem) => {
+  const visibleImageFiles = useMemo(
+    () => visibleFiles.filter((f) => f.is_image),
+    [visibleFiles]
+  );
+
+  const [imgZoom, setImgZoom] = useState(1);
+
+  const currentImageIdx = useMemo(() => {
+    if (!editorFile?.is_image) return -1;
+    return visibleImageFiles.findIndex((f) => f.explorer_path === editorFile.explorer_path);
+  }, [editorFile, visibleImageFiles]);
+
+  const openFileViewerEditor = useCallback(async (item: BusinessDataFileItem) => {
     setBusy(true);
     try {
+      if (item.is_image) {
+        // Instant zero-latency image preview switching!
+        setImgZoom(1);
+        setEditorFile({
+          filename: item.filename,
+          relative_path: item.relative_path,
+          explorer_path: item.explorer_path,
+          ext: item.ext,
+          size_bytes: item.size_bytes,
+          updated_at: item.updated_at,
+          is_image: true,
+          is_editable_text: false,
+          raw_url: item.raw_url,
+          download_url: item.download_url,
+          seo_slug: item.seo_slug,
+          seo_url: item.seo_url,
+          estimated_tokens: item.estimated_tokens,
+          content: "",
+          truncated: false,
+        });
+        setBusy(false);
+        return;
+      }
       const r = await fetch(`/api/business-data/content?path=${encodeURIComponent(item.explorer_path)}`, {
         cache: "no-store",
       }).then((x) => x.json());
@@ -394,7 +433,42 @@ export default function BusinessDataPanel({
     } finally {
       setBusy(false);
     }
-  };
+  }, [onNotify]);
+
+  const stepGalleryImage = useCallback(
+    (delta: number) => {
+      if (visibleImageFiles.length <= 1 || currentImageIdx < 0) return;
+      const nextIdx = (currentImageIdx + delta + visibleImageFiles.length) % visibleImageFiles.length;
+      openFileViewerEditor(visibleImageFiles[nextIdx]);
+    },
+    [visibleImageFiles, currentImageIdx, openFileViewerEditor]
+  );
+
+  useEffect(() => {
+    if (!editorFile?.is_image) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepGalleryImage(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepGalleryImage(-1);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setImgZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))));
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setImgZoom((z) => Math.max(0.5, Number((z - 0.35).toFixed(2))));
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setImgZoom(1);
+      } else if (e.key === "Escape") {
+        setEditorFile(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editorFile?.is_image, stepGalleryImage]);
 
   const handleSaveEditedFile = async () => {
     if (!editorFile) return;
@@ -1216,18 +1290,66 @@ export default function BusinessDataPanel({
         </div>
       )}
 
-      {/* MODAL: PREVIEW & INLINE FILE EDITOR */}
+      {/* MODAL: PREVIEW & INLINE FILE EDITOR (WITH GALLERY PREV/NEXT + ZOOM CẬN CHẤT) */}
       {editorFile && (
         <div className="modal-backdrop" onClick={() => setEditorFile(null)}>
-          <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-sheet"
+            style={{ width: editorFile.is_image ? "min(1240px, calc(100vw - 24px))" : "min(960px, calc(100vw - 24px))" }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>{editorFile.filename}</h2>
-                <div className="muted" style={{ fontSize: "0.76rem" }}>
-                  <code>{editorFile.relative_path}</code> · {formatSize(editorFile.size_bytes)} · ~{editorFile.estimated_tokens} tokens · Cập nhật {editorFile.updated_at}
+              <div style={{ minWidth: 0 }}>
+                <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span>{editorFile.filename}</span>
+                  {editorFile.is_image && visibleImageFiles.length > 1 && currentImageIdx >= 0 && (
+                    <span className="pill" style={{ fontSize: "0.75rem" }}>
+                      Ảnh {currentImageIdx + 1} / {visibleImageFiles.length}
+                    </span>
+                  )}
+                </h2>
+                <div className="muted" style={{ fontSize: "0.76rem", marginTop: 2 }}>
+                  {formatSize(editorFile.size_bytes)} · Cập nhật {editorFile.updated_at}
+                  {editorFile.is_image ? " · Dùng phím ← / → chuyển ảnh · Cuộn chuột hoặc bấm ảnh để phóng cận chất" : ""}
                 </div>
               </div>
-              <div className="btn-row">
+              <div className="btn-row" style={{ flexWrap: "nowrap" }}>
+                {editorFile.is_image && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Thu nhỏ (-)"
+                      onClick={() => setImgZoom((z) => Math.max(0.5, Number((z - 0.35).toFixed(2))))}
+                    >
+                      <ZoomOut size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Khôi phục 100% (0)"
+                      onClick={() => setImgZoom(1)}
+                    >
+                      {Math.round(imgZoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Phóng to xem cận chất (+)"
+                      onClick={() => setImgZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))))}
+                    >
+                      <ZoomIn size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Phóng nhanh 200% xem cận chất vải"
+                      onClick={() => setImgZoom((z) => (z >= 1.9 ? 1 : 2))}
+                    >
+                      {imgZoom >= 1.9 ? <RotateCcw size={13} /> : "2x Cận chất"}
+                    </button>
+                  </>
+                )}
                 {editorFile.is_editable_text && (
                   <button
                     className="btn btn-primary btn-sm"
@@ -1236,11 +1358,6 @@ export default function BusinessDataPanel({
                   >
                     <Save size={13} /> {editorDirty ? "Lưu thay đổi" : "Đã lưu"}
                   </button>
-                )}
-                {editorFile.seo_url && (
-                  <Link className="btn btn-secondary btn-sm" href={editorFile.seo_url} target="_blank">
-                    <ExternalLink size={13} /> Trang đọc SEO
-                  </Link>
                 )}
                 <a className="btn btn-secondary btn-sm" href={editorFile.download_url}>
                   <Download size={13} /> Tải về
@@ -1251,14 +1368,143 @@ export default function BusinessDataPanel({
               </div>
             </div>
 
-            <div className="modal-body">
+            <div className="modal-body" style={{ padding: editorFile.is_image ? 14 : undefined }}>
               {editorFile.is_image ? (
-                <div style={{ textAlign: "center", padding: 12, background: "#f8fafc", borderRadius: 10 }}>
-                  <img
-                    src={editorFile.raw_url}
-                    alt={editorFile.filename}
-                    style={{ maxWidth: "100%", maxHeight: "66vh", borderRadius: 8 }}
-                  />
+                <div style={{ display: "grid", gap: 10 }}>
+                  <div style={{ position: "relative" }}>
+                    {visibleImageFiles.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => stepGalleryImage(-1)}
+                          aria-label="Ảnh trước"
+                          style={{
+                            position: "absolute",
+                            left: 10,
+                            top: "50%",
+                            transform: "translateY(-50%)",
+                            zIndex: 4,
+                            width: 42,
+                            height: 42,
+                            borderRadius: 999,
+                            border: "1px solid #cbd5e1",
+                            background: "rgba(255,255,255,0.94)",
+                            color: "#09090b",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                            boxShadow: "0 4px 12px rgba(15,23,42,0.12)",
+                          }}
+                        >
+                          <ChevronLeft size={22} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stepGalleryImage(1)}
+                          aria-label="Ảnh tiếp theo"
+                          style={{
+                            position: "absolute",
+                            right: 10,
+                            top: "50%",
+                            transform: "translateY(-50%)",
+                            zIndex: 4,
+                            width: 42,
+                            height: 42,
+                            borderRadius: 999,
+                            border: "1px solid #cbd5e1",
+                            background: "rgba(255,255,255,0.94)",
+                            color: "#09090b",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                            boxShadow: "0 4px 12px rgba(15,23,42,0.12)",
+                          }}
+                        >
+                          <ChevronRight size={22} />
+                        </button>
+                      </>
+                    )}
+
+                    <div
+                      onWheel={(e) => {
+                        e.preventDefault();
+                        const step = e.deltaY < 0 ? 0.25 : -0.25;
+                        setImgZoom((z) => Math.max(0.5, Math.min(3.5, Number((z + step).toFixed(2)))));
+                      }}
+                      style={{
+                        maxHeight: "68vh",
+                        minHeight: 360,
+                        overflow: "auto",
+                        background: "#ffffff",
+                        border: "1px solid var(--border-hairline)",
+                        borderRadius: 10,
+                        padding: 12,
+                        display: "flex",
+                        alignItems: imgZoom > 1 ? "flex-start" : "center",
+                        justifyContent: imgZoom > 1 ? "flex-start" : "center",
+                      }}
+                    >
+                      <img
+                        src={editorFile.raw_url}
+                        alt={editorFile.filename}
+                        onClick={() => setImgZoom((z) => (z >= 1.9 ? 1 : 2))}
+                        style={{
+                          width: imgZoom === 1 ? "auto" : `${Math.round(imgZoom * 100)}%`,
+                          maxWidth: imgZoom === 1 ? "100%" : "none",
+                          maxHeight: imgZoom === 1 ? "64vh" : "none",
+                          borderRadius: 8,
+                          cursor: imgZoom >= 1.9 ? "zoom-out" : "zoom-in",
+                          transition: "width 0.14s ease",
+                          margin: "0 auto",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Thumbnail Filmstrip for 1-Click Switching */}
+                  {visibleImageFiles.length > 1 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 8,
+                        overflowX: "auto",
+                        padding: "4px 2px",
+                        alignItems: "center",
+                      }}
+                    >
+                      {visibleImageFiles.map((im, idx) => {
+                        const active = im.explorer_path === editorFile.explorer_path;
+                        return (
+                          <button
+                            key={im.explorer_path}
+                            type="button"
+                            onClick={() => openFileViewerEditor(im)}
+                            title={im.filename}
+                            style={{
+                              flexShrink: 0,
+                              padding: 2,
+                              borderRadius: 8,
+                              border: active ? "2px solid #135638" : "1px solid #cbd5e1",
+                              background: "#ffffff",
+                              cursor: "pointer",
+                              opacity: active ? 1 : 0.72,
+                            }}
+                          >
+                            <img
+                              src={im.raw_url}
+                              alt={im.filename}
+                              style={{ width: 68, height: 48, objectFit: "cover", borderRadius: 5, display: "block" }}
+                            />
+                            <div style={{ fontSize: "0.66rem", fontWeight: active ? 700 : 500, color: "#0f172a", marginTop: 2 }}>
+                              #{idx + 1}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : editorFile.is_editable_text ? (
                 <div>

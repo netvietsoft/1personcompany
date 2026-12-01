@@ -5,6 +5,9 @@ import {
   ArrowUpRight,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Download,
   ExternalLink,
@@ -17,9 +20,12 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Shield,
   Sparkles,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type { CeoChatMessage } from "@/lib/ceo-chat-service";
 
@@ -326,14 +332,33 @@ export default function CeoChatCommandBox({
   const [pendingFiles, setPendingFiles] = useState<PendingUpload[]>([]);
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [lightboxImg, setLightboxImg] = useState<{ url: string; name: string } | null>(null);
+  const [lightboxImg, setLightboxImg] = useState<{
+    url: string;
+    name: string;
+    gallery?: Array<{ url: string; name: string }>;
+    index?: number;
+  } | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState(1);
   const [chatReportPreview, setChatReportPreview] = useState<any>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+
+  // Paseo-style inline Model + Effort (low/medium/high/xhigh) + Permission switcher
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [permPickerOpen, setPermPickerOpen] = useState(false);
+  const [providerCatalog, setProviderCatalog] = useState<
+    Array<{ id: string; name: string; models: Array<{ id: string; tier?: string; effort_levels?: string[] }> }>
+  >([]);
+  const [activeProvider, setActiveProvider] = useState("google");
+  const [activeModel, setActiveModel] = useState("gemini-4-neon");
+  const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high" | "xhigh">("xhigh");
+  const [permissionMode, setPermissionMode] = useState<"full-access" | "standard" | "read-only">("full-access");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const modelPickerRef = useRef<HTMLDivElement | null>(null);
+  const permPickerRef = useRef<HTMLDivElement | null>(null);
   const sendingRef = useRef(false);
 
   useEffect(() => {
@@ -341,14 +366,37 @@ export default function CeoChatCommandBox({
   }, [sending]);
 
   useEffect(() => {
-    if (!plusMenuOpen) return;
+    if (meta?.active_provider) setActiveProvider(meta.active_provider);
+    if (meta?.active_model) setActiveModel(meta.active_model);
+    if (meta?.reasoning_effort) setReasoningEffort(meta.reasoning_effort);
+    if (meta?.permission_mode) setPermissionMode(meta.permission_mode);
+  }, [meta?.active_provider, meta?.active_model, meta?.reasoning_effort, meta?.permission_mode]);
+
+  useEffect(() => {
+    fetch("/api/providers", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res.ok && Array.isArray(res.providers)) {
+          setProviderCatalog(res.providers);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!plusMenuOpen && !modelPickerOpen && !permPickerOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
-        setPlusMenuOpen(false);
-      }
+      const target = e.target as Node;
+      if (plusMenuRef.current && !plusMenuRef.current.contains(target)) setPlusMenuOpen(false);
+      if (modelPickerRef.current && !modelPickerRef.current.contains(target)) setModelPickerOpen(false);
+      if (permPickerRef.current && !permPickerRef.current.contains(target)) setPermPickerOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPlusMenuOpen(false);
+      if (e.key === "Escape") {
+        setPlusMenuOpen(false);
+        setModelPickerOpen(false);
+        setPermPickerOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -356,7 +404,71 @@ export default function CeoChatCommandBox({
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [plusMenuOpen]);
+  }, [plusMenuOpen, modelPickerOpen, permPickerOpen]);
+
+  const saveModelAndPermPref = useCallback(
+    async (patch: {
+      ai_provider?: string;
+      ai_model?: string;
+      reasoning_effort?: "low" | "medium" | "high" | "xhigh";
+      permission_mode?: "full-access" | "standard" | "read-only";
+    }) => {
+      if (patch.ai_provider) setActiveProvider(patch.ai_provider);
+      if (patch.ai_model) setActiveModel(patch.ai_model);
+      if (patch.reasoning_effort) setReasoningEffort(patch.reasoning_effort);
+      if (patch.permission_mode) setPermissionMode(patch.permission_mode);
+      try {
+        const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope, ...patch }),
+        }).then((r) => r.json());
+        if (res.ok && res.meta) {
+          setMeta(res.meta);
+          onNotify(
+            `Đã chuyển ${isDept ? departmentName || "Trưởng phòng" : "CEO"} sang ${res.pref.ai_model} (${String(res.pref.reasoning_effort).toUpperCase()}) · ${res.pref.permission_mode}.`
+          );
+        }
+      } catch {
+        onNotify("Không lưu được cấu hình Model/Quyền.", true);
+      }
+    },
+    [scope, isDept, departmentName, onNotify]
+  );
+
+  const openChatLightbox = useCallback(
+    (url: string, name: string, gallery?: Array<{ url: string; name: string }>) => {
+      setLightboxZoom(1);
+      const list = gallery && gallery.length > 0 ? gallery : [{ url, name }];
+      const idx = Math.max(0, list.findIndex((x) => x.url === url));
+      setLightboxImg({ url, name, gallery: list, index: idx });
+    },
+    []
+  );
+
+  const stepChatLightbox = useCallback((delta: number) => {
+    setLightboxImg((prev) => {
+      if (!prev || !prev.gallery || prev.gallery.length <= 1) return prev;
+      const nextIdx = ((prev.index ?? 0) + delta + prev.gallery.length) % prev.gallery.length;
+      const nextItem = prev.gallery[nextIdx];
+      setLightboxZoom(1);
+      return { url: nextItem.url, name: nextItem.name, gallery: prev.gallery, index: nextIdx };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxImg) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") stepChatLightbox(1);
+      else if (e.key === "ArrowLeft") stepChatLightbox(-1);
+      else if (e.key === "+" || e.key === "=") setLightboxZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))));
+      else if (e.key === "-") setLightboxZoom((z) => Math.max(0.5, Number((z - 0.35).toFixed(2))));
+      else if (e.key === "0") setLightboxZoom(1);
+      else if (e.key === "Escape") setLightboxImg(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxImg, stepChatLightbox]);
 
   const loadChat = useCallback(async () => {
     try {
@@ -562,25 +674,14 @@ export default function CeoChatCommandBox({
     }
   };
 
-  const openChatReportPreview = useCallback(
-    async (relativePath: string, titleHint = "Hồ sơ & Báo cáo chi tiết") => {
-      if (!relativePath) return;
-      setChatReportPreview({ loading: true, title: titleHint, relative_path: relativePath });
-      try {
-        const r = await fetch(`/api/deliverables?path=${encodeURIComponent(relativePath)}`, { cache: "no-store" }).then((x) => x.json());
-        if (!r.ok) throw new Error(r.error || "Không mở được hồ sơ báo cáo.");
-        setChatReportPreview({
-          ...r.file,
-          title: titleHint,
-          loading: false,
-        });
-      } catch (err: any) {
-        onNotify(err?.message || "Không mở được hồ sơ báo cáo", true);
-        setChatReportPreview(null);
-      }
-    },
-    [onNotify]
-  );
+  const openChatReportPreview = useCallback((relativePath: string) => {
+    if (!relativePath || typeof window === "undefined") return;
+    window.open(
+      `/api/deliverables/export?path=${encodeURIComponent(relativePath)}&format=docs&inline=1`,
+      "_blank",
+      "noopener,noreferrer"
+    );
+  }, []);
 
   return (
     <div
@@ -684,40 +785,45 @@ export default function CeoChatCommandBox({
                 </div>
 
                 {/* Attachments (Images & Files) */}
-                {(m.attachments || []).length > 0 && (
-                  <div className="ceo-att-grid">
-                    {m.attachments.map((att) =>
-                      att.is_image ? (
-                        <button
-                          key={att.id}
-                          type="button"
-                          className="ceo-att-img-btn"
-                          onClick={() => setLightboxImg({ url: att.preview_url, name: att.filename })}
-                          title={`Xem phóng to ${att.filename} (${att.relative_path})`}
-                        >
-                          <img src={att.preview_url} alt={att.filename} />
-                          <span>{att.filename}</span>
-                        </button>
-                      ) : (
-                        <a
-                          key={att.id}
-                          href={att.preview_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ceo-att-file-chip"
-                        >
-                          <FileText size={13} />
-                          <span>{att.filename}</span>
-                          <span className="muted">({fmtBytes(att.size_bytes)})</span>
-                        </a>
-                      )
-                    )}
-                  </div>
-                )}
+                {(m.attachments || []).length > 0 && (() => {
+                  const msgImgGallery = (m.attachments || [])
+                    .filter((a) => a.is_image)
+                    .map((a) => ({ url: a.preview_url, name: a.filename }));
+                  return (
+                    <div className="ceo-att-grid">
+                      {m.attachments.map((att) =>
+                        att.is_image ? (
+                          <button
+                            key={att.id}
+                            type="button"
+                            className="ceo-att-img-btn"
+                            onClick={() => openChatLightbox(att.preview_url, att.filename, msgImgGallery)}
+                            title={`Xem phóng to & chuyển ảnh ${att.filename}`}
+                          >
+                            <img src={att.preview_url} alt={att.filename} />
+                            <span>{att.filename}</span>
+                          </button>
+                        ) : (
+                          <a
+                            key={att.id}
+                            href={att.preview_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="ceo-att-file-chip"
+                          >
+                            <FileText size={13} />
+                            <span>{att.filename}</span>
+                            <span className="muted">({fmtBytes(att.size_bytes)})</span>
+                          </a>
+                        )
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="ceo-msg-text">
-                  {renderFormattedText(m.content, (url, name) => setLightboxImg({ url, name }), {
-                    onOpenReport: (relPath, title) => openChatReportPreview(relPath, title),
+                  {renderFormattedText(m.content, (url, name) => openChatLightbox(url, name), {
+                    onOpenReport: (relPath) => openChatReportPreview(relPath),
                     onOpenFolder: (expPath) => openScopedExplorer(expPath),
                     onNavigate: (href) => onNavigatePath(href),
                   })}
@@ -1028,6 +1134,239 @@ export default function CeoChatCommandBox({
               </div>
             )}
 
+            {/* PASEO-STYLE INLINE MODEL + EFFORT (LOW/MEDIUM/HIGH/XHIGH) SWITCHER */}
+            <div ref={modelPickerRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  color: "#334155",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  padding: "5px 9px",
+                  borderRadius: 9,
+                }}
+                onClick={() => {
+                  setModelPickerOpen((v) => !v);
+                  setPermPickerOpen(false);
+                  setPlusMenuOpen(false);
+                }}
+                title={`Đổi Model AI & Mức suy luận cho ${isDept ? departmentName || "Trưởng phòng" : "CEO"}`}
+              >
+                <Cpu size={14} color="#475569" />
+                <span>
+                  {activeModel === "gemini-4-neon"
+                    ? "Gemini 4 Neon"
+                    : activeModel}
+                  {" "}({reasoningEffort === "xhigh" ? "XHigh" : reasoningEffort.charAt(0).toUpperCase() + reasoningEffort.slice(1)})
+                </span>
+                <ChevronDown size={13} />
+              </button>
+
+              {modelPickerOpen && (
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: "calc(100% + 8px)",
+                    left: 0,
+                    width: "min(390px, calc(100vw - 32px))",
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 12,
+                    boxShadow: "0 14px 36px rgba(15,23,42,0.16)",
+                    padding: 12,
+                    zIndex: 40,
+                    display: "grid",
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a" }}>
+                    Vai AI đang dùng: {isDept ? departmentName || "Giám đốc phòng" : "Tổng Giám Đốc (CEO)"}
+                  </div>
+
+                  {/* Reasoning Effort Pills: Low · Medium · High · XHigh */}
+                  <div>
+                    <div className="muted" style={{ fontSize: "0.72rem", marginBottom: 4 }}>Mức suy luận (Effort):</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4 }}>
+                      {(["low", "medium", "high", "xhigh"] as const).map((eff) => (
+                        <button
+                          key={eff}
+                          type="button"
+                          className={`btn btn-sm ${reasoningEffort === eff ? "btn-primary" : "btn-secondary"}`}
+                          style={{ justifyContent: "center", fontSize: "0.73rem", padding: "4px 6px" }}
+                          onClick={() => saveModelAndPermPref({ reasoning_effort: eff })}
+                        >
+                          {eff === "xhigh" ? "XHigh" : eff.charAt(0).toUpperCase() + eff.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Full Provider & Model List */}
+                  <div style={{ maxHeight: 260, overflowY: "auto", display: "grid", gap: 8 }}>
+                    {(providerCatalog.length > 0
+                      ? providerCatalog
+                      : [
+                          {
+                            id: "google",
+                            name: "Google Gemini 4",
+                            models: [
+                              { id: "gemini-4-neon", tier: "Gemini 4 Neon · Multimodal" },
+                              { id: "gemini-4-hydrogen", tier: "Gemini 4 Frontier" },
+                              { id: "gemini-4-argon", tier: "Gemini 4 High-Speed" },
+                              { id: "gemini-4-carbon", tier: "Gemini 4 Deep Reasoning" },
+                              { id: "gemini-3.8-flash", tier: "Ultra-Fast" },
+                            ],
+                          },
+                          {
+                            id: "openai",
+                            name: "OpenAI / Codex",
+                            models: [
+                              { id: "gpt-5.4", tier: "GPT-5.4 Executive" },
+                              { id: "gpt-5-codex", tier: "Autonomous Coding" },
+                              { id: "o3", tier: "Deep Audit" },
+                            ],
+                          },
+                          {
+                            id: "anthropic",
+                            name: "Anthropic Claude",
+                            models: [
+                              { id: "claude-opus-4-6", tier: "Executive CEO" },
+                              { id: "claude-sonnet-4-6", tier: "Engineering" },
+                            ],
+                          },
+                        ]
+                    ).map((prov) => (
+                      <div key={prov.id}>
+                        <div style={{ fontSize: "0.71rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: 4 }}>
+                          {prov.name}
+                        </div>
+                        <div style={{ display: "grid", gap: 3 }}>
+                          {(prov.models || []).map((m) => {
+                            const selected = activeProvider === prov.id && activeModel === m.id;
+                            return (
+                              <button
+                                key={`${prov.id}-${m.id}`}
+                                type="button"
+                                onClick={() => {
+                                  saveModelAndPermPref({ ai_provider: prov.id, ai_model: m.id });
+                                  setModelPickerOpen(false);
+                                }}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8,
+                                  textAlign: "left",
+                                  padding: "6px 8px",
+                                  borderRadius: 8,
+                                  border: selected ? "1px solid #135638" : "1px solid transparent",
+                                  background: selected ? "#f8fafc" : "#ffffff",
+                                  color: selected ? "#135638" : "#0f172a",
+                                  fontWeight: selected ? 700 : 500,
+                                  fontSize: "0.79rem",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <span>{m.id}</span>
+                                <span className="muted" style={{ fontSize: "0.7rem" }}>{m.tier || ""}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* PASEO-STYLE INLINE PERMISSION MODE SWITCHER */}
+            <div ref={permPickerRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  color: "#334155",
+                  fontWeight: 600,
+                  fontSize: "0.82rem",
+                  padding: "5px 9px",
+                  borderRadius: 9,
+                }}
+                onClick={() => {
+                  setPermPickerOpen((v) => !v);
+                  setModelPickerOpen(false);
+                  setPlusMenuOpen(false);
+                }}
+                title="Quyền thao tác trên máy chủ của AI Agent"
+              >
+                <Shield size={14} color={permissionMode === "full-access" ? "#135638" : "#475569"} />
+                <span>
+                  {permissionMode === "full-access"
+                    ? "Full access"
+                    : permissionMode === "standard"
+                      ? "Standard"
+                      : "Read-only"}
+                </span>
+                <ChevronDown size={13} />
+              </button>
+
+              {permPickerOpen && (
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: "calc(100% + 8px)",
+                    left: 0,
+                    width: 260,
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 12,
+                    boxShadow: "0 14px 36px rgba(15,23,42,0.16)",
+                    padding: 8,
+                    zIndex: 40,
+                    display: "grid",
+                    gap: 4,
+                  }}
+                >
+                  {(
+                    [
+                      { id: "full-access", title: "Full access", desc: "Tự chạy lệnh, mở Chrome/Playwright & ghi file" },
+                      { id: "standard", title: "Standard", desc: "Hỏi xác nhận trước thao tác ghi quan trọng" },
+                      { id: "read-only", title: "Read-only", desc: "Chỉ đọc số liệu & báo cáo, không sửa dữ liệu" },
+                    ] as const
+                  ).map((pm) => (
+                    <button
+                      key={pm.id}
+                      type="button"
+                      onClick={() => {
+                        saveModelAndPermPref({ permission_mode: pm.id });
+                        setPermPickerOpen(false);
+                      }}
+                      style={{
+                        textAlign: "left",
+                        padding: "7px 9px",
+                        borderRadius: 8,
+                        border: permissionMode === pm.id ? "1px solid #135638" : "1px solid transparent",
+                        background: permissionMode === pm.id ? "#f8fafc" : "#ffffff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ fontSize: "0.8rem", fontWeight: 700, color: permissionMode === pm.id ? "#135638" : "#0f172a" }}>
+                        {pm.title}
+                      </div>
+                      <div className="muted" style={{ fontSize: "0.72rem" }}>{pm.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {executionEngine === "PASEO_FULL_TOOL" && (
               <button
                 type="button"
@@ -1038,10 +1377,6 @@ export default function CeoChatCommandBox({
                 <Zap size={12} /> Paseo Full-Tool <X size={11} />
               </button>
             )}
-
-            <span className="muted" style={{ fontSize: "0.73rem" }}>
-              Bấm <b>+</b> chọn ảnh/file/Paseo/Tài khoản · dán ảnh <code>Ctrl+V</code>
-            </span>
           </div>
 
           <button
@@ -1055,16 +1390,125 @@ export default function CeoChatCommandBox({
         </div>
       </div>
 
-      {/* LIGHTBOX FOR ATTACHED IMAGE PREVIEW */}
+      {/* LIGHTBOX FOR ATTACHED IMAGE PREVIEW (WITH PREV/NEXT + ZOOM CẬN CHẤT) */}
       {lightboxImg && (
         <div className="modal-backdrop" onClick={() => setLightboxImg(null)}>
-          <div className="modal-sheet" style={{ width: "min(1220px, calc(100vw - 32px))" }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-sheet" style={{ width: "min(1240px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2 style={{ margin: 0 }}>{lightboxImg.name}</h2>
-              <button className="btn btn-ghost btn-sm" onClick={() => setLightboxImg(null)}><X size={16} /></button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <h2 style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{lightboxImg.name}</h2>
+                {lightboxImg.gallery && lightboxImg.gallery.length > 1 && (
+                  <span className="pill" style={{ fontSize: "0.75rem" }}>
+                    {(lightboxImg.index ?? 0) + 1} / {lightboxImg.gallery.length}
+                  </span>
+                )}
+              </div>
+              <div className="btn-row" style={{ flexWrap: "nowrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLightboxZoom((z) => Math.max(0.5, Number((z - 0.35).toFixed(2))))}
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLightboxZoom(1)}>
+                  {Math.round(lightboxZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLightboxZoom((z) => Math.min(3.5, Number((z + 0.35).toFixed(2))))}
+                >
+                  <ZoomIn size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLightboxZoom((z) => (z >= 1.9 ? 1 : 2))}
+                >
+                  {lightboxZoom >= 1.9 ? <RotateCcw size={13} /> : "2x Cận chất"}
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setLightboxImg(null)}><X size={16} /></button>
+              </div>
             </div>
-            <div className="modal-body" style={{ textAlign: "center" }}>
-              <img src={lightboxImg.url} alt={lightboxImg.name} style={{ maxWidth: "100%", maxHeight: "80vh", borderRadius: 10 }} />
+            <div className="modal-body" style={{ position: "relative" }}>
+              {lightboxImg.gallery && lightboxImg.gallery.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => stepChatLightbox(-1)}
+                    aria-label="Ảnh trước"
+                    style={{
+                      position: "absolute",
+                      left: 16,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      zIndex: 4,
+                      width: 40,
+                      height: 40,
+                      borderRadius: 999,
+                      border: "1px solid #cbd5e1",
+                      background: "rgba(255,255,255,0.94)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepChatLightbox(1)}
+                    aria-label="Ảnh sau"
+                    style={{
+                      position: "absolute",
+                      right: 16,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      zIndex: 4,
+                      width: 40,
+                      height: 40,
+                      borderRadius: 999,
+                      border: "1px solid #cbd5e1",
+                      background: "rgba(255,255,255,0.94)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </>
+              )}
+              <div
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const step = e.deltaY < 0 ? 0.25 : -0.25;
+                  setLightboxZoom((z) => Math.max(0.5, Math.min(3.5, Number((z + step).toFixed(2)))));
+                }}
+                style={{
+                  maxHeight: "76vh",
+                  overflow: "auto",
+                  textAlign: "center",
+                  background: "#ffffff",
+                  borderRadius: 10,
+                }}
+              >
+                <img
+                  src={lightboxImg.url}
+                  alt={lightboxImg.name}
+                  onClick={() => setLightboxZoom((z) => (z >= 1.9 ? 1 : 2))}
+                  style={{
+                    width: lightboxZoom === 1 ? "auto" : `${Math.round(lightboxZoom * 100)}%`,
+                    maxWidth: lightboxZoom === 1 ? "100%" : "none",
+                    maxHeight: lightboxZoom === 1 ? "74vh" : "none",
+                    borderRadius: 10,
+                    cursor: lightboxZoom >= 1.9 ? "zoom-out" : "zoom-in",
+                  }}
+                />
+              </div>
             </div>
           </div>
         </div>

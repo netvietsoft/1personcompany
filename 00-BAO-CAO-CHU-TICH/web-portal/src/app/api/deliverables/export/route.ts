@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
-import { buildOfficeExportPayload } from "@/lib/deliverables-service";
+import { buildOfficeExportPayload, markDeliverableReadState } from "@/lib/deliverables-service";
 import {
   buildDocxBuffer,
   buildStandaloneOfficeDocsHtml,
@@ -95,6 +95,11 @@ export async function GET(req: Request) {
     }
 
     if (format === "docs" || format === "html") {
+      if (inline && input.relative_path) {
+        try {
+          markDeliverableReadState(input.relative_path, true);
+        } catch {}
+      }
       const html = buildStandaloneOfficeDocsHtml(input);
       return new NextResponse(html, {
         headers: {

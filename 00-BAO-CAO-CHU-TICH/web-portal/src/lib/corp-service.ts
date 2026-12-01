@@ -176,6 +176,43 @@ export function getExecutiveReport() {
 export function getAllAgentsMaster(): AgentRecord[] {
   const root = getGroupRoot();
   const cfg = getCompanyConfig();
+  const ctrl = getSystemControlState();
+
+  // Build live active-execution lookup from real running department tasks & runtime jobs (ERR-003: zero fake WORKING!)
+  const liveWorkingByAgent = new Map<string, string>();
+  const liveWorkingByDept = new Map<string, string>();
+  const nowMs = Date.now();
+
+  for (const d of cfg.departments_registry || []) {
+    const tasksPath = path.join(root, d.path, "YEU-CAU", "agent_tasks.json");
+    const taskDoc = readJsonSafe<{ tasks?: any[] }>(tasksPath, { tasks: [] });
+    for (const t of Array.isArray(taskDoc.tasks) ? taskDoc.tasks : []) {
+      const st = String(t.status || "").toUpperCase();
+      const stage = String(t.execution_stage || "").toUpperCase();
+      const isActivelyRunning =
+        st === "IN_PROGRESS" &&
+        (stage === "RUNNING" || stage === "EXECUTING" || stage === "PASEO_RUNNING");
+      if (isActivelyRunning) {
+        const label = String(t.title || t.task_id || "Đang thực thi tác vụ").trim();
+        if (t.assigned_agent_id) liveWorkingByAgent.set(String(t.assigned_agent_id), label);
+        if (t.assigned_employee_code) liveWorkingByAgent.set(String(t.assigned_employee_code), label);
+      }
+    }
+  }
+
+  const jobsPath = path.join(root, "00-BAO-CAO-CHU-TICH", "RUNTIME_EXECUTION_JOBS.json");
+  const jobsDoc = readJsonSafe<{ jobs?: any[] }>(jobsPath, { jobs: [] });
+  for (const j of Array.isArray(jobsDoc.jobs) ? jobsDoc.jobs : []) {
+    const st = String(j.status || "").toUpperCase();
+    if (st !== "RUNNING" && st !== "QUEUED") continue;
+    const updatedMs = Date.parse(String(j.updated_at || j.started_at || j.created_at || "").replace(" ", "T"));
+    if (Number.isFinite(updatedMs) && nowMs - updatedMs > 30 * 60 * 1000) continue; // ignore stale >30m jobs
+    const label = String(j.title || j.prompt || "Đang xử lý lệnh nền").slice(0, 120);
+    if (j.agent_id) liveWorkingByAgent.set(String(j.agent_id), label);
+    if (j.employee_code) liveWorkingByAgent.set(String(j.employee_code), label);
+    if (j.department_id) liveWorkingByDept.set(String(j.department_id), label);
+  }
+
   const list: AgentRecord[] = [];
   for (const d of cfg.departments_registry || []) {
     const manifestPath = path.join(root, d.path, "department.manifest.json");
@@ -183,9 +220,35 @@ export function getAllAgentsMaster(): AgentRecord[] {
     const zone = m.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: d.name };
     const agents = Array.isArray(m.agents) ? m.agents : [];
     agents.forEach((ag: any, idx: number) => {
+      const empCode = ag.employee_code || `NV-AI-${String(list.length + 1).padStart(3, "0")}`;
+      const isDirector =
+        String(ag.level || "").toLowerCase().includes("director") ||
+        String(ag.level || "").toLowerCase().includes("ceo") ||
+        idx === 0;
+      const liveTask =
+        liveWorkingByAgent.get(String(ag.id || "")) ||
+        liveWorkingByAgent.get(empCode) ||
+        (isDirector ? liveWorkingByDept.get(d.id) : undefined);
+
+      let computedWorkStatus: WorkStatus;
+      let computedCurrentTask: string;
+      if (ctrl.emergency_stop || ag.status === "PAUSED") {
+        computedWorkStatus = "PAUSED";
+        computedCurrentTask = ctrl.emergency_stop ? "Đang tạm dừng (Emergency Stop)" : "Đang tạm dừng";
+      } else if (liveTask) {
+        computedWorkStatus = "WORKING";
+        computedCurrentTask = liveTask;
+      } else if (ag.work_status === "ON_BREAK" || ag.work_status === "OFFLINE" || ag.work_status === "PAUSED") {
+        computedWorkStatus = ag.work_status as WorkStatus;
+        computedCurrentTask = ag.work_status === "ON_BREAK" ? "Đang nghỉ giải lao" : ag.work_status === "OFFLINE" ? "Ngoại tuyến" : "Đang tạm dừng";
+      } else {
+        computedWorkStatus = "IDLE";
+        computedCurrentTask = "Sẵn sàng nhận lệnh";
+      }
+
       list.push({
         id: ag.id,
-        employee_code: ag.employee_code || `NV-AI-${String(list.length + 1).padStart(3, "0")}`,
+        employee_code: empCode,
         department_id: d.id,
         department_name: d.name,
         department_code: d.code || "",
@@ -199,9 +262,9 @@ export function getAllAgentsMaster(): AgentRecord[] {
         ai_model: ag.ai_model || "gemini-2.5-flash",
         model_tier: ag.model_tier || "Haiku / Flash",
         status: ag.status === "PAUSED" ? "PAUSED" : "ACTIVE",
-        work_status: (ag.work_status || (ag.status === "PAUSED" ? "PAUSED" : "WORKING")) as WorkStatus,
+        work_status: computedWorkStatus,
         task: ag.task || "",
-        current_task: ag.current_task || ag.task || "",
+        current_task: computedCurrentTask,
         avatar_color: ag.avatar_color || zone.color || "#38bdf8",
         desk_position: ag.desk_position || {
           x: Number(zone.x || 0) + (idx % 4) * 2.4,

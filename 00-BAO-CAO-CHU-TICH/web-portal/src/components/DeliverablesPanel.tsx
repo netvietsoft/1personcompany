@@ -459,22 +459,19 @@ export default function DeliverablesPanel({
                         </td>
                         <td>
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <button
-                              type="button"
-                              onClick={() => openFilePreview(a.seo_slug, true)}
+                            <a
+                              href={`/bao-cao/${encodeURIComponent(a.seo_slug)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
                               style={{
-                                background: "none",
-                                border: "none",
-                                padding: 0,
-                                textAlign: "left",
-                                cursor: "pointer",
+                                textDecoration: "none",
                                 fontWeight: a.is_read ? 600 : 750,
                                 color: "var(--text-primary)",
                                 fontSize: "0.9rem",
                               }}
                             >
                               {cleanTitle}
-                            </button>
+                            </a>
                             <span className="pill">{a.folder_kind}</span>
                             {a.filename_compliant && <span className="pill pill-ok">Chuẩn cứng</span>}
                           </div>
@@ -493,14 +490,15 @@ export default function DeliverablesPanel({
                               width: 204,
                             }}
                           >
-                            <button
+                            <a
                               className="btn btn-primary btn-sm"
-                              style={{ padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
-                              disabled={previewLoading}
-                              onClick={() => openFilePreview(a.seo_slug, true)}
+                              href={`/bao-cao/${encodeURIComponent(a.seo_slug)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ textDecoration: "none", padding: "4px 6px", fontSize: "0.73rem", justifyContent: "center", whiteSpace: "nowrap" }}
                             >
                               <Eye size={11} /> Xem
-                            </button>
+                            </a>
                             <a
                               className="btn btn-secondary btn-sm"
                               href={exportUrl(a.seo_slug, "docx")}
@@ -580,9 +578,15 @@ export default function DeliverablesPanel({
                       </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
-                      <button className="btn btn-primary btn-sm" disabled={previewLoading} onClick={() => openFilePreview(a.seo_slug, true)}>
+                      <a
+                        className="btn btn-primary btn-sm"
+                        href={`/bao-cao/${encodeURIComponent(a.seo_slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ textDecoration: "none", justifyContent: "center" }}
+                      >
                         <Eye size={12} /> Xem
-                      </button>
+                      </a>
                       <a className="btn btn-secondary btn-sm" href={exportUrl(a.seo_slug, "docx")} style={{ textDecoration: "none", justifyContent: "center" }}>
                         <FileText size={12} /> Word
                       </a>
