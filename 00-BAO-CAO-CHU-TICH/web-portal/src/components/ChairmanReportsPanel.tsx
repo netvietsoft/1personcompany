@@ -933,7 +933,7 @@ export default function ChairmanReportsPanel({
             onNavigatePath(`/ban-chu-tich/bao-cao/${activeLeaf}`);
           }}
         >
-          <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-sheet" style={{ width: "min(1140px, calc(100vw - 32px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
                 <h2 style={{ margin: 0 }}>{viewingDoc.title || viewingDoc.filename}</h2>

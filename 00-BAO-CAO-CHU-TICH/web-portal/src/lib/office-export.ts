@@ -276,7 +276,7 @@ function parseReportBlocks(ext: string, content: string): ParsedBlock[] {
     const raw = lines[i];
     const trimmed = raw.trim();
 
-    if (!trimmed) {
+    if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed)) {
       i++;
       continue;
     }

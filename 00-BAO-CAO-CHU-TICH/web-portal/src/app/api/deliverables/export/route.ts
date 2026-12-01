@@ -32,7 +32,11 @@ function buildContentDisposition(filename: string, inline = false): string {
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
-    const target = url.searchParams.get("slug") || url.searchParams.get("file") || "";
+    const target =
+      url.searchParams.get("slug") ||
+      url.searchParams.get("file") ||
+      url.searchParams.get("path") ||
+      "";
     const format = (url.searchParams.get("format") || "docx").toLowerCase();
     const inline = url.searchParams.get("inline") === "1";
 

@@ -36,21 +36,6 @@ interface CeoChatCommandBoxProps {
   onDataChanged: () => Promise<void>;
 }
 
-const GLOBAL_QUICK_PROMPTS = [
-  "Chào CEO, báo cáo nhanh tình hình công ty hôm nay & điểm nghẽn cần xử lý?",
-  "Kiểm tra Ads hôm nay & đề xuất cắt lỗ/scale ngay cho MKT + TCKT",
-  "Phân tích mẫu thiết kế theo ảnh đính kèm ➔ Thiết kế, Nhập khẩu vải & Xưởng SX",
-  "Rà soát đơn hoàn Viettel Post & tồn kho 5 kênh ➔ KD Online + Kho xử lý ngay",
-];
-
-function getDeptQuickPrompts(deptName: string): string[] {
-  return [
-    `Chào em, báo cáo nhanh tình hình công việc, KPI và vướng mắc của ${deptName} hôm nay?`,
-    `Phân tích tệp/ảnh đính kèm trong kho IN của phòng & đề xuất phương án xử lý`,
-    `Rà soát điểm nghẽn / lỗi tồn đọng của ${deptName} và triển khai khắc phục ngay`,
-  ];
-}
-
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -199,11 +184,41 @@ export default function CeoChatCommandBox({
   };
 
   const submitMessage = async (overrideText?: string, overrideMode?: "DISPATCH" | "CHAT_ONLY") => {
+    if (sending) return;
     const textToSend = (overrideText !== undefined ? overrideText : input).trim();
     const effectiveMode = overrideMode || mode;
-    if (!textToSend && pendingFiles.length === 0) return;
+    const filesToSend = [...pendingFiles];
+    if (!textToSend && filesToSend.length === 0) return;
 
+    const now = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    const createdAtNow = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
+    const optimisticId = `TEMP-CH-${Date.now()}`;
+    const optimisticMsg: CeoChatMessage = {
+      id: optimisticId,
+      role: "chairman",
+      mode: effectiveMode,
+      speaker_label: "Chủ tịch Tony Phạm",
+      content: textToSend || `(Gửi kèm ${filesToSend.length} tệp/ảnh)`,
+      attachments: filesToSend.map((pf) => ({
+        id: pf.id,
+        filename: pf.file.name,
+        stored_name: pf.file.name,
+        relative_path: "",
+        preview_url: pf.previewUrl || "",
+        mime_type: pf.file.type || "application/octet-stream",
+        size_bytes: pf.file.size,
+        is_image: pf.isImage,
+      })),
+      created_at: createdAtNow,
+    };
+
+    // Hiển thị tin nhắn Chủ tịch ngay lập tức (0ms Optimistic UI) & xóa ô nhập
+    setMessages((prev) => [...prev, optimisticMsg]);
+    if (overrideText === undefined) setInput("");
+    setPendingFiles([]);
     setSending(true);
+
     try {
       const form = new FormData();
       form.append("scope", scope);
@@ -211,7 +226,7 @@ export default function CeoChatCommandBox({
       form.append("mode", effectiveMode);
       form.append("execution_engine", executionEngine);
       form.append("auto_run", "true");
-      for (const pf of pendingFiles) {
+      for (const pf of filesToSend) {
         form.append("files", pf.file, pf.file.name);
       }
 
@@ -223,11 +238,9 @@ export default function CeoChatCommandBox({
 
       if (res.store?.messages) setMessages(res.store.messages);
       if (res.meta) setMeta(res.meta);
-      setInput("");
-      pendingFiles.forEach((pf) => {
+      filesToSend.forEach((pf) => {
         if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl);
       });
-      setPendingFiles([]);
 
       const dr = res.ceo_message?.dispatch_result;
       if (dr) {
@@ -241,6 +254,10 @@ export default function CeoChatCommandBox({
         onNotify(isDept ? "Giám đốc phòng đã phản hồi." : "CEO đã phản hồi chỉ đạo của Chủ tịch.");
       }
     } catch (err: any) {
+      // Khôi phục lại ô nhập nếu gửi thất bại
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      if (overrideText === undefined) setInput(textToSend);
+      setPendingFiles(filesToSend);
       onNotify(err?.message || "Lỗi gửi tin nhắn", true);
     } finally {
       setSending(false);
@@ -294,10 +311,6 @@ export default function CeoChatCommandBox({
       onNotify(e?.message || "Lỗi gửi lệnh Paseo", true);
     }
   };
-
-  const quickPrompts = isDept
-    ? getDeptQuickPrompts(departmentName || meta?.department_name || "Phòng ban")
-    : GLOBAL_QUICK_PROMPTS;
 
   return (
     <div
@@ -552,21 +565,6 @@ export default function CeoChatCommandBox({
         )}
       </div>
 
-      {/* QUICK PROMPT CHIPS */}
-      <div className="ceo-quick-chips">
-        {quickPrompts.map((qp, i) => (
-          <button
-            key={i}
-            type="button"
-            className="ceo-quick-chip"
-            disabled={sending}
-            onClick={() => setInput(qp)}
-          >
-            {qp}
-          </button>
-        ))}
-      </div>
-
       {/* PENDING ATTACHMENT PREVIEW STRIP */}
       {pendingFiles.length > 0 && (
         <div className="ceo-pending-strip">
@@ -626,7 +624,7 @@ export default function CeoChatCommandBox({
           onPaste={handlePaste}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submitMessage();
             }

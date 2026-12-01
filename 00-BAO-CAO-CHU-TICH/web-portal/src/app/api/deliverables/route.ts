@@ -22,8 +22,15 @@ function resolvePublicOrigin(req: Request): string {
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
-    const fileParam = url.searchParams.get("file") || url.searchParams.get("slug");
-    const markRead = url.searchParams.get("markRead") === "1";
+    const fileParam =
+      url.searchParams.get("file") ||
+      url.searchParams.get("slug") ||
+      url.searchParams.get("path");
+    const markReadParam = url.searchParams.get("markRead");
+    const markRead =
+      markReadParam === "0"
+        ? false
+        : markReadParam === "1" || Boolean(url.searchParams.get("path"));
 
     if (fileParam) {
       const fileData = readDeliverableFileSafely(fileParam, {
