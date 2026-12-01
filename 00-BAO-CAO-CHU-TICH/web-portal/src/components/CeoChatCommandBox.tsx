@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Paperclip,
+  Plus,
   RotateCcw,
   Send,
   Sparkles,
@@ -96,10 +97,30 @@ export default function CeoChatCommandBox({
   const [lightboxImg, setLightboxImg] = useState<{ url: string; name: string } | null>(null);
   const [paseoLogModal, setPaseoLogModal] = useState<{ agentId: string; title: string; logs: string; loading: boolean } | null>(null);
   const [paseoFollowUp, setPaseoFollowUp] = useState("");
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!plusMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPlusMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [plusMenuOpen]);
 
   const loadChat = useCallback(async () => {
     try {
@@ -571,7 +592,7 @@ export default function CeoChatCommandBox({
         </div>
       )}
 
-      {/* GEMINI / CHATGPT COMPOSER BAR */}
+      {/* GEMINI / CHATGPT COMPOSER BAR WITH INTERNAL '+' POPOVER MENU */}
       <div className="ceo-composer-box">
         <input
           ref={imgInputRef}
@@ -596,36 +617,6 @@ export default function CeoChatCommandBox({
           }}
         />
 
-        <div className="ceo-composer-tools">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={sending}
-            onClick={() => imgInputRef.current?.click()}
-            title="Thêm ảnh mẫu, ảnh Ads/báo cáo (hoặc bấm Ctrl+V dán trực tiếp)"
-          >
-            <ImageIcon size={14} /> Thêm ảnh
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={sending}
-            onClick={() => fileInputRef.current?.click()}
-            title="Đính kèm file Excel, Word, PDF, CSV, báo cáo..."
-          >
-            <Paperclip size={14} /> Đính kèm file
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${executionEngine === "PASEO_FULL_TOOL" ? "btn-active-blue" : "btn-secondary"}`}
-            disabled={sending}
-            onClick={() => setExecutionEngine((prev) => (prev === "PASEO_FULL_TOOL" ? "AUTO" : "PASEO_FULL_TOOL"))}
-            title="Bật để gọi trực tiếp Paseo Full-Tool Agent (tự mở Chrome DevTools, Playwright, LDPlayer, MCP & Shell như trên Paseo)"
-          >
-            <Zap size={13} /> {executionEngine === "PASEO_FULL_TOOL" ? "Paseo Full-Tool: BẬT" : "Auto · Paseo"}
-          </button>
-        </div>
-
         <textarea
           className="ceo-composer-input"
           rows={2}
@@ -641,21 +632,138 @@ export default function CeoChatCommandBox({
           }}
           placeholder={
             isDept
-              ? `Nhắn chỉ đạo trực tiếp cho ${departmentName || "phòng"} (dán ảnh Ctrl+V / kéo thả file ➔ lưu thẳng vào IN phòng)...`
+              ? `Nhắn chỉ đạo trực tiếp cho ${departmentName || "phòng"} (bấm + để thêm ảnh/file/Paseo hoặc dán Ctrl+V)...`
               : mode === "DISPATCH"
-              ? "Nhắn chỉ đạo cho CEO (hoặc dán ảnh Ctrl+V / kéo thả file ➔ lưu vào IN/chu-tich & phân rã xuống từng phòng ban)..."
+              ? "Nhắn chỉ đạo cho CEO (bấm + để chọn ảnh, file, Paseo Full-Tool hoặc dán ảnh Ctrl+V)..."
               : "Hỏi đáp chiến lược với Tổng Giám Đốc (CEO AI)... Nhấn Enter để gửi"
           }
         />
 
-        <button
-          type="button"
-          className="btn btn-primary ceo-send-btn"
-          disabled={sending || (!input.trim() && pendingFiles.length === 0)}
-          onClick={() => submitMessage()}
-        >
-          <Send size={15} /> {mode === "DISPATCH" ? (isDept ? "Giao phòng chạy" : "Đẩy CEO phân rã") : "Gửi"}
-        </button>
+        <div className="ceo-composer-footer">
+          <div className="ceo-composer-left" ref={plusMenuRef}>
+            <button
+              type="button"
+              className={`ceo-plus-btn ${plusMenuOpen ? "is-open" : ""}`}
+              disabled={sending}
+              aria-label="Mở tùy chọn gửi ảnh, file và công cụ"
+              aria-expanded={plusMenuOpen}
+              onClick={() => setPlusMenuOpen((prev) => !prev)}
+              title="Thêm ảnh, đính kèm file, bật Paseo Full-Tool..."
+            >
+              <Plus size={18} />
+            </button>
+
+            {plusMenuOpen && (
+              <div className="ceo-plus-menu" role="menu">
+                <button
+                  type="button"
+                  className="ceo-plus-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    imgInputRef.current?.click();
+                  }}
+                >
+                  <span className="ceo-plus-item-icon">
+                    <ImageIcon size={15} color="#2563eb" />
+                  </span>
+                  <span>
+                    <div className="ceo-plus-item-title">Thêm hình ảnh</div>
+                    <div className="ceo-plus-item-sub">Ảnh mẫu, ảnh Ads, màn hình (hoặc Ctrl+V)</div>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ceo-plus-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <span className="ceo-plus-item-icon">
+                    <Paperclip size={15} color="#0f766e" />
+                  </span>
+                  <span>
+                    <div className="ceo-plus-item-title">Đính kèm file tài liệu</div>
+                    <div className="ceo-plus-item-sub">Excel, Word, PDF, CSV, JSON, Markdown</div>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ceo-plus-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setExecutionEngine((prev) => (prev === "PASEO_FULL_TOOL" ? "AUTO" : "PASEO_FULL_TOOL"));
+                    setPlusMenuOpen(false);
+                  }}
+                >
+                  <span className="ceo-plus-item-icon">
+                    <Zap size={15} color={executionEngine === "PASEO_FULL_TOOL" ? "#2563eb" : "#d97706"} />
+                  </span>
+                  <span>
+                    <div className="ceo-plus-item-title">
+                      Chế độ Paseo Full-Tool
+                      <span
+                        className={`pill ${executionEngine === "PASEO_FULL_TOOL" ? "pill-ok" : ""}`}
+                        style={{ fontSize: "0.65rem", padding: "0 6px" }}
+                      >
+                        {executionEngine === "PASEO_FULL_TOOL" ? "ĐANG BẬT" : "AUTO"}
+                      </span>
+                    </div>
+                    <div className="ceo-plus-item-sub">Tự mở Chrome DevTools, Playwright, LDPlayer</div>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="ceo-plus-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    openScopedExplorer(meta?.explorer_in_path || "IN/chu-tich");
+                  }}
+                >
+                  <span className="ceo-plus-item-icon">
+                    <FolderOpen size={15} color="#135638" />
+                  </span>
+                  <span>
+                    <div className="ceo-plus-item-title">Mở Kho dữ liệu (Windows Explorer)</div>
+                    <div className="ceo-plus-item-sub">
+                      {meta?.data_in_chat_folder || "BUSINESS DATA/IN"}
+                    </div>
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {executionEngine === "PASEO_FULL_TOOL" && (
+              <button
+                type="button"
+                className="ceo-active-chip"
+                onClick={() => setExecutionEngine("AUTO")}
+                title="Bấm để quay về chế độ Auto"
+              >
+                <Zap size={12} /> Paseo Full-Tool <X size={11} />
+              </button>
+            )}
+
+            <span className="muted" style={{ fontSize: "0.73rem" }}>
+              Bấm <b>+</b> chọn ảnh/file/Paseo · dán ảnh <code>Ctrl+V</code>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary ceo-send-btn"
+            disabled={sending || (!input.trim() && pendingFiles.length === 0)}
+            onClick={() => submitMessage()}
+          >
+            <Send size={14} /> {mode === "DISPATCH" ? (isDept ? "Giao phòng chạy" : "Đẩy CEO phân rã") : "Gửi"}
+          </button>
+        </div>
       </div>
 
       {/* LIGHTBOX FOR ATTACHED IMAGE PREVIEW */}
