@@ -771,7 +771,7 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
       const trs = b.rows
         .map((r) => `<tr>${b.headers.map((_, idx) => `<td>${escapeHtml(r[idx] ?? "")}</td>`).join("")}</tr>`)
         .join("");
-      parts.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+      parts.push(`<div class="table-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
     }
   }
   closeList();
@@ -781,6 +781,7 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
 export function buildStandaloneOfficeDocsHtml(input: OfficeExportInput): string {
   const bodyHtml = renderOfficeDocsBodyHtml(input.ext, input.content);
   const title = input.filename.replace(/\.[^.]+$/, "");
+  const encodedPath = encodeURIComponent(input.relative_path);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -788,39 +789,289 @@ export function buildStandaloneOfficeDocsHtml(input: OfficeExportInput): string 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)} — NextAI Docs</title>
   <style>
-    body { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #f4f6f9; color: #09090b; margin: 0; padding: 28px 16px; line-height: 1.65; }
-    .sheet { max-width: 860px; margin: 0 auto; background: #ffffff; border: 1px solid #dde3ec; border-radius: 14px; padding: 38px 42px; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06); }
-    .brand { color: #0066cc; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 6px; }
-    h1.doc-title { margin: 0 0 16px; font-size: 26px; line-height: 1.25; color: #09090b; }
-    .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 13px; }
-    .meta-table th, .meta-table td { border: 1px solid #dde3ec; padding: 8px 12px; text-align: left; }
-    .meta-table th { background: #f8fafc; width: 220px; color: #27303f; }
-    h1, h2, h3 { color: #09090b; margin-top: 22px; margin-bottom: 8px; }
-    h2 { font-size: 18px; color: #0066cc; border-bottom: 1px solid #eef2f7; padding-bottom: 6px; }
-    h3 { font-size: 15px; }
-    p { margin: 8px 0; }
-    ul { margin: 8px 0 12px 20px; padding: 0; }
-    li { margin: 4px 0; }
-    table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; }
-    th, td { border: 1px solid #dde3ec; padding: 8px 10px; text-align: left; vertical-align: top; }
-    th { background: #f1f5f9; font-weight: 700; }
-    pre { background: #f8fafc; border: 1px solid #dde3ec; border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12.5px; }
-    @media print { body { background: #ffffff; padding: 0; } .sheet { border: none; box-shadow: none; padding: 0; } }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      overflow-x: hidden;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      background: #f4f6f9;
+      color: #09090b;
+      line-height: 1.65;
+      font-size: 15px;
+    }
+    .doc-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid #e2e8f0;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .doc-topbar-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #09090b;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: min(620px, 60vw);
+    }
+    .doc-topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .doc-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #09090b;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+    .doc-btn:hover {
+      background: #135638;
+      color: #ffffff;
+      border-color: #135638;
+    }
+    .page-wrap {
+      width: 100%;
+      padding: 24px 16px 56px;
+      display: flex;
+      justify-content: center;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 980px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dde3ec;
+      border-radius: 14px;
+      padding: 36px 44px;
+      box-shadow: 0 4px 22px rgba(15, 23, 42, 0.05);
+      overflow-wrap: break-word;
+    }
+    .brand { color: #135638; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 6px; }
+    h1.doc-title { margin: 0 0 18px; font-size: 26px; line-height: 1.28; color: #09090b; word-break: break-word; }
+    .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 13.5px; }
+    .meta-table th, .meta-table td { border: 1px solid #e2e8f0; padding: 8px 12px; text-align: left; }
+    .meta-table th { background: #f8fafc; width: 200px; color: #334155; font-weight: 600; }
+    h1, h2, h3 { color: #09090b; margin-top: 26px; margin-bottom: 10px; line-height: 1.35; }
+    h2 { font-size: 19px; color: #135638; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+    h3 { font-size: 16px; color: #0f172a; }
+    p { margin: 10px 0; }
+    ul { margin: 8px 0 14px 22px; padding: 0; }
+    li { margin: 5px 0; }
+    .table-scroll { width: 100%; overflow-x: auto; margin: 16px 0; border-radius: 10px; border: 1px solid #e2e8f0; }
+    .table-scroll table { margin: 0; border: none; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+    th, td { border: 1px solid #e2e8f0; padding: 9px 12px; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; font-weight: 700; color: #0f172a; }
+    tr:hover td { background: #fafcff; }
+    pre { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+    figure.office-img-fig {
+      margin: 22px auto;
+      padding: 14px;
+      background: #fafafa;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      text-align: center;
+      max-width: 100%;
+    }
+    figure.office-img-fig img,
+    .sheet img {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      width: auto;
+      max-height: 74vh;
+      height: auto;
+      object-fit: contain;
+      border-radius: 8px;
+      cursor: zoom-in;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    figure.office-img-fig img:hover,
+    .sheet img:hover {
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    }
+    figure.office-img-fig figcaption {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #475569;
+      font-weight: 500;
+    }
+    /* Interactive Fullscreen Image Zoom Lightbox */
+    .lb-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(9, 9, 11, 0.9);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px;
+    }
+    .lb-backdrop.is-open { display: flex; }
+    .lb-bar {
+      width: 100%;
+      max-width: 1100px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: #ffffff;
+      font-size: 13.5px;
+      flex-wrap: wrap;
+    }
+    .lb-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .lb-btn {
+      border: 1px solid rgba(255,255,255,0.28);
+      background: rgba(255,255,255,0.12);
+      color: #ffffff;
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .lb-btn:hover { background: #135638; border-color: #135638; }
+    .lb-stage {
+      flex: 1;
+      width: 100%;
+      overflow: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 12px 0;
+    }
+    .lb-stage img {
+      max-width: 92vw;
+      max-height: 80vh;
+      object-fit: contain;
+      border-radius: 8px;
+      transform-origin: center center;
+      transition: transform 0.15s ease;
+      cursor: zoom-out;
+    }
+    @media (max-width: 720px) {
+      .sheet { padding: 20px 16px; }
+      .meta-table th { width: 130px; }
+    }
+    @media print {
+      .doc-topbar, .lb-backdrop { display: none !important; }
+      body { background: #ffffff; }
+      .page-wrap { padding: 0; }
+      .sheet { border: none; box-shadow: none; padding: 0; max-width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <article class="sheet">
-    <div class="brand">Tập đoàn NextAI · Hệ điều hành Công ty 1 Người</div>
-    <h1 class="doc-title">${escapeHtml(title)}</h1>
-    <table class="meta-table">
-      <tr><th>Đơn vị ban hành</th><td>${escapeHtml(input.department_name)} (PHONG-${escapeHtml(input.department_code)})</td></tr>
-      <tr><th>Đường dẫn lưu trữ</th><td>${escapeHtml(input.relative_path)}</td></tr>
-      <tr><th>Cập nhật lần cuối</th><td>${escapeHtml(input.updated_at)}</td></tr>
-      <tr><th>Trạng thái đọc</th><td>${input.is_read ? "Đã đọc" : "Chưa đọc (Mới)"}</td></tr>
-      <tr><th>URL chuẩn SEO</th><td><a href="${escapeHtml(input.seo_url)}">${escapeHtml(input.seo_url)}</a></td></tr>
-    </table>
-    ${bodyHtml}
-  </article>
+  <header class="doc-topbar">
+    <div class="doc-topbar-title">${escapeHtml(title)}</div>
+    <div class="doc-topbar-actions">
+      <a class="doc-btn" href="/api/deliverables/export?path=${encodedPath}&format=docx">Tải Word (.docx)</a>
+      <a class="doc-btn" href="/api/deliverables/export?path=${encodedPath}&format=xlsx">Tải Excel (.xlsx)</a>
+      <button type="button" class="doc-btn" onclick="window.print()">In / Lưu PDF</button>
+    </div>
+  </header>
+  <main class="page-wrap">
+    <article class="sheet">
+      <div class="brand">Tập đoàn NextAI · Báo cáo chuẩn Văn phòng HTML</div>
+      <h1 class="doc-title">${escapeHtml(title)}</h1>
+      <table class="meta-table">
+        <tr><th>Đơn vị ban hành</th><td>${escapeHtml(input.department_name)} (PHONG-${escapeHtml(input.department_code)})</td></tr>
+        <tr><th>Cập nhật lần cuối</th><td>${escapeHtml(input.updated_at)}</td></tr>
+        <tr><th>Trạng thái đọc</th><td>${input.is_read ? "Đã đọc" : "Đã mở xem"}</td></tr>
+      </table>
+      ${bodyHtml}
+    </article>
+  </main>
+
+  <div class="lb-backdrop" id="docLightbox" role="dialog" aria-modal="true">
+    <div class="lb-bar">
+      <div id="lbCaption" style="font-weight:600;">Xem ảnh phóng to / thu nhỏ</div>
+      <div class="lb-controls">
+        <button type="button" class="lb-btn" id="lbPrev">← Ảnh trước</button>
+        <button type="button" class="lb-btn" id="lbNext">Ảnh tiếp →</button>
+        <button type="button" class="lb-btn" id="lbOut">Thu nhỏ (−)</button>
+        <button type="button" class="lb-btn" id="lbReset">Vừa khung (100%)</button>
+        <button type="button" class="lb-btn" id="lbIn">Phóng to (+)</button>
+        <button type="button" class="lb-btn" id="lbClose">Đóng (Esc)</button>
+      </div>
+    </div>
+    <div class="lb-stage" id="lbStage">
+      <img id="lbImg" src="" alt="" />
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var imgs = Array.prototype.slice.call(document.querySelectorAll(".sheet img"));
+      if (!imgs.length) return;
+      var lb = document.getElementById("docLightbox");
+      var lbImg = document.getElementById("lbImg");
+      var lbCaption = document.getElementById("lbCaption");
+      var idx = 0;
+      var zoom = 1;
+
+      function applyZoom() {
+        lbImg.style.transform = "scale(" + zoom + ")";
+        lbImg.style.cursor = zoom > 1 ? "zoom-out" : "zoom-in";
+        document.getElementById("lbReset").textContent = Math.round(zoom * 100) + "%";
+      }
+      function openAt(i) {
+        idx = (i + imgs.length) % imgs.length;
+        zoom = 1;
+        var el = imgs[idx];
+        lbImg.src = el.src;
+        lbImg.alt = el.alt || "";
+        lbCaption.textContent = (idx + 1) + " / " + imgs.length + " · " + (el.alt || "Ảnh báo cáo");
+        applyZoom();
+        lb.classList.add("is-open");
+      }
+      function closeLb() { lb.classList.remove("is-open"); }
+
+      imgs.forEach(function (img, i) {
+        img.title = "Bấm để xem phóng to / thu nhỏ (Zoom In / Zoom Out)";
+        img.addEventListener("click", function () { openAt(i); });
+      });
+      document.getElementById("lbPrev").onclick = function () { openAt(idx - 1); };
+      document.getElementById("lbNext").onclick = function () { openAt(idx + 1); };
+      document.getElementById("lbOut").onclick = function () { zoom = Math.max(0.4, +(zoom - 0.25).toFixed(2)); applyZoom(); };
+      document.getElementById("lbIn").onclick = function () { zoom = Math.min(3.5, +(zoom + 0.35).toFixed(2)); applyZoom(); };
+      document.getElementById("lbReset").onclick = function () { zoom = 1; applyZoom(); };
+      document.getElementById("lbClose").onclick = closeLb;
+      lbImg.onclick = function () { zoom = zoom > 1 ? 1 : 1.75; applyZoom(); };
+      document.getElementById("lbStage").addEventListener("click", function (e) { if (e.target === this) closeLb(); });
+      document.getElementById("lbStage").addEventListener("wheel", function (e) {
+        e.preventDefault();
+        zoom = e.deltaY < 0 ? Math.min(3.5, +(zoom + 0.2).toFixed(2)) : Math.max(0.4, +(zoom - 0.2).toFixed(2));
+        applyZoom();
+      }, { passive: false });
+      window.addEventListener("keydown", function (e) {
+        if (!lb.classList.contains("is-open")) return;
+        if (e.key === "Escape") closeLb();
+        else if (e.key === "ArrowRight") openAt(idx + 1);
+        else if (e.key === "ArrowLeft") openAt(idx - 1);
+        else if (e.key === "+" || e.key === "=") { zoom = Math.min(3.5, +(zoom + 0.25).toFixed(2)); applyZoom(); }
+        else if (e.key === "-") { zoom = Math.max(0.4, +(zoom - 0.25).toFixed(2)); applyZoom(); }
+        else if (e.key === "0") { zoom = 1; applyZoom(); }
+      });
+    })();
+  </script>
 </body>
 </html>`;
 }

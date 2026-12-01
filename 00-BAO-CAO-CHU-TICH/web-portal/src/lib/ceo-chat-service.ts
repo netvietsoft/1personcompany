@@ -34,7 +34,10 @@ import {
 } from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
 import { getChairmanExecutiveReportsHub } from "./chairman-reports-service";
-import { executeViaSelectedCli } from "./nextai-daemon-service";
+import { cancelCliJob, executeViaSelectedCli } from "./nextai-daemon-service";
+
+const activeChatJobIds = new Set<string>();
+const cancelledChatJobIds = new Set<string>();
 
 export interface CeoChatAttachment {
   id: string;
@@ -79,6 +82,8 @@ export interface ExecutiveSpeakerInfo {
 
 export interface CeoChatMessage {
   id: string;
+  job_id?: string;
+  status?: "RUNNING" | "COMPLETED" | "CANCELLED" | "ERROR";
   role: "chairman" | "ceo";
   speaker_label?: string;
   speaker_name?: string;
@@ -846,6 +851,23 @@ export function getCeoChatHistory(scope = "chu-tich"): CeoChatStore {
       ],
     };
   }
+  let recoveredStale = false;
+  const nowMs = Date.now();
+  for (const m of store.messages) {
+    if (m.status === "RUNNING") {
+      const jid = m.job_id || "";
+      const createdMs = Date.parse(String(m.created_at || "").replace(" ", "T"));
+      const ageMs = Number.isFinite(createdMs) ? nowMs - createdMs : 0;
+      if (jid && !activeChatJobIds.has(jid) && ageMs > 7 * 60 * 1000) {
+        m.status = "ERROR";
+        m.content = "Phiên chạy nền trước đó bị gián đoạn do khởi động lại máy chủ. Chủ tịch vui lòng gửi lại yêu cầu.";
+        recoveredStale = true;
+      }
+    }
+  }
+  if (recoveredStale) {
+    saveCeoChatHistory(store, norm);
+  }
   return { ...store, scope: norm };
 }
 
@@ -1483,6 +1505,7 @@ function buildCliPromptWithAttachments(params: {
  * NEVER silently swaps Gemini 4 Neon to OpenAI Codex!
  */
 async function executeSelectedExecutiveModel(params: {
+  jobId?: string;
   pref: ChatModelRuntimeOverride;
   systemPrompt: string;
   userText: string;
@@ -1490,7 +1513,7 @@ async function executeSelectedExecutiveModel(params: {
   operable: Array<{ id: string; code: string; name: string }>;
   mode: "DISPATCH" | "CHAT_ONLY";
   speaker: ExecutiveSpeakerInfo;
-}): Promise<{ plan: CeoDecomposedPlan | null; errorNote?: string }> {
+}): Promise<{ plan: CeoDecomposedPlan | null; errorNote?: string; cancelled?: boolean }> {
   const root = getGroupRoot();
   const prov = (params.pref.ai_provider || "antigravity").toLowerCase();
   const rawModel = (params.pref.ai_model || "gemini-4-neon-xhigh").trim();
@@ -1507,6 +1530,7 @@ async function executeSelectedExecutiveModel(params: {
   if (isAntigravityRoute) {
     const exactSlug = resolveAgyExactSlug(rawModel, effort);
     const execRes = await executeViaSelectedCli({
+      job_id: params.jobId,
       cli_tool: "agy",
       model: exactSlug,
       effort,
@@ -1514,9 +1538,10 @@ async function executeSelectedExecutiveModel(params: {
       prompt: fullPrompt,
       images: imagePaths,
       cwd: root,
-      timeout_ms: 90000,
+      timeout_ms: 360000,
       prefer_daemon: true,
     });
+    if (execRes.cancelled) return { plan: null, cancelled: true };
     if (execRes.ok && execRes.text) {
       const parsed = parseLlmJsonPlan(
         execRes.text,
@@ -1544,6 +1569,7 @@ async function executeSelectedExecutiveModel(params: {
   // 3. OPENAI CODEX CLI (`codex exec -m <model> -c model_reasoning_effort="<effort>"`)
   if (prov === "codex" || prov === "openai" || /^(gpt-|o3|o4|codex)/i.test(rawModel)) {
     const execRes = await executeViaSelectedCli({
+      job_id: params.jobId,
       cli_tool: "codex",
       model: rawModel,
       effort,
@@ -1551,9 +1577,10 @@ async function executeSelectedExecutiveModel(params: {
       prompt: fullPrompt,
       images: imagePaths,
       cwd: root,
-      timeout_ms: 90000,
+      timeout_ms: 360000,
       prefer_daemon: true,
     });
+    if (execRes.cancelled) return { plan: null, cancelled: true };
     if (execRes.ok && execRes.text) {
       const parsed = parseLlmJsonPlan(
         execRes.text,
@@ -1571,15 +1598,17 @@ async function executeSelectedExecutiveModel(params: {
   // 4. CLAUDE CODE CLI (`claude -p --model <model>`)
   if (prov === "claude" || prov === "anthropic" || /^claude-/i.test(rawModel)) {
     const execRes = await executeViaSelectedCli({
+      job_id: params.jobId,
       cli_tool: "claude",
       model: rawModel,
       effort,
       permission_mode: perm,
       prompt: fullPrompt,
       cwd: root,
-      timeout_ms: 90000,
+      timeout_ms: 360000,
       prefer_daemon: true,
     });
+    if (execRes.cancelled) return { plan: null, cancelled: true };
     if (execRes.ok && execRes.text) {
       const parsed = parseLlmJsonPlan(
         execRes.text,
@@ -1597,7 +1626,47 @@ async function executeSelectedExecutiveModel(params: {
   return { plan: null, errorNote: `Provider ${prov}/${rawModel} chưa được cài CLI trên máy.` };
 }
 
-export async function sendChairmanMessageToCeo(input: {
+export async function stopActiveChatJob(scope = "chu-tich", jobId = ""): Promise<{
+  cancelled: boolean;
+  job_id: string;
+  store: CeoChatStore;
+}> {
+  const normScope = normalizeChatScope(scope);
+  const store = getCeoChatHistory(normScope);
+  const runningMsgs = store.messages.filter(
+    (m) => m.status === "RUNNING" && (!jobId || m.job_id === jobId)
+  );
+  let targetJobId = jobId;
+  let anyCancelled = false;
+
+  for (const rm of runningMsgs) {
+    const jid = rm.job_id || targetJobId;
+    if (jid) {
+      targetJobId = jid;
+      cancelledChatJobIds.add(jid);
+      activeChatJobIds.delete(jid);
+      await cancelCliJob(jid);
+    }
+    rm.status = "CANCELLED";
+    rm.content = "⏹ Chủ tịch đã dừng phiên trả lời này.";
+    rm.created_at = nowStr();
+    anyCancelled = true;
+  }
+
+  if (targetJobId && !anyCancelled) {
+    cancelledChatJobIds.add(targetJobId);
+    activeChatJobIds.delete(targetJobId);
+    const res = await cancelCliJob(targetJobId);
+    anyCancelled = res.cancelled;
+  }
+
+  if (runningMsgs.length > 0) {
+    saveCeoChatHistory(store, normScope);
+  }
+  return { cancelled: anyCancelled, job_id: targetJobId, store };
+}
+
+interface ChatSendInput {
   text: string;
   attachments?: CeoChatAttachment[];
   mode?: "DISPATCH" | "CHAT_ONLY";
@@ -1609,60 +1678,23 @@ export async function sendChairmanMessageToCeo(input: {
   ai_model?: string;
   reasoning_effort?: string;
   permission_mode?: string;
-}): Promise<{
-  chairman_message: CeoChatMessage;
-  ceo_message: CeoChatMessage;
-  store: CeoChatStore;
-}> {
-  const sysCtrl = getSystemControlState();
-  if (sysCtrl.emergency_stop) {
-    throw new Error(`Hệ thống đang Dừng khẩn: ${sysCtrl.reason}`);
-  }
-  const text = (input.text || "").trim();
-  const attachments = input.attachments || [];
-  if (!text && attachments.length === 0) {
-    throw new Error("Vui lòng nhập nội dung chỉ đạo hoặc đính kèm ảnh/tệp.");
-  }
+}
 
-  const normScope = normalizeChatScope(input.scope);
-  const mode = input.mode || "DISPATCH";
+async function runExecutiveTurnWorker(params: {
+  input: ChatSendInput;
+  normScope: string;
+  mode: "DISPATCH" | "CHAT_ONLY";
+  text: string;
+  attachments: CeoChatAttachment[];
+  speaker: ExecutiveSpeakerInfo;
+  activePref: ChatModelRuntimeOverride;
+  jobId: string;
+  pendingMsgId: string;
+  recentHistoryText: string;
+}): Promise<CeoChatMessage> {
+  const { input, normScope, mode, text, attachments, speaker, activePref, jobId, pendingMsgId, recentHistoryText } = params;
   const cfg = getCompanyConfig();
   const departments: Array<{ id: string; code: string; name: string }> = cfg.departments_registry || [];
-  const speaker = resolveExecutiveSpeaker(normScope);
-  const store = getCeoChatHistory(normScope);
-
-  // Sync any inline model/permission override sent directly with the message
-  const activePref =
-    input.ai_provider || input.ai_model || input.reasoning_effort || input.permission_mode
-      ? updateChatScopeModelPref(normScope, {
-          ai_provider: input.ai_provider,
-          ai_model: input.ai_model,
-          reasoning_effort: input.reasoning_effort as any,
-          permission_mode: input.permission_mode as any,
-        })
-      : getChatScopeModelPref(normScope);
-
-  // Build recent multi-turn conversation memory (last 8 messages, compact)
-  const recentHistoryText = store.messages
-    .filter((m) => !m.id.includes("WELCOME"))
-    .slice(-8)
-    .map((m) => `${m.role === "chairman" ? "Chủ tịch Tony Phạm" : m.speaker_label || speaker.chat_prefix}: ${m.content.slice(0, 320)}`)
-    .join("\n");
-
-  const chMsg: CeoChatMessage = {
-    id: `MSG-CH-${Date.now().toString(36).toUpperCase()}`,
-    role: "chairman",
-    speaker_label: "Chủ tịch Tony Phạm",
-    content: text || `(Đính kèm ${attachments.length} tệp/ảnh để xử lý)`,
-    created_at: nowStr(),
-    attachments,
-    mode,
-  };
-  store.messages.push(chMsg);
-  // Persist Chairman's message IMMEDIATELY (<5ms) so neither polling nor mobile/server refresh ever drops or delays it!
-  saveCeoChatHistory(store, normScope);
-
-  // Gather LIVE company/department operational brief + scoped data context (token-budgeted!)
   const liveBrief = buildLiveOperationalBrief(normScope);
   const scopedCtx = buildScopedAiContextForDepartment(
     normScope === "chu-tich" ? "orch-ceo" : normScope,
@@ -1685,11 +1717,13 @@ export async function sendChairmanMessageToCeo(input: {
     scope: normScope,
   });
 
-  // 1. STRICT LIVE Executive Brain: ALWAYS calls the exact selected provider/model CLI (`agy` / `codex` / `claude`)!
   let plan: CeoDecomposedPlan | null = null;
   let cliErrorNote = "";
+  let wasCancelled = false;
+
   if (input.use_live_llm !== false) {
     const execResult = await executeSelectedExecutiveModel({
+      jobId,
       pref: activePref,
       systemPrompt,
       userText: text,
@@ -1700,35 +1734,67 @@ export async function sendChairmanMessageToCeo(input: {
     });
     plan = execResult.plan;
     cliErrorNote = execResult.errorNote || "";
+    wasCancelled = Boolean(execResult.cancelled || cancelledChatJobIds.has(jobId));
   }
 
+  activeChatJobIds.delete(jobId);
+
+  if (wasCancelled || cancelledChatJobIds.has(jobId)) {
+    const curStore = getCeoChatHistory(normScope);
+    const idx = curStore.messages.findIndex((m) => m.id === pendingMsgId);
+    const cancelledMsg: CeoChatMessage = {
+      id: pendingMsgId,
+      job_id: jobId,
+      status: "CANCELLED",
+      role: "ceo",
+      speaker_label: speaker.speaker_label,
+      speaker_name: speaker.display_name,
+      speaker_title: speaker.job_title,
+      speaker_code: speaker.employee_code,
+      content: "⏹ Chủ tịch đã dừng phiên trả lời này.",
+      created_at: nowStr(),
+      attachments: [],
+      mode,
+      ceo_brain_used: `${activePref.ai_provider}/${activePref.ai_model} (Đã dừng)`,
+    };
+    if (idx >= 0) curStore.messages[idx] = cancelledMsg;
+    else curStore.messages.push(cancelledMsg);
+    saveCeoChatHistory(curStore, normScope);
+    return cancelledMsg;
+  }
+
+  // HONEST error reporting when live CLI fails — NEVER dump unrelated Month-11 report for unrelated strategic questions!
+  let finalStatus: "COMPLETED" | "ERROR" = "COMPLETED";
   const fallbackPlan = buildSmartGroundedFallbackPlan(text, attachments, departments, mode, normScope, speaker, liveBrief);
-  const resolvedPlan: CeoDecomposedPlan = plan
-    ? plan
-    : {
-        ...fallbackPlan,
-        brain_used: cliErrorNote
-          ? `${activePref.ai_provider}/${activePref.ai_model} (Fallback — ${cliErrorNote.slice(0, 70)})`
-          : fallbackPlan.brain_used,
+  if (!plan) {
+    if (cliErrorNote) {
+      finalStatus = "ERROR";
+      plan = {
+        reply_markdown: `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, phiên xử lý trực tiếp bằng **${activePref.ai_provider}/${activePref.ai_model}** (${activePref.reasoning_effort}) chưa hoàn tất do sự cố kỹ thuật: \`${cliErrorNote}\`.\n\nChủ tịch có thể gửi lại câu hỏi, hoặc chọn nhanh **Gemini 4 Neon (High / XHigh)** hay hạ mức **Effort xuống Medium / High** để em phản hồi sâu và nhanh hơn ạ.`,
+        should_dispatch: false,
+        request_title: "",
+        priority: "MEDIUM",
+        deadline: nowStr().slice(0, 10),
+        departments: [],
+        brain_used: `${activePref.ai_provider}/${activePref.ai_model} (Lỗi CLI)`,
       };
-  plan = resolvedPlan;
-  if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length === 0) {
+    } else {
+      plan = fallbackPlan;
+    }
+  } else if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length === 0) {
     plan.departments = fallbackPlan.departments;
   }
 
-  // Strictly block accidental dispatch in CHAT_ONLY mode OR pure greetings/inquiries
   if (mode === "CHAT_ONLY" || isConversationalOrInquiry(text, attachments.length > 0)) {
     plan.should_dispatch = false;
     plan.departments = [];
   }
 
-  // Enforce department isolation if chatting inside a specific department
   if (normScope !== "chu-tich" && plan.should_dispatch) {
     const filtered = plan.departments.filter((d) => d.department_id === normScope);
     plan.departments = filtered.length > 0 ? filtered : fallbackPlan.departments;
   }
 
-  // 2. Dispatch official tasks ONLY when should_dispatch === true!
   let dispatchResult: CeoChatMessage["dispatch_result"] = null;
   if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length > 0) {
     const scopeFolder = getScopeFolderSlug(normScope);
@@ -1813,7 +1879,6 @@ export async function sendChairmanMessageToCeo(input: {
     });
   }
 
-  // 3. Optional Paseo Full-Tool Agent launch (ONLY when explicitly toggled ON or real browser/app tool command!)
   let paseoLaunch: CeoChatMessage["paseo_launch"] = null;
   const rtCfg = getRuntimeConfig();
   const reqEngine = input.execution_engine || "AUTO";
@@ -1839,12 +1904,14 @@ export async function sendChairmanMessageToCeo(input: {
         provider: pRes.provider_used || "paseo",
         title: pRes.job.title,
       };
-      plan.reply_markdown += `\n\n⚡ **Em đã kích hoạt Paseo Full-Tool Agent (\`${pRes.paseo_agent_id.slice(0, 8)}\` · ${pRes.provider_used})** để trực tiếp mở Chrome DevTools / Playwright / LDPlayer thực thi ngay ạ!`;
+      plan.reply_markdown += `\n\n⚡ **Em đã kích hoạt tác vụ trình duyệt nền (\`${pRes.paseo_agent_id.slice(0, 8)}\`)** để trực tiếp xử lý tự động ạ!`;
     }
   }
 
   const ceoMsg: CeoChatMessage = {
-    id: `MSG-CEO-${Date.now().toString(36).toUpperCase()}`,
+    id: pendingMsgId,
+    job_id: jobId,
+    status: finalStatus,
     role: "ceo",
     speaker_label: speaker.speaker_label,
     speaker_name: speaker.display_name,
@@ -1854,17 +1921,151 @@ export async function sendChairmanMessageToCeo(input: {
     created_at: nowStr(),
     attachments: [],
     mode,
-    ceo_brain_used: paseoLaunch ? `${plan.brain_used} + Paseo Full-Tool` : plan.brain_used,
+    ceo_brain_used: paseoLaunch ? `${plan.brain_used} + Browser` : plan.brain_used,
     dispatch_result: dispatchResult,
     paseo_launch: paseoLaunch,
   };
-  store.messages.push(ceoMsg);
+
+  // Re-read latest store from disk so we NEVER overwrite concurrent messages even if browser closed or switched tabs!
+  const latestStore = getCeoChatHistory(normScope);
+  const idx = latestStore.messages.findIndex((m) => m.id === pendingMsgId);
+  if (idx >= 0) {
+    latestStore.messages[idx] = ceoMsg;
+  } else {
+    latestStore.messages.push(ceoMsg);
+  }
+  saveCeoChatHistory(latestStore, normScope);
+  return ceoMsg;
+}
+
+/**
+ * Enqueues Chairman's message & starts the AI Agent in the background immediately (<15ms response).
+ * Even if the Chairman switches tabs or closes the browser, the agent keeps running and saves the full reply to disk!
+ */
+export function enqueueChairmanMessageBackground(input: ChatSendInput): {
+  chairman_message: CeoChatMessage;
+  ceo_message: CeoChatMessage;
+  job_id: string;
+  store: CeoChatStore;
+} {
+  const sysCtrl = getSystemControlState();
+  if (sysCtrl.emergency_stop) {
+    throw new Error(`Hệ thống đang Dừng khẩn: ${sysCtrl.reason}`);
+  }
+  const text = (input.text || "").trim();
+  const attachments = input.attachments || [];
+  if (!text && attachments.length === 0) {
+    throw new Error("Vui lòng nhập nội dung chỉ đạo hoặc đính kèm ảnh/tệp.");
+  }
+
+  const normScope = normalizeChatScope(input.scope);
+  const mode = input.mode || "DISPATCH";
+  const speaker = resolveExecutiveSpeaker(normScope);
+  const store = getCeoChatHistory(normScope);
+
+  const activePref =
+    input.ai_provider || input.ai_model || input.reasoning_effort || input.permission_mode
+      ? updateChatScopeModelPref(normScope, {
+          ai_provider: input.ai_provider,
+          ai_model: input.ai_model,
+          reasoning_effort: input.reasoning_effort as any,
+          permission_mode: input.permission_mode as any,
+        })
+      : getChatScopeModelPref(normScope);
+
+  // Preserve deep multi-turn memory (last 14 real turns × 600 chars)
+  const recentHistoryText = store.messages
+    .filter((m) => !m.id.includes("WELCOME") && m.status !== "RUNNING" && m.status !== "CANCELLED")
+    .slice(-14)
+    .map((m) => `${m.role === "chairman" ? "Chủ tịch Tony Phạm" : m.speaker_label || speaker.chat_prefix}: ${m.content.slice(0, 600)}`)
+    .join("\n");
+
+  const tsId = Date.now().toString(36).toUpperCase();
+  const jobId = `CHATJOB-${tsId}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+  const pendingMsgId = `MSG-CEO-${tsId}`;
+
+  const chMsg: CeoChatMessage = {
+    id: `MSG-CH-${tsId}`,
+    role: "chairman",
+    speaker_label: "Chủ tịch Tony Phạm",
+    content: text || `(Đính kèm ${attachments.length} tệp/ảnh để xử lý)`,
+    created_at: nowStr(),
+    attachments,
+    mode,
+  };
+
+  const pendingMsg: CeoChatMessage = {
+    id: pendingMsgId,
+    job_id: jobId,
+    status: "RUNNING",
+    role: "ceo",
+    speaker_label: speaker.speaker_label,
+    speaker_name: speaker.display_name,
+    speaker_title: speaker.job_title,
+    speaker_code: speaker.employee_code,
+    content: `${speaker.chat_prefix} đang phân tích dữ liệu dưới nền bằng **${activePref.ai_provider}/${activePref.ai_model}** (${activePref.reasoning_effort})... Chủ tịch có thể chuyển tab hoặc tắt trình duyệt, kết quả sẽ tự động lưu và đẩy lên ngay khi hoàn tất.`,
+    created_at: nowStr(),
+    attachments: [],
+    mode,
+    ceo_brain_used: `${activePref.ai_provider}/${activePref.ai_model} (Đang chạy nền...)`,
+  };
+
+  store.messages.push(chMsg, pendingMsg);
   saveCeoChatHistory(store, normScope);
+
+  activeChatJobIds.add(jobId);
+  void runExecutiveTurnWorker({
+    input,
+    normScope,
+    mode,
+    text,
+    attachments,
+    speaker,
+    activePref,
+    jobId,
+    pendingMsgId,
+    recentHistoryText,
+  }).catch((err) => {
+    activeChatJobIds.delete(jobId);
+    const curStore = getCeoChatHistory(normScope);
+    const idx = curStore.messages.findIndex((m) => m.id === pendingMsgId);
+    if (idx >= 0 && curStore.messages[idx].status === "RUNNING") {
+      curStore.messages[idx] = {
+        ...curStore.messages[idx],
+        status: "ERROR",
+        content: `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, quá trình chạy nền gặp lỗi ngoài ý muốn: ${err instanceof Error ? err.message : String(err)}`,
+        created_at: nowStr(),
+      };
+      saveCeoChatHistory(curStore, normScope);
+    }
+  });
 
   return {
     chairman_message: chMsg,
-    ceo_message: ceoMsg,
+    ceo_message: pendingMsg,
+    job_id: jobId,
     store,
+  };
+}
+
+export async function sendChairmanMessageToCeo(input: ChatSendInput): Promise<{
+  chairman_message: CeoChatMessage;
+  ceo_message: CeoChatMessage;
+  store: CeoChatStore;
+}> {
+  const enq = enqueueChairmanMessageBackground(input);
+  // Wait for background worker to finish when synchronous mode is explicitly requested
+  const normScope = normalizeChatScope(input.scope);
+  const startMs = Date.now();
+  while (activeChatJobIds.has(enq.job_id) && Date.now() - startMs < 370000) {
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  const finalStore = getCeoChatHistory(normScope);
+  const finalCeoMsg = finalStore.messages.find((m) => m.id === enq.ceo_message.id) || enq.ceo_message;
+  return {
+    chairman_message: enq.chairman_message,
+    ceo_message: finalCeoMsg,
+    store: finalStore,
   };
 }
 

@@ -188,34 +188,24 @@ export function getCompletedDeliverablesOverview() {
   ) => {
     const ext = path.extname(filename).toLowerCase();
     if (!ALL_DELIVERABLE_EXTS.has(ext)) return;
-    // Skip internal machine ledgers, watchdogs, activity logs, and chat transcripts from Chairman Report list
+    // Skip ALL raw machine JSON/JSONL database ledgers (HR_AGENT_ROSTER_MASTER.json, watchdogs, chat logs, audit ledgers...)
+    // Human-facing Chairman reports are clean documents (.md, .html, .docx, .xlsx, .pdf, .csv, .txt).
+    if (ext === ".json" || ext === ".jsonl") return;
     const upperName = filename.toUpperCase();
     const INTERNAL_LOG_EXACT = new Set([
-      "REPORT_READ_STATE.JSON",
-      "REPORT_DISPATCH_LOG.JSON",
-      "SYSTEM_CONTROL_STATE.JSON",
-      "DAILY_ADS_WATCHDOG.JSON",
-      "ACTION_ACTIVITY_LOG.JSON",
-      "CEO_CHAT_HISTORY.JSON",
-      "CHAT_MODEL_PREFS.JSON",
-      "SYSTEM_SETTINGS.JSON",
-      "NEXTAI_DAEMON_STATE.JSON",
-      "RUNTIME_EXECUTION_JOBS.JSON",
-      "RUNTIME_BASE_CONFIG.JSON",
-      "ESCALATIONS_CHU_TICH.JSON",
-      "EXECUTIVE_REPORT_CHAIRMAN.JSON",
-      "DEPARTMENT_REPORT.JSON",
-      "POST_TASK_LOGS.JSONL",
       "DEPARTMENT_MEMORY.MD",
-      "BROWSER_AUTH_VAULT.JSON",
-      "PRODUCT_COSTBASE_LEDGER.JSON",
+      "README.MD",
+      "AGENTS.MD",
+      "CLAUDE.MD",
+      "GEMINI.MD",
     ]);
     if (
       INTERNAL_LOG_EXACT.has(upperName) ||
       /^DEPARTMENT_CHAT_/i.test(filename) ||
       /_CHAT_HISTORY\./i.test(filename) ||
       /^ACTION_ACTIVITY_LOG/i.test(filename) ||
-      /^DAILY_ADS_WATCHDOG/i.test(filename)
+      /^DAILY_ADS_WATCHDOG/i.test(filename) ||
+      /^HR_AGENT_ROSTER_MASTER/i.test(filename)
     ) {
       return;
     }

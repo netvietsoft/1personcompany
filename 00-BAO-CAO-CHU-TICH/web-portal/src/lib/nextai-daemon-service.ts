@@ -153,6 +153,7 @@ export async function stopNextAiDaemon(): Promise<{ ok: boolean; message: string
 }
 
 export interface CliExecRequest {
+  job_id?: string;
   cli_tool: "agy" | "codex" | "claude";
   model: string;
   effort?: string;
@@ -169,7 +170,36 @@ export interface CliExecResponse {
   text?: string;
   engine: string;
   error?: string;
+  cancelled?: boolean;
   via_daemon: boolean;
+}
+
+// Track live locally-spawned child processes & abort controllers so Stop/Cancel kills immediately!
+const activeLocalJobs = new Map<string, { kill: () => void }>();
+
+export async function cancelCliJob(jobId: string): Promise<{ ok: boolean; cancelled: boolean }> {
+  let cancelled = false;
+  const local = activeLocalJobs.get(jobId);
+  if (local) {
+    try {
+      local.kill();
+      cancelled = true;
+    } catch {}
+    activeLocalJobs.delete(jobId);
+  }
+  try {
+    const res = await fetch(`${NEXTAI_DAEMON_URL}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_id: jobId }),
+      signal: AbortSignal.timeout(2000),
+    });
+    if (res.ok) {
+      const d: any = await res.json();
+      if (d?.cancelled) cancelled = true;
+    }
+  } catch {}
+  return { ok: true, cancelled };
 }
 
 /**
@@ -178,31 +208,58 @@ export interface CliExecResponse {
  * NEVER silently swaps to another vendor!
  */
 export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExecResponse> {
+  const jobId = req.job_id || `JOB-${Date.now().toString(36).toUpperCase()}`;
+  const timeoutMs = req.timeout_ms || 360000; // 6 minutes for deep reasoning models (e.g. gpt-6.2-astra / xhigh)
+
   // 1. Try our own independent NextAI Local Daemon first if online
   if (req.prefer_daemon !== false) {
     try {
       const h = await probeNextAiDaemon();
       if (h.online) {
-        const res = await fetch(`${NEXTAI_DAEMON_URL}/exec`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(req),
-          signal: AbortSignal.timeout((req.timeout_ms || 95000) + 5000),
+        const ac = new AbortController();
+        let wasCancelled = false;
+        activeLocalJobs.set(jobId, {
+          kill: () => {
+            wasCancelled = true;
+            try { ac.abort(); } catch {}
+          },
         });
-        const data: any = await res.json();
-        return {
-          ok: Boolean(data.ok),
-          text: data.text || "",
-          engine: data.engine || `${req.cli_tool}/${req.model} (NextAI Daemon)`,
-          error: data.error,
-          via_daemon: true,
-        };
+        const timer = setTimeout(() => {
+          try { ac.abort(); } catch {}
+        }, timeoutMs + 5000);
+        try {
+          const res = await fetch(`${NEXTAI_DAEMON_URL}/exec`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...req, job_id: jobId, timeout_ms: timeoutMs }),
+            signal: ac.signal,
+          });
+          clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
+          const data: any = await res.json();
+          return {
+            ok: Boolean(data.ok),
+            text: data.text || "",
+            engine: data.engine || `${req.cli_tool}/${req.model} (NextAI Daemon)`,
+            error: data.error,
+            cancelled: Boolean(data.cancelled || wasCancelled),
+            via_daemon: true,
+          };
+        } catch (err: any) {
+          clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
+          if (wasCancelled) {
+            return { ok: false, cancelled: true, engine: `${req.cli_tool}/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: true };
+          }
+          if (err?.name === "AbortError") {
+            return { ok: false, engine: `${req.cli_tool}/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s`, via_daemon: true };
+          }
+        }
       }
     } catch {}
   }
 
   // 2. Direct spawn of the exact selected local CLI binary (no Paseo dependency!)
-  const timeoutMs = req.timeout_ms || 90000;
   const cwd = req.cwd && fs.existsSync(req.cwd) ? req.cwd : os.tmpdir();
 
   if (req.cli_tool === "agy") {
@@ -223,11 +280,19 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
       let stdout = "";
       let stderr = "";
       let done = false;
+      let wasCancelled = false;
+      activeLocalJobs.set(jobId, {
+        kill: () => {
+          wasCancelled = true;
+          try { child.kill("SIGKILL"); } catch {}
+        },
+      });
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
+          activeLocalJobs.delete(jobId);
           try { child.kill("SIGKILL"); } catch {}
-          resolve({ ok: false, engine: `antigravity/${req.model}`, error: "Timeout khi gọi agy CLI", via_daemon: false });
+          resolve({ ok: false, engine: `antigravity/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi agy CLI`, via_daemon: false });
         }
       }, timeoutMs);
       child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
@@ -236,6 +301,7 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
         if (!done) {
           done = true;
           clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
           resolve({ ok: false, engine: `antigravity/${req.model}`, error: err.message, via_daemon: false });
         }
       });
@@ -243,6 +309,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
         if (!done) {
           done = true;
           clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
+          if (wasCancelled) {
+            resolve({ ok: false, cancelled: true, engine: `antigravity/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
+            return;
+          }
           const text = stdout.trim();
           if (code === 0 && text) {
             resolve({ ok: true, text, engine: `antigravity/${req.model} (LIVE CLI)`, via_daemon: false });
@@ -295,12 +366,20 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
       const child = spawn(spawnCmd, spawnArgs, { cwd, shell: false, windowsHide: true });
       let stderr = "";
       let done = false;
+      let wasCancelled = false;
+      activeLocalJobs.set(jobId, {
+        kill: () => {
+          wasCancelled = true;
+          try { child.kill("SIGKILL"); } catch {}
+        },
+      });
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
+          activeLocalJobs.delete(jobId);
           try { child.kill("SIGKILL"); } catch {}
           try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
-          resolve({ ok: false, engine: `codex/${req.model}`, error: "Timeout khi gọi codex CLI", via_daemon: false });
+          resolve({ ok: false, engine: `codex/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi codex CLI`, via_daemon: false });
         }
       }, timeoutMs);
       child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
@@ -308,6 +387,7 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
         if (!done) {
           done = true;
           clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
           resolve({ ok: false, engine: `codex/${req.model}`, error: err.message, via_daemon: false });
         }
       });
@@ -315,12 +395,17 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
         if (!done) {
           done = true;
           clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
           let reply = "";
           if (fs.existsSync(tmpOut)) {
             try {
               reply = fs.readFileSync(tmpOut, "utf-8").trim();
               fs.unlinkSync(tmpOut);
             } catch {}
+          }
+          if (wasCancelled) {
+            resolve({ ok: false, cancelled: true, engine: `codex/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
+            return;
           }
           if (code === 0 && reply) {
             resolve({ ok: true, text: reply, engine: `codex/${req.model} (${safeEffort}) (LIVE CLI)`, via_daemon: false });
@@ -356,11 +441,19 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
     let stdout = "";
     let stderr = "";
     let done = false;
+    let wasCancelled = false;
+    activeLocalJobs.set(jobId, {
+      kill: () => {
+        wasCancelled = true;
+        try { child.kill("SIGKILL"); } catch {}
+      },
+    });
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
+        activeLocalJobs.delete(jobId);
         try { child.kill("SIGKILL"); } catch {}
-        resolve({ ok: false, engine: `claude/${req.model}`, error: "Timeout khi gọi claude CLI", via_daemon: false });
+        resolve({ ok: false, engine: `claude/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi claude CLI`, via_daemon: false });
       }
     }, timeoutMs);
     child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
@@ -369,6 +462,7 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
       if (!done) {
         done = true;
         clearTimeout(timer);
+        activeLocalJobs.delete(jobId);
         resolve({ ok: false, engine: `claude/${req.model}`, error: err.message, via_daemon: false });
       }
     });
@@ -376,6 +470,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
       if (!done) {
         done = true;
         clearTimeout(timer);
+        activeLocalJobs.delete(jobId);
+        if (wasCancelled) {
+          resolve({ ok: false, cancelled: true, engine: `claude/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
+          return;
+        }
         const text = stdout.trim();
         if (code === 0 && text && !/invalid api key/i.test(text)) {
           resolve({ ok: true, text, engine: `claude/${req.model} (LIVE CLI)`, via_daemon: false });

@@ -25,6 +25,7 @@ const STATE_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_S
 const STARTED_AT = new Date().toISOString();
 
 const activeJobs = new Map();
+const activeProcs = new Map();
 let totalExecuted = 0;
 
 function nowStr() {
@@ -80,7 +81,7 @@ async function resolveBinary(names) {
   return "";
 }
 
-async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
+async function execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs }) {
   const bin = await resolveBinary(["agy", "antigravity"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `agy` (Antigravity CLI) trên máy.", engine: `antigravity/${model}` };
 
@@ -95,6 +96,7 @@ async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
   // Safe cap under Windows CreateProcess 32767-char limit
   const safePrompt = prompt.length > 26000 ? prompt.slice(0, 26000) : prompt;
   args.push(`--print=${safePrompt}`);
+  const limitMs = timeoutMs || 360000;
 
   return await new Promise((resolve) => {
     const child = spawn(bin, args, {
@@ -105,13 +107,21 @@ async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
     let stdout = "";
     let stderr = "";
     let done = false;
+    let cancelled = false;
+    if (jobId) {
+      activeProcs.set(jobId, () => {
+        cancelled = true;
+        try { child.kill("SIGKILL"); } catch {}
+      });
+    }
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
+        if (jobId) activeProcs.delete(jobId);
         try { child.kill("SIGKILL"); } catch {}
-        resolve({ ok: false, error: `Timeout sau ${Math.round((timeoutMs || 90000) / 1000)}s khi gọi agy/${model}`, engine: `antigravity/${model}` });
+        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi agy/${model}`, engine: `antigravity/${model}` });
       }
-    }, timeoutMs || 90000);
+    }, limitMs);
 
     child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
     child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
@@ -119,6 +129,7 @@ async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
         resolve({ ok: false, error: err.message, engine: `antigravity/${model}` });
       }
     });
@@ -126,6 +137,11 @@ async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
+        if (cancelled) {
+          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `antigravity/${model}` });
+          return;
+        }
         const out = stdout.trim();
         if (code === 0 && out) {
           resolve({ ok: true, text: out, engine: `antigravity/${model} (LIVE · NextAI Daemon)` });
@@ -137,7 +153,7 @@ async function execAgy({ model, prompt, permissionMode, cwd, timeoutMs }) {
   });
 }
 
-async function execCodex({ model, effort, prompt, permissionMode, images, cwd, timeoutMs }) {
+async function execCodex({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs }) {
   const bin = await resolveBinary(["codex"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `codex` (OpenAI Codex CLI) trên máy.", engine: `codex/${model}` };
 
@@ -151,6 +167,7 @@ async function execCodex({ model, effort, prompt, permissionMode, images, cwd, t
   const safeEffort = ["low", "medium", "high", "xhigh", "max", "ultra"].includes(String(effort || "").toLowerCase())
     ? String(effort).toLowerCase()
     : "medium";
+  const limitMs = timeoutMs || 360000;
 
   const codexArgs = [
     "exec",
@@ -184,20 +201,29 @@ async function execCodex({ model, effort, prompt, permissionMode, images, cwd, t
     });
     let stderr = "";
     let done = false;
+    let cancelled = false;
+    if (jobId) {
+      activeProcs.set(jobId, () => {
+        cancelled = true;
+        try { child.kill("SIGKILL"); } catch {}
+      });
+    }
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
+        if (jobId) activeProcs.delete(jobId);
         try { child.kill("SIGKILL"); } catch {}
         try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
-        resolve({ ok: false, error: `Timeout khi gọi codex/${model}`, engine: `codex/${model}` });
+        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi codex/${model}`, engine: `codex/${model}` });
       }
-    }, timeoutMs || 90000);
+    }, limitMs);
 
     child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
     child.on("error", (err) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
         resolve({ ok: false, error: err.message, engine: `codex/${model}` });
       }
     });
@@ -205,12 +231,17 @@ async function execCodex({ model, effort, prompt, permissionMode, images, cwd, t
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
         let reply = "";
         if (fs.existsSync(tmpOut)) {
           try {
             reply = fs.readFileSync(tmpOut, "utf-8").trim();
             fs.unlinkSync(tmpOut);
           } catch {}
+        }
+        if (cancelled) {
+          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `codex/${model}` });
+          return;
         }
         if (code === 0 && reply) {
           resolve({ ok: true, text: reply, engine: `codex/${model || "default"} (${safeEffort}) (LIVE · NextAI Daemon)` });
@@ -226,7 +257,7 @@ async function execCodex({ model, effort, prompt, permissionMode, images, cwd, t
   });
 }
 
-async function execClaude({ model, effort, prompt, permissionMode, cwd, timeoutMs }) {
+async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, timeoutMs }) {
   const bin = await resolveBinary(["claude"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `claude` (Claude Code CLI) trên máy.", engine: `claude/${model}` };
 
@@ -241,6 +272,7 @@ async function execClaude({ model, effort, prompt, permissionMode, cwd, timeoutM
   const isCmd = /\.cmd$/i.test(bin);
   const spawnCmd = isCmd ? "cmd.exe" : bin;
   const spawnArgs = isCmd ? ["/c", bin, ...args] : args;
+  const limitMs = timeoutMs || 360000;
 
   return await new Promise((resolve) => {
     const child = spawn(spawnCmd, spawnArgs, {
@@ -251,13 +283,21 @@ async function execClaude({ model, effort, prompt, permissionMode, cwd, timeoutM
     let stdout = "";
     let stderr = "";
     let done = false;
+    let cancelled = false;
+    if (jobId) {
+      activeProcs.set(jobId, () => {
+        cancelled = true;
+        try { child.kill("SIGKILL"); } catch {}
+      });
+    }
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
+        if (jobId) activeProcs.delete(jobId);
         try { child.kill("SIGKILL"); } catch {}
-        resolve({ ok: false, error: `Timeout khi gọi claude/${model}`, engine: `claude/${model}` });
+        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi claude/${model}`, engine: `claude/${model}` });
       }
-    }, timeoutMs || 90000);
+    }, limitMs);
 
     child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
     child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
@@ -265,6 +305,7 @@ async function execClaude({ model, effort, prompt, permissionMode, cwd, timeoutM
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
         resolve({ ok: false, error: err.message, engine: `claude/${model}` });
       }
     });
@@ -272,6 +313,11 @@ async function execClaude({ model, effort, prompt, permissionMode, cwd, timeoutM
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
+        if (cancelled) {
+          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `claude/${model}` });
+          return;
+        }
         const out = stdout.trim();
         if (code === 0 && out && !/invalid api key/i.test(out)) {
           resolve({ ok: true, text: out, engine: `claude/${model} (LIVE · NextAI Daemon)` });
@@ -335,10 +381,38 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/cancel") {
+    try {
+      const body = await readJsonBody(req);
+      const targetId = String(body.job_id || "").trim();
+      let cancelled = false;
+      if (targetId && activeProcs.has(targetId)) {
+        try {
+          activeProcs.get(targetId)();
+          cancelled = true;
+        } catch {}
+        activeProcs.delete(targetId);
+        activeJobs.delete(targetId);
+      } else if (!targetId) {
+        for (const [k, killer] of activeProcs.entries()) {
+          try { killer(); cancelled = true; } catch {}
+          activeProcs.delete(k);
+          activeJobs.delete(k);
+        }
+      }
+      writeState("ONLINE");
+      res.end(JSON.stringify({ ok: true, cancelled, job_id: targetId }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/exec") {
     try {
       const body = await readJsonBody(req);
-      const jobId = `JOB-${Date.now().toString(36).toUpperCase()}`;
+      const jobId = String(body.job_id || `JOB-${Date.now().toString(36).toUpperCase()}`);
       const cliTool = String(body.cli_tool || "agy").toLowerCase();
       const model = String(body.model || "gemini-4-neon-xhigh");
       const effort = String(body.effort || "xhigh");
@@ -346,7 +420,7 @@ const server = http.createServer(async (req, res) => {
       const prompt = String(body.prompt || "");
       const images = Array.isArray(body.images) ? body.images : [];
       const cwd = String(body.cwd || GROUP_ROOT);
-      const timeoutMs = Number(body.timeout_ms || 95000);
+      const timeoutMs = Number(body.timeout_ms || 360000);
 
       activeJobs.set(jobId, {
         job_id: jobId,
@@ -359,11 +433,11 @@ const server = http.createServer(async (req, res) => {
 
       let result;
       if (cliTool === "codex") {
-        result = await execCodex({ model, effort, prompt, permissionMode, images, cwd, timeoutMs });
+        result = await execCodex({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs });
       } else if (cliTool === "claude") {
-        result = await execClaude({ model, effort, prompt, permissionMode, cwd, timeoutMs });
+        result = await execClaude({ jobId, model, effort, prompt, permissionMode, cwd, timeoutMs });
       } else {
-        result = await execAgy({ model, prompt, permissionMode, cwd, timeoutMs });
+        result = await execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs });
       }
 
       activeJobs.delete(jobId);

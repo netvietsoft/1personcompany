@@ -508,12 +508,22 @@ a:focus-visible {
   cursor: not-allowed;
 }
 
+/* Minimalist Neutral Buttons: Color ONLY on hover, active, focus, or current active state (Global Portal Rule) */
 .btn-primary {
-  background: var(--accent-blue);
-  color: #ffffff;
+  background: #ffffff;
+  color: #09090b;
+  border-color: #cbd5e1;
 }
-.btn-primary:hover {
-  background: var(--accent-blue-hover);
+.btn-primary:hover,
+.btn-primary:focus-visible,
+.btn-primary:active,
+.btn-primary.active,
+.btn-primary.is-active,
+.btn-primary[aria-pressed="true"],
+.btn-primary[aria-current="page"] {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #ffffff;
 }
 
 .btn-secondary {
@@ -521,10 +531,15 @@ a:focus-visible {
   color: #09090b;
   border-color: #d4d4d8;
 }
-.btn-secondary:hover {
-  background: #f4f4f5;
-  border-color: #a1a1aa;
-  color: #09090b;
+.btn-secondary:hover,
+.btn-secondary:focus-visible,
+.btn-secondary:active,
+.btn-secondary.active,
+.btn-secondary.is-active,
+.btn-secondary[aria-pressed="true"] {
+  background: #f0fdf4;
+  border-color: #135638;
+  color: #135638;
 }
 
 .btn-ghost {
@@ -2078,15 +2093,20 @@ textarea:focus {
 }
 
 .bulletin-board .btn-primary {
+  background: #ffffff;
+  color: #09090b;
+  border-color: #cbd5e1;
+}
+
+.bulletin-board .btn-primary:hover,
+.bulletin-board .btn-primary:focus-visible,
+.bulletin-board .btn-primary:active,
+.bulletin-board .btn-primary.active,
+.bulletin-board .btn-primary.is-active,
+.bulletin-board .btn-primary[aria-pressed="true"] {
   background: #135638;
   color: #ffffff;
   border-color: #135638;
-}
-
-.bulletin-board .btn-primary:hover {
-  background: #0e422b;
-  color: #ffffff;
-  border-color: #0e422b;
 }
 
 .bulletin-board .btn-secondary {
@@ -2095,9 +2115,13 @@ textarea:focus {
   border-color: var(--border-strong);
 }
 
-.bulletin-board .btn-secondary:hover {
-  background: #f4f6f9;
-  color: #09090b;
+.bulletin-board .btn-secondary:hover,
+.bulletin-board .btn-secondary:focus-visible,
+.bulletin-board .btn-secondary:active,
+.bulletin-board .btn-secondary.active,
+.bulletin-board .btn-secondary.is-active {
+  background: #f0fdf4;
+  color: #135638;
   border-color: #135638;
 }
 
@@ -3317,4 +3341,58 @@ textarea:focus {
     flex-direction: row;
     flex-wrap: wrap;
   }
+}
+
+/* =========================================================
+   GLOBAL CARD HOVER SURFACE HIGHLIGHT & REPORT IMAGE CENTERING
+   ========================================================= */
+.org-dept-card {
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.org-dept-card:hover {
+  background: #f0fdf4;
+  border-color: #135638;
+  box-shadow: 0 8px 22px rgba(19, 86, 56, 0.08);
+  transform: translateY(-1px);
+}
+
+.metric-card,
+.chairman-req-card,
+.dept-card,
+.data-card {
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.metric-card:hover,
+.chairman-req-card:hover,
+.dept-card:hover,
+.data-card:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+}
+
+.office-docs-paper {
+  max-width: 940px;
+  margin: 0 auto;
+}
+
+.office-docs-paper img,
+.office-docs-paper figure.office-img-fig img {
+  display: block;
+  margin: 16px auto;
+  max-width: 100%;
+  max-height: 70vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.office-docs-paper .table-scroll {
+  width: 100%;
+  overflow-x: auto;
 }

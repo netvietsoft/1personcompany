@@ -50,3 +50,8 @@ Bắt buộc gửi Escalation chờ Chủ tịch duyệt trước khi thực hi�
 ## Điều 11 — Luồng Dữ liệu Doanh nghiệp (`BUSINESS DATA/IN` ➔ `OUT` — Hợp đồng `CT-09`)
 - **`BUSINESS DATA/IN/`** chứa dữ liệu gốc hiện có của doanh nghiệp do Chủ tịch đưa vào/import: mọi AI Agent chỉ có quyền **ĐỌC & PHÂN TÍCH**, tuyệt đối **KHÔNG xóa hoặc ghi đè** file gốc trong `IN/`.
 - **`BUSINESS DATA/OUT/`** chứa dữ liệu đã làm sạch/chắt lọc, báo cáo sức khỏe doanh nghiệp, sản phẩm và thành phẩm chính thức: mọi báo cáo/thành phẩm xuất vào `OUT/` phải chuẩn hóa theo luật đặt tên file và liên kết đầy đủ lên Web Portal (`/du-lieu-doanh-nghiep`).
+
+## Điều 12 — Quy chuẩn Giao diện Web Portal Tối Giản (Bắt buộc ghi nhớ khi Dev)
+- **Nút hành động (Buttons) mặc định nền trắng tối giản (`#ffffff`) chữ đen/viền mảnh** — TUYỆT ĐỐI KHÔNG tô đậm màu xanh đại trà khi chưa tương tác. Chỉ hiển thị màu thương hiệu (`#135638`) khi **chuột trỏ vào (`:hover`)**, **bấm vào (`:active`)**, **đang được chọn (`aria-pressed="true"` / `.active`)**, hoặc **đang đứng tại mục hiện hành (`aria-current="page"`)**.
+- **Hiệu ứng Card khối (Hover Surface Highlight):** Khi di chuột sang bất kỳ card phòng ban/khối thông tin nào, card đó phải đổi nhẹ màu nền hover + viền nổi rõ ràng để người dùng nhận diện tức thì vị trí đang thao tác.
+- **Báo cáo HTML & Ảnh:** Báo cáo chuẩn HTML luôn căn giữa gọn khung (`max-width: 980px`), ảnh luôn căn giữa vừa khung (`max-width: 100%`) và hỗ trợ bấm để phóng to / thu nhỏ (`Zoom In / Zoom Out`). Không hiển thị tệp dữ liệu máy `.json`/`.jsonl` rác trong danh sách báo cáo trình Chủ tịch.

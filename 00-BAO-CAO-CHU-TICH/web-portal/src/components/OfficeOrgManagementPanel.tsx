@@ -498,11 +498,10 @@ export default function OfficeOrgManagementPanel({
             {filteredDepts.map((d) => (
               <div
                 key={d.id}
+                className="org-dept-card"
                 style={{
-                  border: "1px solid var(--border-hairline)",
                   borderRadius: 14,
                   padding: 16,
-                  background: "#ffffff",
                   display: "flex",
                   flexDirection: "column",
                   gap: 12,

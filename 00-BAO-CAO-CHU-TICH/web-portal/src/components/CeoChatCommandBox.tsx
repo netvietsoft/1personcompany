@@ -25,6 +25,7 @@ import {
   Send,
   Shield,
   Sparkles,
+  Square,
   X,
   Zap,
   ZoomIn,
@@ -506,27 +507,69 @@ export default function CeoChatCommandBox({
     loadChat();
   }, [loadChat]);
 
-  // Silent 5s background sync for async agent deliveries without EVER wiping optimistic Chairman messages
+  const activeRunningMsg = [...messages].reverse().find((m) => m.status === "RUNNING") || null;
+  const [stopping, setStopping] = useState(false);
+
+  // Silent live background sync: 2s fast-poll while an agent is running in the background, 5s when idle!
+  // Keeps working seamlessly even when Chairman switches tabs or closes and reopens the browser!
   useEffect(() => {
+    const intervalMs = activeRunningMsg ? 2000 : 5000;
     const timer = setInterval(() => {
       if (sendingRef.current) return;
       fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, { cache: "no-store" })
         .then((r) => r.json())
         .then((res) => {
           if (!res.ok || !Array.isArray(res.store?.messages) || sendingRef.current) return;
+          const incoming: CeoChatMessage[] = res.store.messages;
           setMessages((prev) => {
-            const incoming: CeoChatMessage[] = res.store.messages;
             if (prev.some((m) => m.id.startsWith("TEMP-"))) return prev;
-            const prevLast = prev[prev.length - 1]?.id;
-            const nextLast = incoming[incoming.length - 1]?.id;
-            if (prev.length === incoming.length && prevLast === nextLast) return prev;
+            const prevLast = prev[prev.length - 1];
+            const nextLast = incoming[incoming.length - 1];
+            if (
+              prev.length === incoming.length &&
+              prevLast?.id === nextLast?.id &&
+              prevLast?.status === nextLast?.status &&
+              (prevLast?.content || "").length === (nextLast?.content || "").length
+            ) {
+              return prev;
+            }
+            if (prevLast?.status === "RUNNING" && nextLast?.status === "COMPLETED" && nextLast?.dispatch_result) {
+              void onDataChanged();
+            }
             return incoming;
           });
         })
         .catch(() => {});
-    }, 5000);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [scope]);
+  }, [scope, activeRunningMsg?.id, onDataChanged]);
+
+  const handleStopChat = useCallback(
+    async (jobId?: string) => {
+      if (stopping) return;
+      setStopping(true);
+      try {
+        const res = await fetch(`/api/ceo/chat?scope=${encodeURIComponent(scope)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "STOP",
+            scope,
+            job_id: jobId || activeRunningMsg?.job_id || "",
+          }),
+        }).then((r) => r.json());
+        if (res.ok && Array.isArray(res.store?.messages)) {
+          setMessages(res.store.messages);
+          onNotify("Đã dừng phiên trả lời ngay lập tức.");
+        }
+      } catch {
+        onNotify("Không thể gửi lệnh dừng.", true);
+      } finally {
+        setStopping(false);
+      }
+    },
+    [stopping, scope, activeRunningMsg?.job_id, onNotify]
+  );
 
   useEffect(() => {
     if (threadRef.current) {
@@ -654,7 +697,11 @@ export default function CeoChatCommandBox({
       });
 
       const dr = res.ceo_message?.dispatch_result;
-      if (dr) {
+      if (res.ceo_message?.status === "RUNNING") {
+        onNotify(
+          `${isDept ? departmentName || "Giám đốc phòng" : "CEO"} đang xử lý dưới nền — Chủ tịch có thể sang tab khác, câu trả lời sẽ tự đẩy lên.`
+        );
+      } else if (dr) {
         onNotify(
           isDept
             ? `${departmentName || meta?.department_name || "Phòng"} đã nhận ${dr.request_id}, lưu tệp vào kho riêng & kích chạy ${dr.auto_execution_started} Agent.`
@@ -843,13 +890,33 @@ export default function CeoChatCommandBox({
                   );
                 })()}
 
-                <div className="ceo-msg-text">
-                  {renderFormattedText(m.content, (url, name) => openChatLightbox(url, name), {
-                    onOpenReport: (relPath) => openChatReportPreview(relPath),
-                    onOpenFolder: (expPath) => openScopedExplorer(expPath),
-                    onNavigate: (href) => onNavigatePath(href),
-                  })}
-                </div>
+                {m.status === "RUNNING" ? (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", padding: "4px 0" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      <span className="working-spinner" />
+                      <div className="ceo-msg-text" style={{ margin: 0 }}>
+                        {renderFormattedText(m.content, (url, name) => openChatLightbox(url, name))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={stopping}
+                      onClick={() => handleStopChat(m.job_id)}
+                      title="Dừng ngay phiên xử lý này"
+                    >
+                      <Square size={11} /> {stopping ? "Đang dừng..." : "Dừng / Hủy"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ceo-msg-text">
+                    {renderFormattedText(m.content, (url, name) => openChatLightbox(url, name), {
+                      onOpenReport: (relPath) => openChatReportPreview(relPath),
+                      onOpenFolder: (expPath) => openScopedExplorer(expPath),
+                      onNavigate: (href) => onNavigatePath(href),
+                    })}
+                  </div>
+                )}
 
                 {/* LIVE DECOMPOSITION RESULT CARD */}
                 {m.dispatch_result && (
@@ -1033,10 +1100,8 @@ export default function CeoChatCommandBox({
           }}
           placeholder={
             isDept
-              ? `Nhắn chỉ đạo trực tiếp cho ${departmentName || "phòng"} (bấm + để thêm ảnh/file/Paseo hoặc dán Ctrl+V)...`
-              : mode === "DISPATCH"
-              ? "Nhắn chỉ đạo cho CEO (bấm + để chọn ảnh, file, Paseo Full-Tool hoặc dán ảnh Ctrl+V)..."
-              : "Hỏi đáp chiến lược với Tổng Giám Đốc (CEO AI)... Nhấn Enter để gửi"
+              ? `Nhập chỉ đạo hoặc chất vấn ${departmentName || "Giám đốc phòng"}... (Enter để gửi)`
+              : "Nhập chỉ đạo hoặc chất vấn CEO... (Enter để gửi, hỗ trợ chạy nền kể cả khi chuyển tab)"
           }
         />
 
@@ -1475,14 +1540,27 @@ export default function CeoChatCommandBox({
             )}
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary ceo-send-btn"
-            disabled={sending || (!input.trim() && pendingFiles.length === 0)}
-            onClick={() => submitMessage()}
-          >
-            <Send size={14} /> {mode === "DISPATCH" ? (isDept ? "Giao phòng chạy" : "Đẩy CEO phân rã") : "Gửi"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {activeRunningMsg && (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={stopping}
+                onClick={() => handleStopChat(activeRunningMsg.job_id)}
+                title="Dừng ngay phiên trả lời đang chạy nền"
+              >
+                <Square size={12} /> {stopping ? "Đang dừng..." : "Dừng / Hủy"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary ceo-send-btn"
+              disabled={sending || (!input.trim() && pendingFiles.length === 0)}
+              onClick={() => submitMessage()}
+            >
+              <Send size={14} /> {isDept ? (mode === "DISPATCH" ? "Giao phòng chạy" : "Chất vấn Giám đốc") : "Chất vấn CEO"}
+            </button>
+          </div>
         </div>
       </div>
 
