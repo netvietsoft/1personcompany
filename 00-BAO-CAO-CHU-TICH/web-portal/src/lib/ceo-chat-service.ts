@@ -1,11 +1,12 @@
 import fs from "fs";
 import path from "path";
-import { execFile } from "child_process";
-import { promisify } from "util";
+import os from "os";
+import { spawn } from "child_process";
 import {
   appendActivityLog,
   getAllAgentsMaster,
   getCompanyConfig,
+  getExecutiveReport,
   getGroupRoot,
   getSystemControlState,
   readJsonSafe,
@@ -19,7 +20,12 @@ import {
   getDepartmentDataSlug,
   getDepartmentDataSlugById,
 } from "./business-data-service";
-import { createChairmanRequest, getCeoWorkBoard, updateCeoAssignment } from "./work-service";
+import {
+  createChairmanRequest,
+  getCeoWorkBoard,
+  getDepartmentTasks,
+  updateCeoAssignment,
+} from "./work-service";
 import { triggerTaskExecutionAsync } from "./agent-runner-service";
 import {
   getRuntimeConfig,
@@ -27,8 +33,6 @@ import {
   needsFullToolExecution,
 } from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
-
-const execFileAsync = promisify(execFile);
 
 export interface CeoChatAttachment {
   id: string;
@@ -57,9 +61,27 @@ export interface CeoDispatchedDeptItem {
   summary: string;
 }
 
+export interface ExecutiveSpeakerInfo {
+  scope: string;
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  display_name: string;
+  employee_code: string;
+  job_title: string;
+  short_title: string; // e.g. "CEO" or "Giám đốc Marketing"
+  speaker_label: string; // e.g. "CEO - Hoàng Anh (NV-AI-007)"
+  chat_prefix: string; // e.g. "CEO-Hoàng Anh"
+  team_size: number;
+}
+
 export interface CeoChatMessage {
   id: string;
   role: "chairman" | "ceo";
+  speaker_label?: string;
+  speaker_name?: string;
+  speaker_title?: string;
+  speaker_code?: string;
   content: string;
   created_at: string;
   attachments: CeoChatAttachment[];
@@ -91,6 +113,7 @@ export interface CeoChatStore {
 
 interface CeoDecomposedPlan {
   reply_markdown: string;
+  should_dispatch: boolean;
   request_title: string;
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   deadline: string;
@@ -132,6 +155,287 @@ function getScopeFolderSlug(scope: string): string {
   return getDepartmentDataSlugById(norm);
 }
 
+/**
+ * Resolve the REAL named Executive (CEO or Department Director) from HR_AGENT_ROSTER_MASTER.
+ */
+export function resolveExecutiveSpeaker(scope = "chu-tich"): ExecutiveSpeakerInfo {
+  const norm = normalizeChatScope(scope);
+  const targetDeptId = norm === "chu-tich" ? "orch-ceo" : norm;
+  const cfg = getCompanyConfig();
+  const deptObj = (cfg.departments_registry || []).find((d: any) => d.id === targetDeptId);
+  const agents = getAllAgentsMaster();
+  const deptAgents = agents.filter((a) => a.department_id === targetDeptId);
+  const lead =
+    deptAgents.find((a) => /c-level|director|trưởng|giám đốc|chánh|tổng giám đốc|ceo/i.test(`${a.level || ""} ${a.job_title || ""}`)) ||
+    deptAgents[0];
+
+  const displayName = lead?.display_name || lead?.name || (norm === "chu-tich" ? "Hoàng Anh" : "Giám đốc phòng");
+  const empCode = lead?.employee_code || (norm === "chu-tich" ? "NV-AI-007" : "LEAD");
+  const rawJobTitle = (lead?.job_title || lead?.role || (norm === "chu-tich" ? "Tổng Giám Đốc Điều Hành" : `Giám đốc ${deptObj?.name || ""}`))
+    .replace(/\s*\(Orchestrator\)/gi, "")
+    .replace(/\s*\(1-CEO Hub\)/gi, "")
+    .replace(/\s*AI\b/gi, "")
+    .trim();
+
+  let shortTitle = rawJobTitle;
+  if (norm === "chu-tich" || targetDeptId === "orch-ceo") {
+    shortTitle = "CEO";
+  } else {
+    shortTitle = rawJobTitle.split("·")[0].trim();
+    if (shortTitle.length > 28) {
+      shortTitle = `Giám đốc ${deptObj?.code || "Phòng"}`;
+    }
+  }
+
+  return {
+    scope: norm,
+    department_id: targetDeptId,
+    department_code: deptObj?.code || (norm === "chu-tich" ? "CEO" : "DEPT"),
+    department_name: deptObj?.name || (norm === "chu-tich" ? "TỔNG GIÁM ĐỐC (CEO)" : targetDeptId),
+    display_name: displayName,
+    employee_code: empCode,
+    job_title: rawJobTitle || (norm === "chu-tich" ? "Tổng Giám Đốc Điều Hành" : "Giám đốc phòng"),
+    short_title: shortTitle,
+    speaker_label: `${shortTitle} - ${displayName} (${empCode})`,
+    chat_prefix: `${shortTitle}-${displayName}`,
+    team_size: deptAgents.length,
+  };
+}
+
+/**
+ * Build a concise, REAL-TIME operational snapshot so CEO Hoàng Anh and EVERY Department Director
+ * know the exact live status of the company / department (zero hallucination, token-efficient!).
+ */
+function buildLiveOperationalBrief(scope: string): {
+  summaryText: string;
+  stats: Record<string, any>;
+} {
+  const norm = normalizeChatScope(scope);
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const execRep = getExecutiveReport();
+  const board = getCeoWorkBoard();
+  const agents = getAllAgentsMaster();
+
+  const workingCount = agents.filter((a) => (a.work_status || "WORKING") === "WORKING").length;
+  const kpiAvg = execRep?.executive_kpis?.group_kpi_avg_pct ?? 0;
+
+  // Pending chairman escalations
+  const escData = readJsonSafe<any>(path.join(root, "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json"), { escalations: [] });
+  const pendingEscs = (escData.escalations || []).filter((e: any) => String(e.status || "").toUpperCase() === "PENDING_CHAIRMAN_DECISION");
+
+  // Ads watchdog today
+  const wdData = readJsonSafe<any>(path.join(root, "00-BAO-CAO-CHU-TICH", "DAILY_ADS_WATCHDOG.json"), null);
+  const wdReports = Array.isArray(wdData?.reports) ? wdData.reports : [];
+  const latestWd = wdReports.slice(0, 3);
+
+  // Supply chain & realtime omnichannel (Minh Chau specific, cleanly optional for 1COMPANY!)
+  const scPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "fashion_supply_chain.json");
+  const sc = fs.existsSync(scPath) ? readJsonSafe<any>(scPath, null) : null;
+  const rtPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU", "realtime_omnichannel_state.json");
+  const rt = fs.existsSync(rtPath) ? readJsonSafe<any>(rtPath, null) : null;
+
+  const lines: string[] = [];
+  const companyName = cfg.legal_display_name || cfg.company_name || "Tập đoàn";
+
+  if (norm === "chu-tich") {
+    const activeReqs = (board.chairman_requests || []).filter((r) => r.status !== "COMPLETED");
+    const activeAsgs = (board.ceo_assignments || []).filter((a) => a.status !== "COMPLETED");
+    const completedAsgs = (board.ceo_assignments || []).filter((a) => a.status === "COMPLETED");
+    const blockedAsgs = (board.ceo_assignments || []).filter((a) => a.status === "BLOCKED_ISSUE" || a.status === "DELAYED");
+
+    lines.push(`TỔNG QUAN LIVE TẬP ĐOÀN (${companyName}) — ${nowStr()}:`);
+    lines.push(`- KPI trung bình Tập đoàn: ${kpiAvg}% | Nhân sự AI: ${workingCount}/${agents.length} đang làm việc | ${(cfg.departments_registry || []).length} phòng ban.`);
+    lines.push(`- Bảng việc CEO: ${board.chairman_requests.length} Yêu cầu Chủ tịch (${activeReqs.length} đang triển khai) · ${board.ceo_assignments.length} đầu việc phân bổ phòng (${completedAsgs.length} hoàn thành, ${activeAsgs.length} đang chạy, ${blockedAsgs.length} chậm/vướng).`);
+
+    if (activeReqs.length > 0) {
+      lines.push(
+        `  + Yêu cầu đang chạy: ${activeReqs
+          .slice(0, 4)
+          .map((r) => `${r.request_id} "${r.title}" (${r.progress_pct}%)`)
+          .join("; ")}`
+      );
+    }
+    if (blockedAsgs.length > 0) {
+      lines.push(
+        `  + Đầu việc đang vướng/chậm: ${blockedAsgs
+          .slice(0, 4)
+          .map((a) => `${a.assignment_id} [${a.department_name}]: ${a.title}`)
+          .join("; ")}`
+      );
+    }
+    if (pendingEscs.length > 0) {
+      lines.push(
+        `- Quyết định chờ Chủ tịch duyệt (${pendingEscs.length} mục): ${pendingEscs
+          .slice(0, 4)
+          .map((e: any) => `${e.id || e.escalation_id}: ${e.title}`)
+          .join("; ")}`
+      );
+    } else {
+      lines.push(`- Quyết định chờ Chủ tịch duyệt: 0 mục tồn đọng (đã thông suốt).`);
+    }
+    if (latestWd.length > 0) {
+      lines.push(
+        `- Watchdog Báo cáo Ads hàng ngày (07:30 · 12:00 · 20:00): ${latestWd
+          .map((r: any) => `Khung ${r.slot_time} (${r.date}) [${r.status}]`)
+          .join(" | ")}`
+      );
+    }
+    if (sc) {
+      const delayedPos = (sc.production_orders || []).filter((p: any) => p.issue_flag);
+      const lowFabrics = (sc.fabrics || []).filter((f: any) => Number(f.stock_qty) <= Number(f.min_threshold));
+      const warnSkus = (sc.warehouse_skus || []).filter((s: any) => s.status && s.status !== "OK" && s.status !== "SYNCED");
+      const stuckVtp = (sc.shipments_vtp || []).filter((v: any) => /hoàn|chậm|trả|lỗi|cảnh báo/i.test(`${v.vtp_status} ${v.vtp_note}`));
+      lines.push(
+        `- Chuỗi cung ứng Thời Trang Minh Châu: ${(sc.partners || []).length} xưởng SX (${delayedPos.length} lệnh SX có cảnh báo${delayedPos[0] ? `: ${delayedPos[0].po_id} - ${delayedPos[0].issue_flag}` : ""}), ${lowFabrics.length} mã vải chạm ngưỡng nhập (${lowFabrics.slice(0, 2).map((f: any) => f.name).join(", ") || "đủ"}), ${warnSkus.length} SKU lệch tồn đa kênh, ${stuckVtp.length} vận đơn VTP cần cứu hoàn.`
+      );
+    }
+    if (rt && Array.isArray(rt.events)) {
+      const openRt = rt.events.filter((e: any) => e.status !== "RESOLVED" && e.status !== "APPROVED");
+      lines.push(`- Realtime 5 kênh (FB/Pancake/Shopee/TikTok/VTP): ${rt.events.length} sự kiện (${openRt.length} đang xử lý/chờ duyệt).`);
+    }
+
+    return {
+      summaryText: lines.join("\n"),
+      stats: {
+        kpiAvg,
+        workingCount,
+        totalAgents: agents.length,
+        deptCount: (cfg.departments_registry || []).length,
+        activeReqsCount: activeReqs.length,
+        totalAsgs: board.ceo_assignments.length,
+        completedAsgs: completedAsgs.length,
+        blockedAsgsCount: blockedAsgs.length,
+        pendingEscsCount: pendingEscs.length,
+        pendingEscsTop: pendingEscs.slice(0, 3).map((e: any) => `${e.id || e.escalation_id}: ${e.title}`),
+        latestWd,
+        hasSupplyChain: Boolean(sc),
+      },
+    };
+  }
+
+  // DEPARTMENT-SPECIFIC LIVE BRIEF (Chủ tịch đi vi hành vào phòng ban!)
+  const deptCfg = (cfg.departments_registry || []).find((d: any) => d.id === norm);
+  const deptDisplayName = deptCfg?.name || norm;
+  const deptKpiObj = deptCfg?.path
+    ? readJsonSafe<any>(path.join(root, deptCfg.path, "KPI", "kpi.json"), { kpis: [] })
+    : { kpis: [] };
+  const deptTasks = getDepartmentTasks(norm);
+  const deptAgents = agents.filter((a) => a.department_id === norm);
+  const deptWorking = deptAgents.filter((a) => (a.work_status || "WORKING") === "WORKING").length;
+  const tasksList = deptTasks.tasks || [];
+  const doneTasks = tasksList.filter((t) => t.status === "COMPLETED" || t.status === "DIRECTOR_RESOLVED");
+  const runningTasks = tasksList.filter((t) => t.status === "IN_PROGRESS" || t.status === "TODO");
+  const issueTasks = tasksList.filter((t) => t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE" || t.status === "DELAYED");
+  const deptKpis = Array.isArray(deptKpiObj?.kpis) ? deptKpiObj.kpis : [];
+  const deptKpiAvg =
+    deptKpis.length > 0
+      ? Math.round(deptKpis.reduce((acc: number, k: any) => acc + Number(k.progress_pct || 0), 0) / deptKpis.length)
+      : kpiAvg;
+
+  lines.push(`TÌNH HÌNH LIVE ${deptDisplayName} — ${nowStr()}:`);
+  lines.push(`- Nhân sự của phòng (${deptWorking}/${deptAgents.length} đang làm): ${deptAgents.map((a) => `${a.display_name} (${a.employee_code}, ${a.job_title})`).join("; ")}`);
+  lines.push(`- KPI phòng trung bình: ${deptKpiAvg}% | Nhiệm vụ: ${tasksList.length} tổng (${doneTasks.length} hoàn thành, ${runningTasks.length} đang làm, ${issueTasks.length} vướng/lỗi).`);
+
+  if (runningTasks.length > 0) {
+    lines.push(
+      `- Việc đang chạy: ${runningTasks
+        .slice(0, 4)
+        .map((t) => `${t.task_id} "${t.title}" (${t.agent_display_name}, ${t.progress_pct}%)`)
+        .join("; ")}`
+    );
+  }
+  if (issueTasks.length > 0) {
+    lines.push(
+      `- Vướng mắc/Sự cố cần xử lý: ${issueTasks
+        .slice(0, 3)
+        .map((t) => `${t.task_id} "${t.title}" — ${t.issue_reason || t.status}`)
+        .join("; ")}`
+    );
+  }
+  if (doneTasks.length > 0) {
+    lines.push(
+      `- Thành phẩm vừa hoàn thành: ${doneTasks
+        .slice(-3)
+        .map((t) => `${t.task_id} "${t.title}"${t.output_artifact_path ? ` (${path.basename(t.output_artifact_path)})` : ""}`)
+        .join("; ")}`
+    );
+  }
+
+  // Add department-scoped operational details (NO cross-department bloat!)
+  if (norm === "orch-marketing" && latestWd.length > 0) {
+    lines.push(
+      `- Watchdog Ads hôm nay: ${latestWd.map((r: any) => `${r.slot_time} [${r.status}] (${r.agent_name})`).join(" | ")}`
+    );
+  }
+  if (norm === "orch-nhap-khau" && sc?.fabrics) {
+    lines.push(
+      `- Kho vải đầu vào (${sc.fabrics.length} mã): ${sc.fabrics
+        .slice(0, 4)
+        .map((f: any) => `${f.name} (tồn ${f.stock_qty}/${f.min_threshold} ${f.unit}, ${f.qc_status})`)
+        .join("; ")}`
+    );
+  }
+  if (norm === "orch-san-xuat" && sc?.production_orders) {
+    lines.push(
+      `- Lệnh SX tại ${(sc.partners || []).length} xưởng: ${sc.production_orders
+        .slice(0, 4)
+        .map((po: any) => `${po.po_id} [${po.partner_name}] ${po.design_code} (${po.completed_qty}/${po.total_qty} sp, ${po.stage}${po.issue_flag ? ` - CẢNH BÁO: ${po.issue_flag}` : ""})`)
+        .join("; ")}`
+    );
+  }
+  if ((norm === "orch-kho-dong-don" || norm === "orch-kinh-doanh-online") && sc) {
+    const skuText = (sc.warehouse_skus || [])
+      .slice(0, 4)
+      .map((s: any) => `${s.sku} (kho ${s.physical_stock}, Shopee ${s.shopee_stock}, TikTok ${s.tiktok_stock}, ${s.status})`)
+      .join("; ");
+    const vtpText = (sc.shipments_vtp || [])
+      .slice(0, 3)
+      .map((v: any) => `${v.tracking_code} (${v.vtp_status}: ${v.vtp_note})`)
+      .join("; ");
+    if (skuText) lines.push(`- Tồn kho SKU đa kênh: ${skuText}`);
+    if (vtpText) lines.push(`- Vận đơn VTP chú ý: ${vtpText}`);
+  }
+
+  return {
+    summaryText: lines.join("\n"),
+    stats: {
+      deptName: deptDisplayName,
+      deptKpiAvg,
+      deptWorking,
+      deptAgentsCount: deptAgents.length,
+      totalTasks: tasksList.length,
+      doneCount: doneTasks.length,
+      runningCount: runningTasks.length,
+      issueCount: issueTasks.length,
+      runningTop: runningTasks.slice(0, 3).map((t) => `${t.task_id}: ${t.title} (${t.agent_display_name}, ${t.progress_pct}%)`),
+      issueTop: issueTasks.slice(0, 3).map((t) => `${t.task_id}: ${t.title} (${t.issue_reason || t.status})`),
+      doneTop: doneTasks.slice(-2).map((t) => `${t.task_id}: ${t.title}`),
+    },
+  };
+}
+
+/**
+ * Detect whether the Chairman's message is a greeting, check-in, status question, or discussion
+ * (NOT an explicit multi-department work-order dispatch!).
+ */
+function isConversationalOrInquiry(text: string, hasAttachments: boolean): boolean {
+  if (hasAttachments) return false;
+  const t = (text || "").trim().toLowerCase();
+  if (!t) return true;
+  // Pure greetings / short check-ins
+  if (/^(chào|chao|hi|hello|alo|hey|em ơi|em oi|có đó không|co do khong|good morning|chào buổi|chao buoi)/i.test(t) && t.length < 70) {
+    if (!/(giao việc|giao viec|triển khai|trien khai|phân công|phan cong|tạo lệnh|tao lenh|lập báo cáo|lap bao cao|chạy ads|chay ads|ra mẫu|ra mau)/i.test(t)) {
+      return true;
+    }
+  }
+  // Status / inspection questions ("đi vi hành")
+  const isQuestion = /(\?|tình hình|tinh hinh|thế nào|the nao|sao rồi|sao roi|đang làm gì|dang lam gi|có gì mới|co gi moi|có vấn đề gì|co van de gi|báo cáo nhanh|bao cao nhanh|cho anh biết|cho anh biet|em đánh giá|em danh gia|theo em|nhận xét|nhan xet|mấy giờ|bao nhiêu|bao nhieu|ổn không|on khong)/i.test(t);
+  const hasExplicitActionOrder = /(giao ngay|triển khai ngay|phân rã|phan ra|tạo nhiệm vụ|tao nhiem vu|phát lệnh|phat lenh|lập kế hoạch|lap ke hoach|xuất báo cáo|xuat bao cao|chạy ngay|chay ngay|mở chrome|mo chrome|chụp màn hình|chup man hinh|ra mẫu|ra mau|nhập vải|nhap vai|cắt lỗ ngay|cat lo ngay)/i.test(t);
+  if (isQuestion && !hasExplicitActionOrder) return true;
+  return false;
+}
+
 function getChatHistoryPath(scope = "chu-tich"): string {
   const norm = normalizeChatScope(scope);
   if (norm === "chu-tich") {
@@ -143,18 +447,12 @@ function getChatHistoryPath(scope = "chu-tich"): string {
   return path.join(dir, `${slug}.json`);
 }
 
-/**
- * Legacy fallback directory for previously uploaded chat attachments.
- */
 export function getChatUploadsDir(): string {
   const dir = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "CEO_CHAT_UPLOADS");
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-/**
- * Cloud-ready structured chat upload directory inside BUSINESS DATA/IN/<scope>/tu-khung-chat/
- */
 export function getScopedChatUploadDir(scope = "chu-tich"): {
   absDir: string;
   explorerFolder: string;
@@ -172,8 +470,9 @@ export function getScopedChatUploadDir(scope = "chu-tich"): {
 export function getCeoChatHistory(scope = "chu-tich"): CeoChatStore {
   const norm = normalizeChatScope(scope);
   const cfg = getCompanyConfig();
+  const speaker = resolveExecutiveSpeaker(norm);
   const store = readJsonSafe<CeoChatStore>(getChatHistoryPath(norm), {
-    schema_version: "2.0.0",
+    schema_version: "2.1.0",
     scope: norm,
     updated_at: nowStr(),
     messages: [],
@@ -182,28 +481,30 @@ export function getCeoChatHistory(scope = "chu-tich"): CeoChatStore {
     const companyName = cfg.company_name || "Tập đoàn";
     const deptCount = (cfg.departments_registry || []).length;
     const isGlobal = norm === "chu-tich";
-    const deptObj = !isGlobal ? (cfg.departments_registry || []).find((d: any) => d.id === norm) : null;
     const folderSlug = getScopeFolderSlug(norm);
 
     const welcomeContent = isGlobal
-      ? `Chào Chủ tịch! Tôi là **Tổng Giám Đốc (CEO AI)** của **${companyName}** (${deptCount} phòng ban sẵn sàng nhận lệnh).\n\n` +
-        `Chủ tịch có thể nhắn chỉ đạo, dán ảnh (\`Ctrl+V\`) hoặc đính kèm file ngay tại đây. Ảnh & tệp tải lên sẽ tự động lưu khoa học vào \`BUSINESS DATA/IN/chu-tich/tu-khung-chat/\` và tôi sẽ **phân rã đúng phòng ban**, chỉ nạp ngữ cảnh đúng phạm vi để **chống đốt token**!`
-      : `Chào Chủ tịch / CEO! Tôi là **Giám đốc điều phối ${deptObj?.name || norm}**.\n\n` +
-        `Mọi hình ảnh, tài liệu đính kèm trong khung chat này được lưu tự động vào kho riêng \`BUSINESS DATA/IN/${folderSlug}/tu-khung-chat/\` và kết quả xuất ra \`BUSINESS DATA/OUT/${folderSlug}/\`. ` +
-        `Tôi sẽ chỉ đọc đúng dữ liệu trong phạm vi phòng (tiết kiệm tối đa token) và giao thẳng cho nhân sự AI trong phòng thực thi ngay!`;
+      ? `**${speaker.chat_prefix}:** Dạ em chào Chủ tịch ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** của **${companyName}**.\n\n` +
+        `Thưa Chủ tịch, em đang điều phối **${deptCount} phòng ban** và nắm sát toàn bộ số liệu KPI, Ads, đơn hàng & xưởng SX hôm nay. Chủ tịch có thể trao đổi tình hình công ty, bàn chiến lược trực tiếp với em hoặc bấm **+** gửi ảnh/tệp (lưu tại \`BUSINESS DATA/IN/chu-tich/tu-khung-chat/\`) để em phân rã giao xuống các phòng chạy ngay ạ!`
+      : `**${speaker.chat_prefix}:** Dạ em chào Chủ tịch ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** phụ trách **${speaker.department_name}** (${speaker.team_size} nhân sự).\n\n` +
+        `Thưa Chủ tịch, Chủ tịch cần em báo cáo tình hình công việc của phòng hay chỉ đạo gấp đầu việc nào cứ nhắn em ạ (ảnh/tệp bấm **+** sẽ tự lưu vào kho riêng \`BUSINESS DATA/IN/${folderSlug}/tu-khung-chat/\` để tiết kiệm token ạ).`;
 
     return {
-      schema_version: "2.0.0",
+      schema_version: "2.1.0",
       scope: norm,
       updated_at: nowStr(),
       messages: [
         {
           id: isGlobal ? "CEO-WELCOME-001" : `DEPT-WELCOME-${folderSlug}`,
           role: "ceo",
+          speaker_label: speaker.speaker_label,
+          speaker_name: speaker.display_name,
+          speaker_title: speaker.job_title,
+          speaker_code: speaker.employee_code,
           content: welcomeContent,
           created_at: nowStr(),
           attachments: [],
-          ceo_brain_used: isGlobal ? "CEO Hub Ready" : `Giám đốc ${deptObj?.code || "Phòng"} Ready`,
+          ceo_brain_used: `${speaker.short_title} Sẵn sàng`,
           dispatch_result: null,
         },
       ],
@@ -225,7 +526,7 @@ function saveCeoChatHistory(store: CeoChatStore, scope = "chu-tich"): void {
 export function clearCeoChatHistory(scope = "chu-tich"): CeoChatStore {
   const norm = normalizeChatScope(scope);
   const empty: CeoChatStore = {
-    schema_version: "2.0.0",
+    schema_version: "2.1.0",
     scope: norm,
     updated_at: nowStr(),
     messages: [],
@@ -234,9 +535,6 @@ export function clearCeoChatHistory(scope = "chu-tich"): CeoChatStore {
   return getCeoChatHistory(norm);
 }
 
-/**
- * Save uploaded chat images/files directly into structured BUSINESS DATA/IN/<scope>/tu-khung-chat/
- */
 export async function saveUploadedChatFiles(files: File[], scope = "chu-tich"): Promise<CeoChatAttachment[]> {
   const { absDir, explorerFolder } = getScopedChatUploadDir(scope);
   const root = getGroupRoot();
@@ -249,8 +547,7 @@ export async function saveUploadedChatFiles(files: File[], scope = "chu-tich"): 
     if (BLOCKED_EXTS.has(ext)) {
       throw new Error(`Không cho phép đính kèm tệp thực thi '${ext}'.`);
     }
-    const maxBytes = 20 * 1024 * 1024;
-    if (file.size > maxBytes) {
+    if (file.size > 20 * 1024 * 1024) {
       throw new Error(`Tệp '${origName}' vượt quá giới hạn 20MB.`);
     }
 
@@ -297,174 +594,174 @@ export async function saveUploadedChatFiles(files: File[], scope = "chu-tich"): 
   return saved;
 }
 
-function heuristicDecomposePlan(
+/**
+ * Data-Grounded Executive Conversational & Dispatch Fallback (ZERO robotic templates! Always uses REAL name, title, polite Vietnamese & REAL live stats).
+ */
+function buildSmartGroundedFallbackPlan(
   userText: string,
   attachments: CeoChatAttachment[],
   departments: Array<{ id: string; code: string; name: string; mission?: string }>,
-  scope = "chu-tich"
+  mode: "DISPATCH" | "CHAT_ONLY",
+  scope: string,
+  speaker: ExecutiveSpeakerInfo,
+  liveBrief: { summaryText: string; stats: Record<string, any> }
 ): CeoDecomposedPlan {
   const normScope = normalizeChatScope(scope);
   const lower = `${userText} ${attachments.map((a) => a.filename).join(" ")}`.toLowerCase();
   const hasImage = attachments.some((a) => a.is_image);
+  const isChatOrInquiry = mode === "CHAT_ONLY" || isConversationalOrInquiry(userText, attachments.length > 0);
+
+  // 1. RESPECTFUL LIVE CONVERSATIONAL REPLY (No bogus task decomposition!)
+  if (isChatOrInquiry) {
+    const s = liveBrief.stats;
+    if (normScope === "chu-tich") {
+      const greetingOnly = /^(chào|chao|hi|hello|alo|hey|em ơi|em oi)/i.test(userText.trim()) && userText.trim().length < 40;
+      const bodyLines = greetingOnly
+        ? [
+            `**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch Tony Phạm ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** ạ.`,
+            ``,
+            `Thưa Chủ tịch, em xin báo cáo nhanh tình hình Tập đoàn ngay lúc này:`,
+            `- **KPI Tập đoàn:** đạt **${s.kpiAvg}%**, hiện có **${s.workingCount}/${s.totalAgents}** nhân sự AI đang làm việc trên **${s.deptCount} phòng ban**.`,
+            `- **Tiến độ công việc:** đang triển khai **${s.activeReqsCount}** yêu cầu Chủ tịch · **${s.completedAsgs}/${s.totalAsgs}** đầu việc phòng đã xong${s.blockedAsgsCount > 0 ? ` (**${s.blockedAsgsCount}** việc đang vướng/chậm)` : ""}.`,
+            `- **Hồ sơ chờ Chủ tịch duyệt:** ${s.pendingEscsCount > 0 ? `còn **${s.pendingEscsCount} mục** (${(s.pendingEscsTop || []).join("; ")})` : "**0 mục tồn đọng** (đã duyệt thông suốt)"}.`,
+            ``,
+            `Dạ hôm nay Chủ tịch muốn em kiểm tra sâu mảng nào (Ads, doanh thu, xưởng SX, đơn hoàn VTP, hay chỉ đạo riêng phòng nào) để em báo cáo chi tiết và triển khai ngay ạ?`,
+          ]
+        : [
+            `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**, em xin báo cáo trực tiếp theo câu hỏi của Chủ tịch ạ:`,
+            ``,
+            liveBrief.summaryText,
+            ``,
+            `Thưa Chủ tịch, với tình hình trên Chủ tịch muốn em ưu tiên xử lý điểm nào trước hoặc chuyển sang chế độ **CEO phân rã & giao phòng** để em phát lệnh xuống các Giám đốc phòng triển khai ngay ạ?`,
+          ];
+
+      return {
+        reply_markdown: bodyLines.join("\n"),
+        should_dispatch: false,
+        request_title: "",
+        priority: "MEDIUM",
+        deadline: defaultDeadlineStr(2),
+        departments: [],
+        brain_used: `${speaker.short_title} Live Grounded Brief`,
+      };
+    }
+
+    // Department Director ("Chủ tịch đi vi hành vào phòng!")
+    const deptLines = [
+      `**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch ạ! Em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}** phụ trách **${speaker.department_name}** ạ.`,
+      ``,
+      `Thưa Chủ tịch, em xin báo cáo nhanh tình hình công việc của phòng ngay lúc này:`,
+      `- **Nhân sự & KPI phòng:** **${s.deptWorking}/${s.deptAgentsCount}** nhân sự đang làm việc · KPI phòng hiện đạt **${s.deptKpiAvg}%**.`,
+      `- **Bảng việc phòng:** tổng **${s.totalTasks}** việc (**${s.doneCount}** đã xong, **${s.runningCount}** đang chạy${s.issueCount > 0 ? `, **${s.issueCount}** đang vướng/lỗi` : ", **0** lỗi tồn đọng"}).`,
+      ...(s.runningTop?.length ? [`- **Đầu việc đang chạy:** ${s.runningTop.join("; ")}.`] : []),
+      ...(s.issueTop?.length ? [`- **Điểm nghẽn cần lưu ý:** ${s.issueTop.join("; ")}.`] : []),
+      ...(s.doneTop?.length ? [`- **Thành phẩm mới xong:** ${s.doneTop.join("; ")}.`] : []),
+      ``,
+      `Dạ thưa Chủ tịch, Chủ tịch cần phòng em điều chỉnh ưu tiên hay triển khai thêm đầu việc nào cứ chỉ đạo để em cho anh em chạy ngay ạ!`,
+    ];
+
+    return {
+      reply_markdown: deptLines.join("\n"),
+      should_dispatch: false,
+      request_title: "",
+      priority: "MEDIUM",
+      deadline: defaultDeadlineStr(2),
+      departments: [],
+      brain_used: `${speaker.short_title} Live Dept Brief`,
+    };
+  }
+
+  // 2. EXPLICIT WORK-ORDER DISPATCH MODE
   const shortGoal =
     userText.trim().replace(/\s+/g, " ").slice(0, 90) ||
     (hasImage ? "Triển khai theo ảnh đính kèm của Chủ tịch" : "Triển khai chỉ đạo Chủ tịch");
-
   const urgent = /(khẩn|khan|gấp|gap|ngay lập tức|ngay bay gio|hôm nay|hom nay|urgent|cắt lỗ ngay|cháy hàng)/i.test(lower);
   const priority: "URGENT" | "HIGH" | "MEDIUM" = urgent ? "URGENT" : "HIGH";
   const deadline = urgent ? defaultDeadlineStr(0) : defaultDeadlineStr(2);
 
-  // DEPARTMENT-SCOPED CHAT: dispatch directly & exclusively into THIS department!
   if (normScope !== "chu-tich") {
     const targetDept = departments.find((d) => d.id === normScope);
     const deptName = targetDept?.name || normScope;
     const deptSlug = getScopeFolderSlug(normScope);
     const attachNote =
       attachments.length > 0
-        ? `\n\n📎 **Đã lưu ${attachments.length} tệp vào \`BUSINESS DATA/IN/${deptSlug}/tu-khung-chat/\`:** ${attachments.map((a) => `\`${a.filename}\``).join(", ")}.`
+        ? `\n\n📎 Em đã lưu **${attachments.length} tệp đính kèm** vào \`BUSINESS DATA/IN/${deptSlug}/tu-khung-chat/\`: ${attachments.map((a) => `\`${a.filename}\``).join(", ")}.`
         : "";
     const instruction =
-      `Trưởng phòng ${deptName} tiếp nhận trực tiếp chỉ đạo: "${shortGoal}". ` +
-      `Chỉ đọc dữ liệu trong kho phòng BUSINESS DATA/IN/${deptSlug}/ và nguồn Data Sync được cấp quyền (tiết kiệm token), xuất thành phẩm vào BUSINESS DATA/OUT/${deptSlug}/.`;
+      `${speaker.speaker_label} tiếp nhận trực tiếp chỉ đạo Chủ tịch: "${shortGoal}". ` +
+      `Đọc đúng kho BUSINESS DATA/IN/${deptSlug}/ & nguồn Sync được phân quyền, xuất báo cáo vào BUSINESS DATA/OUT/${deptSlug}/.`;
 
     return {
       reply_markdown:
-        `Thưa Chủ tịch, **${deptName}** đã tiếp nhận trực tiếp chỉ đạo: **“${shortGoal}”**.${attachNote}\n\n` +
-        `- **Phạm vi dữ liệu AI:** Chỉ đọc kho \`IN/${deptSlug}/\` + Data Sync được phân quyền (không đọc dữ liệu phòng khác, chống đốt token).\n` +
-        `- **Triển khai ngay:** Đã tạo đầu việc chuyên trách và kích hoạt nhân sự AI của **${deptName}** thực thi ngay, xuất báo cáo vào \`OUT/${deptSlug}/\`.`,
+        `**${speaker.chat_prefix}:** Dạ vâng thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**, em đã tiếp nhận đầy đủ chỉ đạo: **“${shortGoal}”** ạ!${attachNote}\n\n` +
+        `Em đã lập đầu việc giao thẳng cho nhân sự chuyên trách trong **${deptName}** chạy ngay (chỉ đọc kho phòng để tiết kiệm token) và sẽ trình báo cáo lên Chủ tịch sớm nhất tại \`BUSINESS DATA/OUT/${deptSlug}/\` ạ.`,
+      should_dispatch: true,
       request_title: `[${targetDept?.code || "PHÒNG"}] ${shortGoal}`,
       priority,
       deadline,
       departments: [
         {
           department_id: normScope,
-          title: `[Chỉ đạo trực tiếp ➔ ${targetDept?.code || deptName}] ${shortGoal}`,
+          title: `[${speaker.short_title} ➔ ${targetDept?.code || deptName}] ${shortGoal}`,
           instructions: instruction,
         },
       ],
-      brain_used: `Giám đốc ${targetDept?.code || "Phòng"} Smart Router`,
+      brain_used: `${speaker.short_title} Smart Dispatch`,
     };
   }
 
-  // GLOBAL CHAIRMAN -> CEO DECOMPOSITION
-  const operableDepts = departments.filter(
-    (d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo"
-  );
+  // Global CEO multi-department decomposition
+  const operableDepts = departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo");
   const deptIdsSet = new Set(operableDepts.map((d) => d.id));
   const picked: Array<{ department_id: string; title: string; instructions: string }> = [];
   const addDept = (id: string, title: string, instructions: string) => {
-    if (!deptIdsSet.has(id)) return;
-    if (picked.some((p) => p.department_id === id)) return;
+    if (!deptIdsSet.has(id) || picked.some((p) => p.department_id === id)) return;
     picked.push({ department_id: id, title, instructions });
   };
 
-  if (/(ads|quảng cáo|quang cao|facebook|meta|roas|cpm|cpa|marketing|thương hiệu|thuong hieu|content|video|creative|campaign|ngân sách|ngan sach|livestream|lookalike)/i.test(lower)) {
-    addDept(
-      "orch-marketing",
-      `[CEO ➔ Marketing] ${shortGoal}`,
-      `Phân tích dữ liệu Ads/Marketing thực tế từ IN/phong-marketing & Sync (Meta Ads, Facebook, GA4), đề xuất tối ưu & cắt lỗ/scale ngay.`
-    );
+  if (/(ads|quảng cáo|quang cao|facebook|meta|roas|cpm|cpa|marketing|thương hiệu|thuong hieu|content|video|creative|campaign|ngân sách|ngan sach|livestream)/i.test(lower)) {
+    addDept("orch-marketing", `[CEO ➔ Marketing] ${shortGoal}`, `Phân tích dữ liệu Ads/Marketing thực tế từ IN/phong-marketing & Sync (Meta Ads, Facebook, GA4), đề xuất tối ưu & cắt lỗ/scale ngay.`);
   }
   if (/(vải|vai|phụ kiện|phu kien|nhập khẩu|nhap khau|ncc|nguyên phụ liệu|kho vải|đặt vải|dat vai|cúc|khóa|ren|tweed)/i.test(lower)) {
-    addDept(
-      "orch-nhap-khau",
-      `[CEO ➔ Nhập khẩu] ${shortGoal}`,
-      `Kiểm tra tồn kho vải & phụ kiện trong IN/phong-nhap-khau, đối chiếu BOM, báo giá NCC và lên kế hoạch nhập bổ sung.`
-    );
+    addDept("orch-nhap-khau", `[CEO ➔ Nhập khẩu] ${shortGoal}`, `Kiểm tra tồn kho vải & phụ kiện trong IN/phong-nhap-khau, đối chiếu BOM, báo giá NCC và lên kế hoạch nhập bổ sung.`);
   }
   if (/(thiết kế|thiet ke|ra rập|ra rap|may mẫu|may mau|mẫu mới|mau moi|techpack|bộ sưu tập|bst|form|size|kiểu dáng|kieu dang)/i.test(lower) || (hasImage && /(mẫu|mau|váy|vay|đầm|dam|áo|ao|set|vest|blazer|ảnh|anh)/i.test(lower))) {
-    addDept(
-      "orch-thiet-ke",
-      `[CEO ➔ Thiết kế] ${shortGoal}`,
-      `Phân tích ảnh mẫu từ IN/chu-tich/tu-khung-chat, lên bản thiết kế chi tiết, thông số ra rập, định mức BOM và kế hoạch may mẫu.`
-    );
+    addDept("orch-thiet-ke", `[CEO ➔ Thiết kế] ${shortGoal}`, `Phân tích ảnh mẫu từ IN/chu-tich/tu-khung-chat, lên bản thiết kế chi tiết, thông số ra rập, định mức BOM và kế hoạch may mẫu.`);
   }
   if (/(xưởng|xuong|sản xuất|san xuat|gia công|gia cong|lệnh sx|lenh sx|tái sx|tai sx|cắt|may|đối tác|doi tac|qlsx|chậm giao)/i.test(lower)) {
-    addDept(
-      "orch-san-xuat",
-      `[CEO ➔ QLSX] ${shortGoal}`,
-      `Phân bổ năng lực 6 xưởng đối tác SX, kiểm tra tiến độ cắt/may/QC và phát lệnh sản xuất lên Cổng Đối Tác SX.`
-    );
+    addDept("orch-san-xuat", `[CEO ➔ QLSX] ${shortGoal}`, `Phân bổ năng lực 6 xưởng đối tác SX, kiểm tra tiến độ cắt/may/QC và phát lệnh sản xuất lên Cổng Đối Tác SX.`);
   }
   if (/(kho|đóng đơn|dong don|tồn kho|ton kho|sku|viettel post|vtp|vận đơn|van don|ship|giao hàng|giao hang|oversell)/i.test(lower)) {
-    addDept(
-      "orch-kho-dong-don",
-      `[CEO ➔ Kho & Đóng đơn] ${shortGoal}`,
-      `Kiểm tồn vật lý theo SKU/Size từ Sync (Viettel Post, Shopee, Pancake), đồng bộ tồn đa kênh tránh bán vượt.`
-    );
+    addDept("orch-kho-dong-don", `[CEO ➔ Kho & Đóng đơn] ${shortGoal}`, `Kiểm tồn vật lý theo SKU/Size từ Sync (Viettel Post, Shopee, Pancake), đồng bộ tồn đa kênh tránh bán vượt.`);
   }
-  if (/(pancake|page|inbox|chốt đơn|chot don|shopee|tiktok|hoàn|bom|cứu đơn|cuu don|sale|kinh doanh|khách hàng|khach hang|sđt|ck trước|chuyển khoản)/i.test(lower)) {
-    addDept(
-      "orch-kinh-doanh-online",
-      `[CEO ➔ KD Online] ${shortGoal}`,
-      `Triển khai trực Page/Pancake, xử lý đơn Shopee/TikTok từ Sync đa kênh, gọi chốt lead SĐT chưa mua & cứu đơn hoàn.`
-    );
-    addDept(
-      "orch-kinh-doanh",
-      `[CEO ➔ Kinh doanh] ${shortGoal}`,
-      `Triển khai kế hoạch bán hàng, tối ưu tỷ lệ chốt đơn và báo cáo doanh số chi tiết.`
-    );
+  if (/(pancake|page|inbox|chốt đơn|chot don|shopee|tiktok|hoàn|bom|cứu đơn|cuu don|sale|kinh doanh|khách hàng|khach hang|sđt|ck trước)/i.test(lower)) {
+    addDept("orch-kinh-doanh-online", `[CEO ➔ KD Online] ${shortGoal}`, `Triển khai trực Page/Pancake, xử lý đơn Shopee/TikTok từ Sync đa kênh, gọi chốt lead SĐT & cứu đơn hoàn.`);
+    addDept("orch-kinh-doanh", `[CEO ➔ Kinh doanh] ${shortGoal}`, `Triển khai kế hoạch bán hàng, tối ưu tỷ lệ chốt đơn và báo cáo doanh số chi tiết.`);
   }
   if (/(lãi|lai|lỗ|lo|doanh thu|chi phí|chi phi|tài chính|tai chinh|kế toán|ke toan|dòng tiền|dong tien|p&l|biên lợi nhuận|công nợ|cong no|giá vốn|gia von)/i.test(lower)) {
-    addDept(
-      "orch-tai-chinh",
-      `[CEO ➔ Tài chính - Kế toán] ${shortGoal}`,
-      `Tổng hợp P&L, đối soát doanh thu thực nhận, chi phí Ads/giá vốn/vận chuyển và cảnh báo biên lợi nhuận trình Chủ tịch.`
-    );
+    addDept("orch-tai-chinh", `[CEO ➔ Tài chính - Kế toán] ${shortGoal}`, `Tổng hợp P&L, đối soát doanh thu thực nhận, chi phí Ads/giá vốn/vận chuyển và cảnh báo biên lợi nhuận trình Chủ tịch.`);
   }
-  if (/(web|app|code|hệ thống|he thong|api|webhook|realtime|tool|tự động|tu dong|công nghệ|cong nghe|bot|watchdog|lỗi kỹ thuật)/i.test(lower)) {
-    addDept(
-      "orch-san-pham-cong-nghe",
-      `[CEO ➔ Sản phẩm & Công nghệ] ${shortGoal}`,
-      `Kiểm tra kỹ thuật, đồng bộ API/Webhook/Data Sync và nâng cấp công cụ theo đúng yêu cầu Chủ tịch.`
-    );
+  if (/(web|app|code|hệ thống|he thong|api|webhook|realtime|tool|tự động|tu dong|công nghệ|cong nghe|bot|watchdog|chrome|playwright|ldplayer)/i.test(lower)) {
+    addDept("orch-san-pham-cong-nghe", `[CEO ➔ Sản phẩm & Công nghệ] ${shortGoal}`, `Kiểm tra kỹ thuật, đồng bộ API/Webhook/Runtime Base và xử lý đúng yêu cầu Chủ tịch.`);
   }
   if (/(nhân sự|nhan su|tuyển|tuyen|bổ nhiệm|bo nhiem|agent mới|agent moi|điều chuyển|kpi nhân viên|hr)/i.test(lower)) {
-    addDept(
-      "orch-nhan-su",
-      `[CEO ➔ Nhân sự] ${shortGoal}`,
-      `Rà soát sổ bộ nhân sự AI, hiệu suất làm việc (Action) và đề xuất bổ sung/điều phối nhân sự phù hợp.`
-    );
+    addDept("orch-nhan-su", `[CEO ➔ Nhân sự] ${shortGoal}`, `Rà soát sổ bộ nhân sự AI, hiệu suất làm việc (Action) và đề xuất bổ sung/điều phối nhân sự phù hợp.`);
   }
   if (/(kiểm toán|kiem toan|giám sát|giam sat|rủi ro|rui ro|sai phạm|tuân thủ|luật cứng)/i.test(lower)) {
-    addDept(
-      "orch-ban-giam-sat",
-      `[CEO ➔ Ban Giám sát] ${shortGoal}`,
-      `Kiểm toán độc lập dữ liệu, đối chiếu tuân thủ quy trình và báo cáo thẳng Chủ tịch.`
-    );
+    addDept("orch-ban-giam-sat", `[CEO ➔ Ban Giám sát] ${shortGoal}`, `Kiểm toán độc lập dữ liệu, đối chiếu tuân thủ quy trình và báo cáo thẳng Chủ tịch.`);
   }
 
   if (picked.length === 0) {
     if (hasImage && deptIdsSet.has("orch-thiet-ke")) {
-      addDept(
-        "orch-thiet-ke",
-        `[CEO ➔ Thiết kế] Phân tích hình ảnh Chủ tịch gửi & lên phương án mẫu`,
-        `Xem tệp ảnh tại BUSINESS DATA/IN/chu-tich/tu-khung-chat, đánh giá thiết kế/phom dáng/chất liệu và đề xuất triển khai.`
-      );
-      addDept(
-        "orch-marketing",
-        `[CEO ➔ Marketing] Đánh giá tiềm năng truyền thông & Ads theo hình ảnh Chủ tịch gửi`,
-        `Phân tích tệp ảnh đính kèm, đề xuất góc content/creative và dự kiến hiệu quả chạy Ads.`
-      );
+      addDept("orch-thiet-ke", `[CEO ➔ Thiết kế] Phân tích hình ảnh Chủ tịch gửi & lên phương án mẫu`, `Xem ảnh tại BUSINESS DATA/IN/chu-tich/tu-khung-chat, đánh giá thiết kế/phom dáng/chất liệu.`);
+      addDept("orch-marketing", `[CEO ➔ Marketing] Đánh giá tiềm năng truyền thông & Ads theo ảnh Chủ tịch gửi`, `Phân tích tệp ảnh đính kèm, đề xuất góc content/creative & dự kiến hiệu quả Ads.`);
     } else {
-      const defaults = ["orch-marketing", "orch-kinh-doanh-online", "orch-kinh-doanh", "orch-tai-chinh", "orch-san-pham-cong-nghe"];
-      for (const dId of defaults) {
+      for (const dId of ["orch-marketing", "orch-kinh-doanh-online", "orch-kinh-doanh", "orch-tai-chinh"]) {
         if (picked.length >= 2) break;
         const dObj = operableDepts.find((x) => x.id === dId);
         if (dObj) {
-          addDept(
-            dObj.id,
-            `[CEO ➔ ${dObj.code}] ${shortGoal}`,
-            `Triển khai phần việc thuộc chuyên môn ${dObj.name} theo chỉ đạo của Chủ tịch và xuất báo cáo vào OUT/${getDepartmentDataSlug(dObj)}/.`
-          );
+          addDept(dObj.id, `[CEO ➔ ${dObj.code}] ${shortGoal}`, `Triển khai phần việc thuộc chuyên môn ${dObj.name} theo chỉ đạo Chủ tịch và nộp báo cáo vào OUT/${getDepartmentDataSlug(dObj)}/.`);
         }
-      }
-      if (picked.length === 0 && operableDepts[0]) {
-        addDept(
-          operableDepts[0].id,
-          `[CEO ➔ ${operableDepts[0].code}] ${shortGoal}`,
-          `Triển khai theo chỉ đạo Chủ tịch và báo cáo kết quả.`
-        );
       }
     }
   }
@@ -478,19 +775,20 @@ function heuristicDecomposePlan(
 
   const attachNote =
     attachments.length > 0
-      ? `\n\n📎 **Đã lưu ${attachments.length} tệp vào \`BUSINESS DATA/IN/chu-tich/tu-khung-chat/\`:** ${attachments.map((a) => `\`${a.filename}\``).join(", ")} (gắn đường dẫn trực tiếp cho phòng liên quan để tiết kiệm token).`
+      ? `\n\n📎 Em đã lưu **${attachments.length} tệp đính kèm** vào \`BUSINESS DATA/IN/chu-tich/tu-khung-chat/\`: ${attachments.map((a) => `\`${a.filename}\``).join(", ")}.`
       : "";
 
   return {
     reply_markdown:
-      `Thưa Chủ tịch, tôi đã tiếp nhận chỉ đạo: **“${shortGoal}”**.${attachNote}\n\n` +
-      `Tôi đã phân rã yêu cầu này thành **${picked.length} đầu việc chuyên trách** và đẩy xuống đúng các phòng ban:\n${deptBullets}\n\n` +
-      `Các Agent phụ trách đã được kích hoạt chạy nền (chỉ đọc kho đúng phạm vi, chống đốt token) và sẽ nộp báo cáo vào \`BUSINESS DATA/OUT/<phong>/\`.`,
+      `**${speaker.chat_prefix}:** Dạ vâng thưa Chủ tịch, em là **${speaker.display_name} (${speaker.employee_code}) — ${speaker.job_title}**, em đã tiếp nhận chỉ đạo: **“${shortGoal}”** ạ!${attachNote}\n\n` +
+      `Em đã phân rã thành **${picked.length} đầu việc chuyên trách** và điều phối xuống các phòng ban sau:\n${deptBullets}\n\n` +
+      `Các nhân sự AI phụ trách đã được kích hoạt chạy nền (đúng phân vùng chống đốt token) và sẽ báo cáo kết quả lên để em duyệt trước khi trình Chủ tịch ạ.`,
+    should_dispatch: true,
     request_title: shortGoal,
     priority,
     deadline,
     departments: picked,
-    brain_used: "CEO Smart Router (Scoped Token-Saver)",
+    brain_used: `${speaker.short_title} Smart Router`,
   };
 }
 
@@ -513,68 +811,159 @@ function readEnvLocalKey(key: string): string {
   return "";
 }
 
-async function tryGeminiMultimodalCeoPlan(
+function buildExecutiveSystemPrompt(params: {
+  speaker: ExecutiveSpeakerInfo;
+  companyName: string;
+  liveBriefText: string;
+  scopedContextText: string;
+  recentHistoryText: string;
+  departments: Array<{ id: string; code: string; name: string }>;
+  mode: "DISPATCH" | "CHAT_ONLY";
+  scope: string;
+}): string {
+  const { speaker, companyName, liveBriefText, scopedContextText, recentHistoryText, departments, mode, scope } = params;
+  const isGlobal = scope === "chu-tich";
+  const operable = isGlobal
+    ? departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo")
+    : departments.filter((d) => d.id === scope);
+  const deptListText = operable.map((d) => `- ${d.id} (${d.code}): ${d.name}`).join("\n");
+
+  return [
+    `BẠN LÀ NHÂN SỰ ĐIỀU HÀNH THẬT CỦA DOANH NGHIỆP:`,
+    `- Họ tên & Mã NV: ${speaker.display_name} (${speaker.employee_code})`,
+    `- Chức vụ: ${speaker.job_title} — ${isGlobal ? companyName : `${speaker.department_name} (${companyName})`}`,
+    `- Người đang nói chuyện với bạn: Chủ tịch Tony Phạm (Chủ tịch HĐQT — người đứng đầu Tập đoàn).`,
+    ``,
+    `PHONG CÁCH XƯNG HÔ & GIAO TIẾP BẮT BUỘC (KHÔNG ĐƯỢC VI PHẠM):`,
+    `1. Bắt đầu câu trả lời bằng tiền tố chính xác: **${speaker.chat_prefix}:** (ví dụ: "**${speaker.chat_prefix}:** Dạ vâng, em chào Chủ tịch ạ...").`,
+    `2. Xưng hô lễ phép, tôn trọng, tự nhiên kiểu trợ lý/CEO/Giám đốc người Việt với Chủ tịch: luôn dùng "Dạ", "Vâng", "Thưa Chủ tịch", "em", "ạ". Tuyệt đối KHÔNG trả lời cộc lốc, KHÔNG dùng mẫu máy móc kiểu "tôi đã tiếp nhận chỉ đạo".`,
+    `3. Trả lời THÔNG MINH, sát thực tế: dẫn đúng số liệu thật từ BÁO CÁO TÌNH HÌNH LIVE bên dưới (KPI, tiến độ việc, điểm nghẽn, Ads, xưởng SX, tồn kho, nhân sự phòng mình...). Tuyệt đối không bịa số liệu (ERR-003).`,
+    `4. Nếu Chủ tịch chỉ chào hỏi, hỏi thăm tình hình ("đi vi hành"), hỏi ý kiến, hoặc bàn chiến lược: hãy trò chuyện, báo cáo tình hình rõ ràng & đề xuất giải pháp — đặt "should_dispatch": false và "departments": [].`,
+    mode === "CHAT_ONLY"
+      ? `5. Hiện đang ở chế độ CHỈ THẢO LUẬN (CHAT_ONLY): BẮT BUỘC đặt "should_dispatch": false và "departments": []. Chỉ trao đổi, báo cáo & tư vấn điều hành.`
+      : `5. Hiện đang ở chế độ GIAO LỆNH (DISPATCH): Nếu Chủ tịch giao nhiệm vụ cụ thể hoặc gửi ảnh/tệp yêu cầu triển khai ➔ đặt "should_dispatch": true và phân rã đúng các phòng ban hợp lệ trong danh sách. Nếu Chủ tịch chỉ chào hỏi hoặc hỏi tình hình ➔ đặt "should_dispatch": false và "departments": [].`,
+    ``,
+    `=== BÁO CÁO TÌNH HÌNH CÔNG TY / PHÒNG BAN LIVE NGAY LÚC NÀY ===`,
+    liveBriefText,
+    scopedContextText ? `\n=== TÀI LIỆU TRONG KHO PHÂN VÙNG ===\n${scopedContextText.slice(0, 1400)}` : "",
+    recentHistoryText ? `\n=== LỊCH SỬ HỘI THOẠI GẦN ĐÂY ===\n${recentHistoryText}` : "",
+    ``,
+    `Danh sách phòng ban hợp lệ để giao việc (nếu should_dispatch = true):`,
+    deptListText,
+    ``,
+    `TRẢ VỀ DUY NHẤT 1 KHỐI JSON HỢP LỆ (không bọc giải thích thừa):`,
+    `{`,
+    `  "reply_markdown": "**${speaker.chat_prefix}:** Dạ thưa Chủ tịch... (nội dung trao đổi/báo cáo tự nhiên, sắc bén, Markdown rõ ràng)",`,
+    `  "should_dispatch": false,`,
+    `  "request_title": "Tiêu đề ngắn gọn (tối đa 90 ký tự, để trống nếu should_dispatch=false)",`,
+    `  "priority": "URGENT | HIGH | MEDIUM | LOW",`,
+    `  "deadline": "${defaultDeadlineStr(2)}",`,
+    `  "departments": [`,
+    `    { "department_id": "<id hợp lệ>", "title": "Tiêu đề đầu việc", "instructions": "Yêu cầu thực thi chi tiết" }`,
+    `  ]`,
+    `}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function parseLlmJsonPlan(
+  rawText: string,
   userText: string,
-  attachments: CeoChatAttachment[],
-  departments: Array<{ id: string; code: string; name: string }>,
+  operable: Array<{ id: string; code: string; name: string }>,
   mode: "DISPATCH" | "CHAT_ONLY",
-  scope: string
-): Promise<CeoDecomposedPlan | null> {
+  speaker: ExecutiveSpeakerInfo,
+  brainUsed: string
+): CeoDecomposedPlan | null {
+  const cleanRaw = (rawText || "").trim();
+  if (!cleanRaw) return null;
+
+  const validIds = new Set(operable.map((d) => d.id));
+  const jsonMatch = cleanRaw.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      let reply = String(parsed.reply_markdown || "").trim();
+      if (reply) {
+        if (!reply.includes(speaker.display_name) && !reply.startsWith(`**${speaker.chat_prefix}`)) {
+          reply = `**${speaker.chat_prefix}:** ${reply}`;
+        }
+        const validDepts =
+          mode === "CHAT_ONLY" || parsed.should_dispatch === false
+            ? []
+            : Array.isArray(parsed.departments)
+            ? parsed.departments
+                .filter((d: any) => d && validIds.has(String(d.department_id)))
+                .map((d: any) => ({
+                  department_id: String(d.department_id),
+                  title: String(d.title || parsed.request_title || "Triển khai chỉ đạo Chủ tịch").slice(0, 120),
+                  instructions: String(d.instructions || userText).slice(0, 600),
+                }))
+            : [];
+
+        return {
+          reply_markdown: reply,
+          should_dispatch: mode === "DISPATCH" && Boolean(parsed.should_dispatch) && validDepts.length > 0,
+          request_title: String(parsed.request_title || userText.slice(0, 90) || "Chỉ đạo Chủ tịch").slice(0, 110),
+          priority: ["URGENT", "HIGH", "MEDIUM", "LOW"].includes(parsed.priority) ? parsed.priority : "HIGH",
+          deadline: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.deadline || "")) ? String(parsed.deadline) : defaultDeadlineStr(2),
+          departments: validDepts,
+          brain_used: brainUsed,
+        };
+      }
+    } catch {}
+  }
+
+  // If the LLM returned plain conversational Vietnamese text (not JSON), still honor it cleanly!
+  const plainReply = cleanRaw.replace(/^```[\s\S]*?\n|```$/g, "").trim();
+  if (plainReply.length >= 10) {
+    const prefixed = plainReply.includes(speaker.display_name) ? plainReply : `**${speaker.chat_prefix}:** ${plainReply}`;
+    return {
+      reply_markdown: prefixed,
+      should_dispatch: false,
+      request_title: "",
+      priority: "MEDIUM",
+      deadline: defaultDeadlineStr(2),
+      departments: [],
+      brain_used: brainUsed,
+    };
+  }
+  return null;
+}
+
+async function tryGeminiMultimodalExecutiveChat(params: {
+  systemPrompt: string;
+  userText: string;
+  attachments: CeoChatAttachment[];
+  operable: Array<{ id: string; code: string; name: string }>;
+  mode: "DISPATCH" | "CHAT_ONLY";
+  speaker: ExecutiveSpeakerInfo;
+}): Promise<CeoDecomposedPlan | null> {
   const apiKey = readEnvLocalKey("GEMINI_API_KEY") || readEnvLocalKey("GOOGLE_API_KEY");
   if (!apiKey) return null;
 
-  const normScope = normalizeChatScope(scope);
   const root = getGroupRoot();
-  const cfg = getCompanyConfig();
-  const scopedContext = buildScopedAiContextForDepartment(
-    normScope === "chu-tich" ? "orch-ceo" : normScope,
-    userText,
-    attachments.map((a) => a.relative_path)
-  );
+  const parts: any[] = [
+    { text: `${params.systemPrompt}\n\nTIN NHẮN MỚI CỦA CHỦ TỊCH:\n${params.userText || "(Chủ tịch vừa gửi ảnh/tệp đính kèm)"}` },
+  ];
 
-  const operable =
-    normScope === "chu-tich"
-      ? departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo")
-      : departments.filter((d) => d.id === normScope);
-
-  const deptListText = operable.map((d) => `- ${d.id} (${d.code}): ${d.name}`).join("\n");
-  const systemPrompt =
-    `Bạn là ${normScope === "chu-tich" ? "Tổng Giám Đốc (CEO AI)" : `Giám đốc điều hành ${operable[0]?.name || normScope}`} của ${cfg.legal_display_name || cfg.company_name}.\n` +
-    `Chủ tịch vừa nhắn lệnh kèm ảnh/tệp. Hãy phân tích ngắn gọn, sắc bén bằng tiếng Việt.\n` +
-    `Phạm vi dữ liệu tiết kiệm Token (${scopedContext.estimated_tokens_used}/${scopedContext.token_budget} tokens):\n${scopedContext.context_text.slice(0, 2200)}\n\n` +
-    `Danh sách phòng ban hợp lệ:\n${deptListText}\n\n` +
-    `Trả về DUY NHẤT JSON hợp lệ (không thêm markdown codefence):\n` +
-    `{\n` +
-    `  "reply_markdown": "Câu trả lời trực tiếp cho Chủ tịch (tiếng Việt, rõ ràng, có gạch đầu dòng hành động)",\n` +
-    `  "request_title": "Tiêu đề ngắn gọn (tối đa 90 ký tự)",\n` +
-    `  "priority": "URGENT | HIGH | MEDIUM | LOW",\n` +
-    `  "deadline": "YYYY-MM-DD",\n` +
-    `  "departments": [\n` +
-    `    { "department_id": "<id hợp lệ>", "title": "Tiêu đề đầu việc", "instructions": "Yêu cầu thực thi chi tiết" }\n` +
-    `  ]\n` +
-    `}\n` +
-    (mode === "CHAT_ONLY" ? `Lưu ý: mode=CHAT_ONLY nên departments để mảng rỗng [].` : `Lưu ý: mode=DISPATCH nên chọn đúng phòng ban liên quan.`);
-
-  const parts: any[] = [{ text: `${systemPrompt}\n\nCHỈ ĐẠO CỦA CHỦ TỊCH:\n${userText || "(Xem ảnh/tệp đính kèm)"}` }];
-
-  for (const att of attachments.filter((a) => a.is_image).slice(0, 4)) {
+  for (const att of params.attachments.filter((a) => a.is_image).slice(0, 4)) {
     const abs = path.join(root, att.relative_path);
     if (fs.existsSync(abs)) {
-      const b64 = fs.readFileSync(abs).toString("base64");
       parts.push({
         inline_data: {
           mime_type: att.mime_type || "image/png",
-          data: b64,
+          data: fs.readFileSync(abs).toString("base64"),
         },
       });
     }
   }
 
-  for (const att of attachments.filter((a) => !a.is_image && a.size_bytes <= 200 * 1024).slice(0, 2)) {
+  for (const att of params.attachments.filter((a) => !a.is_image && a.size_bytes <= 200 * 1024).slice(0, 2)) {
     const ext = path.extname(att.filename).toLowerCase();
     if ([".txt", ".md", ".csv", ".json"].includes(ext)) {
       try {
-        const txt = fs.readFileSync(path.join(root, att.relative_path), "utf-8").slice(0, 3500);
+        const txt = fs.readFileSync(path.join(root, att.relative_path), "utf-8").slice(0, 3000);
         parts.push({ text: `\n--- Nội dung tệp đính kèm ${att.filename} ---\n${txt}` });
       } catch {}
     }
@@ -589,7 +978,7 @@ async function tryGeminiMultimodalCeoPlan(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts }],
-          generationConfig: { temperature: 0.35, responseMimeType: "application/json" },
+          generationConfig: { temperature: 0.45, responseMimeType: "application/json" },
         }),
         signal: AbortSignal.timeout(25000),
       }
@@ -597,82 +986,123 @@ async function tryGeminiMultimodalCeoPlan(
     if (!res.ok) return null;
     const data: any = await res.json();
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-    const parsed = JSON.parse(jsonMatch[0]);
-    const validIds = new Set(operable.map((d) => d.id));
-    const validDepts = Array.isArray(parsed.departments)
-      ? parsed.departments
-          .filter((d: any) => d && validIds.has(String(d.department_id)))
-          .map((d: any) => ({
-            department_id: String(d.department_id),
-            title: String(d.title || parsed.request_title || "Triển khai chỉ đạo Chủ tịch").slice(0, 120),
-            instructions: String(d.instructions || userText).slice(0, 600),
-          }))
-      : [];
-
-    return {
-      reply_markdown: String(parsed.reply_markdown || "Đã tiếp nhận chỉ đạo của Chủ tịch."),
-      request_title: String(parsed.request_title || userText.slice(0, 90) || "Chỉ đạo Chủ tịch").slice(0, 110),
-      priority: ["URGENT", "HIGH", "MEDIUM", "LOW"].includes(parsed.priority) ? parsed.priority : "HIGH",
-      deadline: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.deadline || "")) ? String(parsed.deadline) : defaultDeadlineStr(2),
-      departments: validDepts,
-      brain_used: `google/${model} (Multimodal Scoped LIVE)`,
-    };
+    return parseLlmJsonPlan(rawText, params.userText, params.operable, params.mode, params.speaker, `google/${model} (LIVE)`);
   } catch {
     return null;
   }
 }
 
-async function tryCodexCliCeoPlan(
-  userText: string,
-  attachments: CeoChatAttachment[],
-  departments: Array<{ id: string; code: string; name: string }>,
-  mode: "DISPATCH" | "CHAT_ONLY",
-  scope: string
-): Promise<CeoDecomposedPlan | null> {
-  const normScope = normalizeChatScope(scope);
-  const operable =
-    normScope === "chu-tich"
-      ? departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo")
-      : departments.filter((d) => d.id === normScope);
-  const deptListText = operable.map((d) => `- ${d.id}: ${d.name}`).join("\n");
-  const attText = attachments.length > 0 ? `\nTệp đính kèm: ${attachments.map((a) => a.relative_path).join(", ")}` : "";
-  const prompt =
-    `Bạn là ${normScope === "chu-tich" ? "CEO AI" : `Giám đốc ${operable[0]?.name || normScope}`}. Trả về DUY NHẤT JSON: ` +
-    `{"reply_markdown":"...","request_title":"...","priority":"HIGH","deadline":"${defaultDeadlineStr(2)}","departments":[${mode === "DISPATCH" ? '{"department_id":"...","title":"...","instructions":"..."}' : ""}]}\n` +
-    `Phòng ban hợp lệ:\n${deptListText}\nChỉ đạo: ${userText}${attText}`;
+/**
+ * LIVE OAuth Codex CLI Executive Brain — Windows-safe (spawn + stdin + -o tempFile + -i image support!).
+ */
+async function tryCodexCliExecutiveChat(params: {
+  systemPrompt: string;
+  userText: string;
+  attachments: CeoChatAttachment[];
+  operable: Array<{ id: string; code: string; name: string }>;
+  mode: "DISPATCH" | "CHAT_ONLY";
+  speaker: ExecutiveSpeakerInfo;
+}): Promise<CeoDecomposedPlan | null> {
+  const root = getGroupRoot();
+  const tmpOut = path.join(os.tmpdir(), `ceo_chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
+
+  const attTextParts: string[] = [];
+  for (const att of params.attachments.filter((a) => !a.is_image && a.size_bytes <= 150 * 1024).slice(0, 2)) {
+    const ext = path.extname(att.filename).toLowerCase();
+    if ([".txt", ".md", ".csv", ".json"].includes(ext)) {
+      try {
+        attTextParts.push(`--- Tệp đính kèm ${att.filename} ---\n${fs.readFileSync(path.join(root, att.relative_path), "utf-8").slice(0, 2400)}`);
+      } catch {}
+    }
+  }
+
+  const fullStdin = [
+    params.systemPrompt,
+    attTextParts.join("\n\n"),
+    `TIN NHẮN MỚI CỦA CHỦ TỊCH:\n${params.userText || "(Chủ tịch vừa gửi ảnh/tệp đính kèm)"}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const imgArgs: string[] = [];
+  for (const att of params.attachments.filter((a) => a.is_image).slice(0, 3)) {
+    const abs = path.join(root, att.relative_path);
+    if (fs.existsSync(abs)) {
+      imgArgs.push("-i", abs);
+    }
+  }
+
+  const pyCmd = process.platform === "win32" ? "python" : "python3";
+  const pyLauncher = `
+import shutil, subprocess, sys
+codex = shutil.which("codex.cmd") or shutil.which("codex.exe") or shutil.which("codex")
+if not codex:
+    sys.exit(2)
+prompt = sys.stdin.read()
+out_file = sys.argv[1]
+extra = sys.argv[2:]
+cmd = [codex, "exec", "--skip-git-repo-check", "-c", 'model_reasoning_effort="low"', "-o", out_file] + extra + ["-"]
+p = subprocess.run(cmd, input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=42)
+sys.exit(p.returncode)
+`;
 
   try {
-    const { stdout } = await execFileAsync("codex", ["exec", "--skip-git-repo-check", prompt], {
-      timeout: 22000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
+    const exitCode = await new Promise<number>((resolve) => {
+      const child = spawn(pyCmd, ["-c", pyLauncher, tmpOut, ...imgArgs], {
+        cwd: root,
+        shell: false,
+        windowsHide: true,
+      });
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          try {
+            child.kill("SIGKILL");
+          } catch {}
+          resolve(124);
+        }
+      }, 45000);
+      child.on("error", () => {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          resolve(1);
+        }
+      });
+      child.on("close", (code) => {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          resolve(code ?? 1);
+        }
+      });
+      try {
+        child.stdin?.write(fullStdin, "utf-8");
+        child.stdin?.end();
+      } catch {}
     });
-    const m = stdout.match(/\{[\s\S]*\}/);
-    if (!m) return null;
-    const parsed = JSON.parse(m[0]);
-    const validIds = new Set(operable.map((d) => d.id));
-    const validDepts = Array.isArray(parsed.departments)
-      ? parsed.departments
-          .filter((d: any) => d && validIds.has(String(d.department_id)))
-          .map((d: any) => ({
-            department_id: String(d.department_id),
-            title: String(d.title || "Triển khai chỉ đạo").slice(0, 120),
-            instructions: String(d.instructions || userText).slice(0, 600),
-          }))
-      : [];
-    return {
-      reply_markdown: String(parsed.reply_markdown || "Đã tiếp nhận chỉ đạo của Chủ tịch."),
-      request_title: String(parsed.request_title || userText.slice(0, 90) || "Chỉ đạo Chủ tịch").slice(0, 110),
-      priority: ["URGENT", "HIGH", "MEDIUM", "LOW"].includes(parsed.priority) ? parsed.priority : "HIGH",
-      deadline: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.deadline || "")) ? String(parsed.deadline) : defaultDeadlineStr(2),
-      departments: validDepts,
-      brain_used: "openai/codex-cli (OAuth LIVE)",
-    };
-  } catch {
-    return null;
-  }
+
+    if (exitCode === 0 && fs.existsSync(tmpOut)) {
+      const replyRaw = fs.readFileSync(tmpOut, "utf-8").trim();
+      try {
+        fs.unlinkSync(tmpOut);
+      } catch {}
+      return parseLlmJsonPlan(
+        replyRaw,
+        params.userText,
+        params.operable,
+        params.mode,
+        params.speaker,
+        "openai/codex-oauth (LIVE)"
+      );
+    }
+  } catch {}
+
+  try {
+    if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+  } catch {}
+  return null;
 }
 
 export async function sendChairmanMessageToCeo(input: {
@@ -702,11 +1132,20 @@ export async function sendChairmanMessageToCeo(input: {
   const mode = input.mode || "DISPATCH";
   const cfg = getCompanyConfig();
   const departments: Array<{ id: string; code: string; name: string }> = cfg.departments_registry || [];
+  const speaker = resolveExecutiveSpeaker(normScope);
   const store = getCeoChatHistory(normScope);
+
+  // Build recent multi-turn conversation memory (last 8 messages, compact)
+  const recentHistoryText = store.messages
+    .filter((m) => !m.id.includes("WELCOME"))
+    .slice(-8)
+    .map((m) => `${m.role === "chairman" ? "Chủ tịch Tony Phạm" : m.speaker_label || speaker.chat_prefix}: ${m.content.slice(0, 320)}`)
+    .join("\n");
 
   const chMsg: CeoChatMessage = {
     id: `MSG-CH-${Date.now().toString(36).toUpperCase()}`,
     role: "chairman",
+    speaker_label: "Chủ tịch Tony Phạm",
     content: text || `(Đính kèm ${attachments.length} tệp/ảnh để xử lý)`,
     created_at: nowStr(),
     attachments,
@@ -714,28 +1153,74 @@ export async function sendChairmanMessageToCeo(input: {
   };
   store.messages.push(chMsg);
 
+  // Gather LIVE company/department operational brief + scoped data context (token-budgeted!)
+  const liveBrief = buildLiveOperationalBrief(normScope);
+  const scopedCtx = buildScopedAiContextForDepartment(
+    normScope === "chu-tich" ? "orch-ceo" : normScope,
+    text,
+    attachments.map((a) => a.relative_path)
+  );
+  const operable =
+    normScope === "chu-tich"
+      ? departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo")
+      : departments.filter((d) => d.id === normScope);
+
+  const systemPrompt = buildExecutiveSystemPrompt({
+    speaker,
+    companyName: cfg.legal_display_name || cfg.company_name || "Tập đoàn",
+    liveBriefText: liveBrief.summaryText,
+    scopedContextText: scopedCtx.context_text,
+    recentHistoryText,
+    departments,
+    mode,
+    scope: normScope,
+  });
+
+  // 1. LIVE Executive Brain: Gemini API (if key set) -> Codex CLI OAuth LIVE (stdin + -o + -i images) -> Smart Live-Data Grounded Fallback
   let plan: CeoDecomposedPlan | null = null;
   if (input.use_live_llm !== false) {
-    plan = await tryGeminiMultimodalCeoPlan(text, attachments, departments, mode, normScope);
-    if (!plan && mode === "CHAT_ONLY") {
-      plan = await tryCodexCliCeoPlan(text, attachments, departments, mode, normScope);
+    plan = await tryGeminiMultimodalExecutiveChat({
+      systemPrompt,
+      userText: text,
+      attachments,
+      operable,
+      mode,
+      speaker,
+    });
+    if (!plan) {
+      plan = await tryCodexCliExecutiveChat({
+        systemPrompt,
+        userText: text,
+        attachments,
+        operable,
+        mode,
+        speaker,
+      });
     }
   }
-  const fallbackPlan = heuristicDecomposePlan(text, attachments, departments, normScope);
+
+  const fallbackPlan = buildSmartGroundedFallbackPlan(text, attachments, departments, mode, normScope, speaker, liveBrief);
   if (!plan) {
     plan = fallbackPlan;
-  } else if (mode === "DISPATCH" && plan.departments.length === 0) {
+  } else if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length === 0) {
     plan.departments = fallbackPlan.departments;
   }
 
-  // Enforce strict department scope if chatting inside a specific department
-  if (normScope !== "chu-tich" && mode === "DISPATCH") {
+  // Strictly block accidental dispatch in CHAT_ONLY mode OR pure greetings/inquiries
+  if (mode === "CHAT_ONLY" || isConversationalOrInquiry(text, attachments.length > 0)) {
+    plan.should_dispatch = false;
+    plan.departments = [];
+  }
+
+  // Enforce department isolation if chatting inside a specific department
+  if (normScope !== "chu-tich" && plan.should_dispatch) {
     const filtered = plan.departments.filter((d) => d.department_id === normScope);
     plan.departments = filtered.length > 0 ? filtered : fallbackPlan.departments;
   }
 
+  // 2. Dispatch official tasks ONLY when should_dispatch === true!
   let dispatchResult: CeoChatMessage["dispatch_result"] = null;
-  if (mode === "DISPATCH" && plan.departments.length > 0) {
+  if (mode === "DISPATCH" && plan.should_dispatch && plan.departments.length > 0) {
     const scopeFolder = getScopeFolderSlug(normScope);
     const attachContext =
       attachments.length > 0
@@ -745,7 +1230,7 @@ export async function sendChairmanMessageToCeo(input: {
         : "";
 
     const created = await createChairmanRequest({
-      title: plan.request_title,
+      title: plan.request_title || text.slice(0, 90),
       description: `${text}${attachContext}`,
       priority: plan.priority,
       deadline: plan.deadline,
@@ -805,34 +1290,34 @@ export async function sendChairmanMessageToCeo(input: {
       auto_execution_started: startedCount,
     };
 
-    const targetDeptObj = departments.find((d) => d.id === normScope);
     await appendActivityLog({
-      agent_id: normScope === "chu-tich" ? "CEO-AG-001" : `${targetDeptObj?.code || "DEPT"}-LEAD`,
-      employee_code: normScope === "chu-tich" ? "NV-AI-007" : "LEAD",
-      display_name: normScope === "chu-tich" ? "Tổng Giám Đốc (CEO AI)" : `Giám đốc ${targetDeptObj?.name || normScope}`,
-      department_id: normScope === "chu-tich" ? "orch-ceo" : normScope,
-      department_name: normScope === "chu-tich" ? "TỔNG GIÁM ĐỐC (CEO)" : targetDeptObj?.name || normScope,
+      agent_id: speaker.employee_code,
+      employee_code: speaker.employee_code,
+      display_name: speaker.display_name,
+      department_id: speaker.department_id,
+      department_name: speaker.department_name,
       previous_status: "WORKING",
       new_status: "WORKING",
-      action_note: `[Chat ${normScope === "chu-tich" ? "Bàn Chủ Tịch" : targetDeptObj?.code} ➔ ${created.request.request_id}] Phân rã & giao ${deptItems.length} phòng, kích chạy ${startedCount} Agent.`,
-      actor: "Chủ tịch Tony Phạm",
+      action_note: `[Chat ${speaker.chat_prefix} ➔ ${created.request.request_id}] Phân rã & giao ${deptItems.length} phòng, kích chạy ${startedCount} Agent.`,
+      actor: `Chủ tịch Tony Phạm ➔ ${speaker.speaker_label}`,
     });
   }
 
-  // Optional direct Paseo Full-Tool Agent launch (Chrome DevTools / Playwright / LDPlayer / MCP / Shell)
+  // 3. Optional Paseo Full-Tool Agent launch (ONLY when explicitly toggled ON or real browser/app tool command!)
   let paseoLaunch: CeoChatMessage["paseo_launch"] = null;
   const rtCfg = getRuntimeConfig();
   const reqEngine = input.execution_engine || "AUTO";
   const wantsPaseoDirect =
     input.auto_run !== false &&
     rtCfg.paseo.enabled &&
+    !isConversationalOrInquiry(text, attachments.length > 0) &&
     (reqEngine === "PASEO_FULL_TOOL" ||
       (reqEngine === "AUTO" && (rtCfg.execution_mode === "PASEO_FULL_TOOL" || needsFullToolExecution(text))));
 
   if (wantsPaseoDirect) {
     const pRes = await launchPaseoFullToolAgent({
-      title: `[Chat ${normScope === "chu-tich" ? "CEO" : normScope}] ${plan.request_title}`,
-      prompt: text || `Xử lý yêu cầu và tệp đính kèm từ Chủ tịch (${attachments.map((a) => a.relative_path).join(", ")})`,
+      title: `[${speaker.chat_prefix}] ${plan.request_title || text.slice(0, 60)}`,
+      prompt: text || `Xử lý yêu cầu & tệp đính kèm (${attachments.map((a) => a.relative_path).join(", ")})`,
       department_id: normScope === "chu-tich" ? plan.departments[0]?.department_id || "orch-ceo" : normScope,
       image_relative_paths: attachments.filter((a) => a.is_image).map((a) => a.relative_path),
       wait_for_completion: false,
@@ -844,13 +1329,17 @@ export async function sendChairmanMessageToCeo(input: {
         provider: pRes.provider_used || "paseo",
         title: pRes.job.title,
       };
-      plan.reply_markdown += `\n\n⚡ **Đã kích hoạt Paseo Full-Tool Agent (\`${pRes.paseo_agent_id.slice(0, 8)}\` · ${pRes.provider_used})** — có đầy đủ quyền mở **Chrome DevTools, Playwright, LDPlayer/ADB, MCP & Shell** như chạy trực tiếp trên Paseo!`;
+      plan.reply_markdown += `\n\n⚡ **Em đã kích hoạt Paseo Full-Tool Agent (\`${pRes.paseo_agent_id.slice(0, 8)}\` · ${pRes.provider_used})** để trực tiếp mở Chrome DevTools / Playwright / LDPlayer thực thi ngay ạ!`;
     }
   }
 
   const ceoMsg: CeoChatMessage = {
     id: `MSG-CEO-${Date.now().toString(36).toUpperCase()}`,
     role: "ceo",
+    speaker_label: speaker.speaker_label,
+    speaker_name: speaker.display_name,
+    speaker_title: speaker.job_title,
+    speaker_code: speaker.employee_code,
     content: plan.reply_markdown,
     created_at: nowStr(),
     attachments: [],
@@ -873,44 +1362,25 @@ export function getCeoChatSummaryMeta(scope = "chu-tich") {
   const normScope = normalizeChatScope(scope);
   const board = getCeoWorkBoard();
   const cfg = getCompanyConfig();
-  const agents = getAllAgentsMaster();
   const policy = getAiDataScopePolicy();
   const folderSlug = getScopeFolderSlug(normScope);
+  const speaker = resolveExecutiveSpeaker(normScope);
 
-  if (normScope === "chu-tich") {
-    const ceoLead = agents.find((a) => a.department_id === "orch-ceo");
-    const ceoRule = policy.departments.find((d) => d.department_id === "orch-ceo");
-    return {
-      scope: "chu-tich",
-      is_department_scope: false,
-      ceo_name: ceoLead ? `${ceoLead.display_name} (${ceoLead.employee_code})` : "Tổng Giám Đốc (CEO AI)",
-      department_name: "Bàn Chủ Tịch ➔ Tổng Giám Đốc (CEO)",
-      total_departments: (cfg.departments_registry || []).length,
-      total_chairman_requests: board.chairman_requests.length,
-      total_ceo_assignments: board.ceo_assignments.length,
-      data_in_chat_folder: "BUSINESS DATA/IN/chu-tich/tu-khung-chat",
-      data_out_folder: "BUSINESS DATA/OUT/chu-tich",
-      explorer_in_path: "IN/chu-tich",
-      explorer_out_path: "OUT/chu-tich",
-      token_budget: ceoRule?.token_budget || 2200,
-      allowed_sync_sources: ceoRule?.allowed_sync_sources || [],
-      scope_rationale: ceoRule?.rationale || "Đọc kho Chủ tịch + mục lục chung gọn nhẹ.",
-      has_gemini_multimodal_key: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim()),
-    };
-  }
-
-  const deptObj = (cfg.departments_registry || []).find((d: any) => d.id === normScope);
-  const deptLead = agents.find((a) => a.department_id === normScope);
-  const deptRule = policy.departments.find((d) => d.department_id === normScope);
-  const deptAgentsCount = agents.filter((a) => a.department_id === normScope).length;
+  const ruleId = normScope === "chu-tich" ? "orch-ceo" : normScope;
+  const rule = policy.departments.find((d) => d.department_id === ruleId);
 
   return {
     scope: normScope,
-    is_department_scope: true,
-    ceo_name: deptLead ? `${deptLead.display_name} (${deptLead.employee_code})` : `Giám đốc ${deptObj?.code || "Phòng"}`,
-    department_name: deptObj?.name || normScope,
-    department_code: deptObj?.code || "",
-    dept_agents_count: deptAgentsCount,
+    is_department_scope: normScope !== "chu-tich",
+    ceo_name: speaker.speaker_label,
+    speaker_label: speaker.speaker_label,
+    speaker_name: speaker.display_name,
+    speaker_code: speaker.employee_code,
+    speaker_title: speaker.job_title,
+    chat_prefix: speaker.chat_prefix,
+    department_name: normScope === "chu-tich" ? "Bàn Chủ Tịch ➔ Tổng Giám Đốc (CEO)" : speaker.department_name,
+    department_code: speaker.department_code,
+    dept_agents_count: speaker.team_size,
     total_departments: (cfg.departments_registry || []).length,
     total_chairman_requests: board.chairman_requests.length,
     total_ceo_assignments: board.ceo_assignments.length,
@@ -918,9 +1388,9 @@ export function getCeoChatSummaryMeta(scope = "chu-tich") {
     data_out_folder: `BUSINESS DATA/OUT/${folderSlug}`,
     explorer_in_path: `IN/${folderSlug}`,
     explorer_out_path: `OUT/${folderSlug}`,
-    token_budget: deptRule?.token_budget || 1800,
-    allowed_sync_sources: deptRule?.allowed_sync_sources || [],
-    scope_rationale: deptRule?.rationale || "Chỉ đọc kho riêng của phòng, chống đốt token.",
-    has_gemini_multimodal_key: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim()),
+    token_budget: rule?.token_budget || (normScope === "chu-tich" ? 2200 : 1800),
+    allowed_sync_sources: rule?.allowed_sync_sources || [],
+    scope_rationale: rule?.rationale || "Đọc đúng phạm vi phòng để tiết kiệm tối đa token.",
+    has_gemini_multimodal_key: Boolean(readEnvLocalKey("GEMINI_API_KEY") || readEnvLocalKey("GOOGLE_API_KEY")),
   };
 }

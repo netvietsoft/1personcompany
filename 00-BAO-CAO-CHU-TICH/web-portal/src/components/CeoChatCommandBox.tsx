@@ -37,15 +37,15 @@ interface CeoChatCommandBoxProps {
 }
 
 const GLOBAL_QUICK_PROMPTS = [
+  "Chào CEO, báo cáo nhanh tình hình công ty hôm nay & điểm nghẽn cần xử lý?",
   "Kiểm tra Ads hôm nay & đề xuất cắt lỗ/scale ngay cho MKT + TCKT",
   "Phân tích mẫu thiết kế theo ảnh đính kèm ➔ Thiết kế, Nhập khẩu vải & Xưởng SX",
   "Rà soát đơn hoàn Viettel Post & tồn kho 5 kênh ➔ KD Online + Kho xử lý ngay",
-  "Lập báo cáo tổng hợp doanh thu, chi phí & dòng tiền tuần này trình Chủ tịch",
 ];
 
 function getDeptQuickPrompts(deptName: string): string[] {
   return [
-    `Tổng hợp tiến độ & báo cáo kết quả trong ngày của ${deptName}`,
+    `Chào em, báo cáo nhanh tình hình công việc, KPI và vướng mắc của ${deptName} hôm nay?`,
     `Phân tích tệp/ảnh đính kèm trong kho IN của phòng & đề xuất phương án xử lý`,
     `Rà soát điểm nghẽn / lỗi tồn đọng của ${deptName} và triển khai khắc phục ngay`,
   ];
@@ -360,7 +360,7 @@ export default function CeoChatCommandBox({
             className={`btn btn-sm ${mode === "CHAT_ONLY" ? "btn-active-blue" : "btn-secondary"}`}
             onClick={() => setMode("CHAT_ONLY")}
           >
-            Chỉ thảo luận
+            Trao đổi / Vi hành
           </button>
           <button
             type="button"
@@ -377,6 +377,9 @@ export default function CeoChatCommandBox({
       <div className="ceo-chat-thread" ref={threadRef} style={isDept ? { maxHeight: 300 } : undefined}>
         {messages.map((m) => {
           const isChairman = m.role === "chairman";
+          const speakerDisplay = isChairman
+            ? "Chủ tịch Tony Phạm"
+            : m.speaker_label || meta?.speaker_label || meta?.ceo_name || (isDept ? `Giám đốc ${departmentName || "Phòng"}` : "CEO");
           return (
             <div key={m.id} className={`ceo-msg-row ${isChairman ? "is-chairman" : "is-ceo"}`}>
               {!isChairman && (
@@ -387,7 +390,7 @@ export default function CeoChatCommandBox({
 
               <div className={`ceo-msg-bubble ${isChairman ? "is-chairman" : "is-ceo"}`}>
                 <div className="ceo-msg-meta">
-                  <b>{isChairman ? "Chủ tịch Tony Phạm" : isDept ? `Giám đốc ${departmentName || meta?.department_code || "Phòng"}` : "Tổng Giám Đốc (CEO AI)"}</b>
+                  <b>{speakerDisplay}</b>
                   <span>{m.created_at}</span>
                   {!isChairman && m.ceo_brain_used && (
                     <span className="pill" style={{ fontSize: "0.68rem", padding: "0 6px" }}>
@@ -542,9 +545,7 @@ export default function CeoChatCommandBox({
             <div className="ceo-msg-bubble is-ceo" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className="working-spinner" />
               <span>
-                {mode === "DISPATCH"
-                  ? "Đang lưu tệp vào đúng phân vùng BUSINESS DATA/IN, phân rã đầu việc & kích hoạt Agent..."
-                  : "Đang phân tích câu hỏi của Chủ tịch theo phạm vi dữ liệu tiết kiệm token..."}
+                <b>{meta?.speaker_label || (isDept ? "Giám đốc phòng" : "CEO")}</b> đang kiểm tra số liệu vận hành thực tế &amp; trả lời Chủ tịch...
               </span>
             </div>
           </div>
