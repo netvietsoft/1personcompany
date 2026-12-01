@@ -15,6 +15,7 @@ import {
 import type { AgentRecord } from "./types";
 import { getModelRoutingConfig } from "./autonomy-service";
 import { recordPostTaskCompliance } from "./rules-service";
+import { isLiveTaskRunning } from "./live-execution-state";
 
 export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
 export type AgentTaskStatus =
@@ -92,6 +93,7 @@ export interface AgentTask {
   deadline: string;
   status: AgentTaskStatus;
   execution_stage?: ExecutionStage;
+  is_live_running?: boolean;
   run_id?: string;
   requested_model?: string;
   planned_model?: string;
@@ -667,8 +669,17 @@ export function getDepartmentTasks(deptId: string): {
 
   const enriched = (store.tasks || []).map((t) => {
     const ag = agentMap.get(t.agent_id);
+    const liveRunning = isLiveTaskRunning(t.task_id);
+    const honestStage =
+      t.execution_stage === "RUNNING" && !liveRunning
+        ? "QUEUED"
+        : liveRunning
+        ? "RUNNING"
+        : t.execution_stage;
     return {
       ...t,
+      execution_stage: honestStage,
+      is_live_running: liveRunning,
       department_name: entry.name,
       agent_job_title: ag?.job_title || "",
       ai_provider: ag?.ai_provider || "",

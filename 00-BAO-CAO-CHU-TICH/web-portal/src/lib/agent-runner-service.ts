@@ -22,6 +22,7 @@ import {
   needsFullToolExecution,
 } from "./agent-runtime-base";
 import { getModelRoutingConfig } from "./autonomy-service";
+import { clearLiveTaskRunning, markLiveTaskRunning } from "./live-execution-state";
 import {
   type AgentTask,
   type CeoBoardStore,
@@ -509,6 +510,13 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
   try {
     const { dept, tasksPath, store, index } = loc;
     const task = { ...store.tasks[index] };
+    markLiveTaskRunning({
+      task_id: task.task_id,
+      agent_id: task.agent_id,
+      employee_code: task.employee_code,
+      department_id: dept.id,
+      title: task.title,
+    });
     const envMap = readEnvLocalMap();
     const routing = await getModelRoutingConfig();
     const deptProf = routing.department_model_profiles[dept.id];
@@ -829,6 +837,7 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
     };
   } finally {
     RUNNING_TASK_IDS.delete(taskId);
+    clearLiveTaskRunning(taskId);
   }
 }
 

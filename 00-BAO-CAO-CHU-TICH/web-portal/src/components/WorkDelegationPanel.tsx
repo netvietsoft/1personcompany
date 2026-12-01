@@ -65,7 +65,7 @@ interface WorkDelegationPanelProps {
 
 const CEO_STATUS_META: Record<CeoAssignmentStatus, { label: string; cls: string; bar: string }> = {
   NOT_STARTED: { label: "Chưa bắt đầu", cls: "pill", bar: "" },
-  IN_PROGRESS: { label: "Đang thực hiện", cls: "pill-blue", bar: "" },
+  IN_PROGRESS: { label: "Đang mở · Chờ chạy", cls: "pill", bar: "" },
   COMPLETED: { label: "Hoàn thành", cls: "pill-ok", bar: "is-ok" },
   DELAYED: { label: "Chậm tiến độ", cls: "pill-warn", bar: "is-warn" },
   BLOCKED_ISSUE: { label: "Có sự cố chặn", cls: "pill-danger", bar: "is-danger" },
@@ -74,7 +74,7 @@ const CEO_STATUS_META: Record<CeoAssignmentStatus, { label: string; cls: string;
 
 const TASK_STATUS_META: Record<AgentTaskStatus, { label: string; cls: string; bar: string }> = {
   TODO: { label: "Chờ thực hiện", cls: "pill", bar: "" },
-  IN_PROGRESS: { label: "Đang làm", cls: "pill-blue", bar: "" },
+  IN_PROGRESS: { label: "Chờ chạy tiếp", cls: "pill", bar: "" },
   COMPLETED: { label: "Đã xử lý xong", cls: "pill-ok", bar: "is-ok" },
   DELAYED: { label: "Chậm tiến độ", cls: "pill-warn", bar: "is-warn" },
   AGENT_ERROR: { label: "Agent bị lỗi", cls: "pill-danger", bar: "is-danger" },
@@ -82,6 +82,18 @@ const TASK_STATUS_META: Record<AgentTaskStatus, { label: string; cls: string; ba
   DIRECTOR_RESOLVED: { label: "Giám đốc đã xử lý", cls: "pill-ok", bar: "is-ok" },
   ESCALATED_TO_CEO: { label: "Đã đẩy cấp trên", cls: "pill-danger", bar: "is-danger" },
 };
+
+function resolveHonestTaskMeta(t: AgentTask): { label: string; cls: string; bar: string } {
+  if (t.is_live_running) {
+    return { label: "● Đang chạy thực tế", cls: "pill-ok", bar: "" };
+  }
+  if (t.status === "IN_PROGRESS") {
+    return t.progress_pct > 0
+      ? { label: "Chờ chạy tiếp", cls: "pill", bar: "" }
+      : { label: "Chờ thực hiện", cls: "pill", bar: "" };
+  }
+  return TASK_STATUS_META[t.status] || TASK_STATUS_META.TODO;
+}
 
 const PRIORITY_META: Record<string, { label: string; cls: string }> = {
   URGENT: { label: "Khẩn cấp", cls: "pill-danger" },
@@ -1818,7 +1830,7 @@ export default function WorkDelegationPanel({
                     </thead>
                     <tbody>
                       {filteredDeptTasks.map((t) => {
-                        const st = TASK_STATUS_META[t.status] || TASK_STATUS_META.IN_PROGRESS;
+                        const st = resolveHonestTaskMeta(t);
                         const issue = isTaskIssue(t.status);
                         return (
                           <tr key={t.task_id}>
@@ -1852,13 +1864,15 @@ export default function WorkDelegationPanel({
                                     <b>Thành phẩm:</b> <code>{t.output_artifact_path}</code>
                                     {t.executed_model ? ` · Model chạy: ${t.executed_model}` : ""}
                                   </span>
-                                  <button
-                                    type="button"
+                                  <a
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => openArtifactPreview(t.output_artifact_path || "", t.title)}
+                                    href={`/api/deliverables/export?path=${encodeURIComponent(t.output_artifact_path || "")}&format=docs&inline=1`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ textDecoration: "none" }}
                                   >
                                     <Eye size={12} /> Xem báo cáo
-                                  </button>
+                                  </a>
                                 </div>
                               )}
                               {t.issue_reason && (
@@ -1896,8 +1910,8 @@ export default function WorkDelegationPanel({
                             <td>
                               <div className="btn-row">
                                 {t.status !== "COMPLETED" && t.status !== "DIRECTOR_RESOLVED" && (
-                                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => handleRunTaskNow(t)}>
-                                    <Play size={12} /> Chạy ngay
+                                  <button className="btn btn-primary btn-sm" disabled={busy || Boolean(t.is_live_running)} onClick={() => handleRunTaskNow(t)}>
+                                    <Play size={12} /> {t.is_live_running ? "Đang chạy..." : "Chạy ngay"}
                                   </button>
                                 )}
                                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setEditingAgentTask({ ...t })}>
@@ -1926,7 +1940,7 @@ export default function WorkDelegationPanel({
                 {/* MOBILE DATA CARDS (< 900px) — ZERO CLIPPING, FULL DETAILS */}
                 <div className="mobile-card-list">
                   {filteredDeptTasks.map((t) => {
-                    const st = TASK_STATUS_META[t.status] || TASK_STATUS_META.IN_PROGRESS;
+                    const st = resolveHonestTaskMeta(t);
                     const issue = isTaskIssue(t.status);
                     const cardClass =
                       t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE" || t.status === "ESCALATED_TO_CEO"

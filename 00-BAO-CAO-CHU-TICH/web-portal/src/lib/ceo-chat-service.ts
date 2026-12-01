@@ -35,6 +35,7 @@ import {
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
 import { getChairmanExecutiveReportsHub } from "./chairman-reports-service";
 import { cancelCliJob, executeViaSelectedCli } from "./nextai-daemon-service";
+import { clearLiveChatRunning, markLiveChatRunning } from "./live-execution-state";
 
 const activeChatJobIds = new Set<string>();
 const cancelledChatJobIds = new Set<string>();
@@ -1656,8 +1657,12 @@ export async function stopActiveChatJob(scope = "chu-tich", jobId = ""): Promise
   if (targetJobId && !anyCancelled) {
     cancelledChatJobIds.add(targetJobId);
     activeChatJobIds.delete(targetJobId);
+    clearLiveChatRunning(targetJobId);
     const res = await cancelCliJob(targetJobId);
     anyCancelled = res.cancelled;
+  }
+  for (const rm of runningMsgs) {
+    if (rm.job_id) clearLiveChatRunning(rm.job_id);
   }
 
   if (runningMsgs.length > 0) {
@@ -2014,6 +2019,13 @@ export function enqueueChairmanMessageBackground(input: ChatSendInput): {
   saveCeoChatHistory(store, normScope);
 
   activeChatJobIds.add(jobId);
+  markLiveChatRunning({
+    job_id: jobId,
+    scope: normScope,
+    department_id: speaker.department_id,
+    employee_code: speaker.employee_code,
+    title: `Đang trả lời chất vấn: ${text.slice(0, 80)}`,
+  });
   void runExecutiveTurnWorker({
     input,
     normScope,
@@ -2025,7 +2037,12 @@ export function enqueueChairmanMessageBackground(input: ChatSendInput): {
     jobId,
     pendingMsgId,
     recentHistoryText,
-  }).catch((err) => {
+  })
+    .finally(() => {
+      activeChatJobIds.delete(jobId);
+      clearLiveChatRunning(jobId);
+    })
+    .catch((err) => {
     activeChatJobIds.delete(jobId);
     const curStore = getCeoChatHistory(normScope);
     const idx = curStore.messages.findIndex((m) => m.id === pendingMsgId);

@@ -3,6 +3,7 @@ import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { getPool, probeMySql } from "./db";
+import { getLiveWorkingAgentsMap } from "./live-execution-state";
 import type { ActivityLogEntry, AgentRecord, AiProviderInfo, HrRequisition, RequisitionType, WorkStatus } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -178,40 +179,9 @@ export function getAllAgentsMaster(): AgentRecord[] {
   const cfg = getCompanyConfig();
   const ctrl = getSystemControlState();
 
-  // Build live active-execution lookup from real running department tasks & runtime jobs (ERR-003: zero fake WORKING!)
-  const liveWorkingByAgent = new Map<string, string>();
-  const liveWorkingByDept = new Map<string, string>();
-  const nowMs = Date.now();
-
-  for (const d of cfg.departments_registry || []) {
-    const tasksPath = path.join(root, d.path, "YEU-CAU", "agent_tasks.json");
-    const taskDoc = readJsonSafe<{ tasks?: any[] }>(tasksPath, { tasks: [] });
-    for (const t of Array.isArray(taskDoc.tasks) ? taskDoc.tasks : []) {
-      const st = String(t.status || "").toUpperCase();
-      const stage = String(t.execution_stage || "").toUpperCase();
-      const isActivelyRunning =
-        st === "IN_PROGRESS" &&
-        (stage === "RUNNING" || stage === "EXECUTING" || stage === "PASEO_RUNNING");
-      if (isActivelyRunning) {
-        const label = String(t.title || t.task_id || "Đang thực thi tác vụ").trim();
-        if (t.assigned_agent_id) liveWorkingByAgent.set(String(t.assigned_agent_id), label);
-        if (t.assigned_employee_code) liveWorkingByAgent.set(String(t.assigned_employee_code), label);
-      }
-    }
-  }
-
-  const jobsPath = path.join(root, "00-BAO-CAO-CHU-TICH", "RUNTIME_EXECUTION_JOBS.json");
-  const jobsDoc = readJsonSafe<{ jobs?: any[] }>(jobsPath, { jobs: [] });
-  for (const j of Array.isArray(jobsDoc.jobs) ? jobsDoc.jobs : []) {
-    const st = String(j.status || "").toUpperCase();
-    if (st !== "RUNNING" && st !== "QUEUED") continue;
-    const updatedMs = Date.parse(String(j.updated_at || j.started_at || j.created_at || "").replace(" ", "T"));
-    if (Number.isFinite(updatedMs) && nowMs - updatedMs > 30 * 60 * 1000) continue; // ignore stale >30m jobs
-    const label = String(j.title || j.prompt || "Đang xử lý lệnh nền").slice(0, 120);
-    if (j.agent_id) liveWorkingByAgent.set(String(j.agent_id), label);
-    if (j.employee_code) liveWorkingByAgent.set(String(j.employee_code), label);
-    if (j.department_id) liveWorkingByDept.set(String(j.department_id), label);
-  }
+  // Single Source of Truth (ERR-003): ONLY genuinely live-executing workers & background chats count as WORKING!
+  // Never infer WORKING from stale static JSON on disk when no process is actually executing.
+  const liveWorkingMap = getLiveWorkingAgentsMap();
 
   const list: AgentRecord[] = [];
   for (const d of cfg.departments_registry || []) {
@@ -226,9 +196,9 @@ export function getAllAgentsMaster(): AgentRecord[] {
         String(ag.level || "").toLowerCase().includes("ceo") ||
         idx === 0;
       const liveTask =
-        liveWorkingByAgent.get(String(ag.id || "")) ||
-        liveWorkingByAgent.get(empCode) ||
-        (isDirector ? liveWorkingByDept.get(d.id) : undefined);
+        liveWorkingMap.get(String(ag.id || "")) ||
+        liveWorkingMap.get(empCode) ||
+        (isDirector ? liveWorkingMap.get(`director:${d.id}`) : undefined);
 
       let computedWorkStatus: WorkStatus;
       let computedCurrentTask: string;
