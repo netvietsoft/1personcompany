@@ -1213,9 +1213,9 @@ export default function WorkDelegationPanel({
               </button>
             </div>
 
-            <div className="list-stack">
+            <div className="chairman-reqs-grid">
               {chairmanReqs.length === 0 && (
-                <div className="muted" style={{ padding: "8px 0" }}>
+                <div className="muted" style={{ padding: "8px 0", gridColumn: "1 / -1" }}>
                   Chưa có yêu cầu nào trên bảng tin. Nhấn &ldquo;Đưa yêu cầu mới&rdquo; để giao xuống Phòng CEO.
                 </div>
               )}
@@ -1223,7 +1223,7 @@ export default function WorkDelegationPanel({
                 const pr = PRIORITY_META[r.priority] || PRIORITY_META.MEDIUM;
                 const linkedCount = ceoAssignments.filter((a) => a.chairman_request_id === r.request_id).length;
                 return (
-                  <div className="list-row" key={r.request_id}>
+                  <div className="chairman-req-card" key={r.request_id}>
                     <div className="row-head">
                       <div>
                         <code>{r.request_id}</code>{" "}

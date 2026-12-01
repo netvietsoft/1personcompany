@@ -169,7 +169,7 @@ export default function AdsWatchdogPanel({
   return (
     <div style={{ display: "grid", gap: 16 }}>
       {/* WATCHDOG LIVE STATUS & CONTROLS */}
-      <div className="card" style={{ borderLeft: "4px solid #135638" }}>
+      <div className="card">
         <div className="card-head">
           <div>
             <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -273,17 +273,6 @@ export default function AdsWatchdogPanel({
                 key={run.run_key}
                 style={{
                   border: "1px solid var(--border-hairline)",
-                  borderLeft: `4px solid ${
-                    run.workflow_status === "CHAIRMAN_APPROVED"
-                      ? "#15803d"
-                      : run.workflow_status === "SUBMITTED_TO_CHAIRMAN"
-                      ? "#0066cc"
-                      : run.workflow_status === "OVERDUE_ALERT" || run.workflow_status === "NEEDS_REVISION"
-                      ? "#dc2626"
-                      : run.workflow_status === "WAITING_HEAD_REVIEW"
-                      ? "#d97706"
-                      : "#94a3b8"
-                  }`,
                   borderRadius: 12,
                   padding: 15,
                   background: "#ffffff",

@@ -1932,6 +1932,36 @@ textarea:focus {
   border-bottom-color: var(--border-hairline);
 }
 
+.chairman-reqs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.chairman-req-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.chairman-req-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 960px) {
+  .chairman-reqs-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .bulletin-board .kv-list {
   border-top-color: var(--border-hairline);
 }
