@@ -102,6 +102,42 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-11-30 15:17:22"
+    },
+    {
+      "id": "ERR-010",
+      "title": "Ảnh lớn phá khung báo cáo HTML & tệp JSON máy lọt danh sách báo cáo Chủ tịch",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Đã phát hiện & xử lý dứt điểm: ảnh 2048px không có max-width:100% làm lệch báo cáo HTML; các file JSON nội bộ (HR_AGENT_ROSTER_MASTER.json, DAILY_ADS_WATCHDOG.json, ACTION_ACTIVITY_LOG.json) lọt vào mục Kết quả hoàn thành.",
+      "root_cause": "Template HTML export thiếu max-width:100% cho thẻ img khiến ảnh 2048px đẩy lệch bố cục; bộ quét Deliverables cho phép cả đuôi .json/.jsonl hiển thị lên trang báo cáo.",
+      "guardrail": "Bắt buộc đặt max-width:100% + căn giữa + lightbox zoom cho mọi ảnh trong buildStandaloneOfficeDocsHtml và loại bỏ toàn bộ .json/.jsonl khỏi pushArtifact của trang báo cáo người đọc.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-01 21:41:05"
+    },
+    {
+      "id": "ERR-011",
+      "title": "Nhảy chéo hãng AI ngầm & cắt timeout 90s làm xả nhầm báo cáo fallback",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Đã phát hiện & xử lý dứt điểm: chọn Gemini 4 Neon nhưng hệ thống tự rơi sang OpenAI Codex; codex/gpt-6.2-astra bị cắt timeout ở 90s rồi xả nhầm bảng fallback Tháng 11.",
+      "root_cause": "Router chat bỏ qua cấu hình active_provider/active_model đã chọn, gặp thiếu API key liền fallback sang Codex; timeout 90s quá ngắn cho model suy luận sâu như gpt-6.2-astra và fallback khớp từ khóa chung chung ('doanh thu') dẫn tới xả nhầm báo cáo Tháng 11.",
+      "guardrail": "Bắt buộc gọi đúng CLI theo active_provider/active_model đã chọn qua NextAI Local Daemon (timeout 360s, hỗ trợ /cancel); cấm tự nhảy chéo sang hãng khác và khi lỗi CLI phải báo trung thực lý do lỗi, không đổ bảng dữ liệu lạc đề.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-01 21:41:05"
+    },
+    {
+      "id": "ERR-012",
+      "title": "Mâu thuẫn trạng thái Chờ việc vs Đang làm do cờ RUNNING tĩnh trên JSON",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Đã phát hiện & xử lý dứt điểm: 23 đầu việc Minh Châu và 18 đầu việc 1COMPANY còn kẹt cờ execution_stage=RUNNING tĩnh từ trước khi restart server khiến Bảng việc báo 'Đang làm' mâu thuẫn với Sổ bộ Nhân sự báo 'Chờ việc'.",
+      "root_cause": "File agent_tasks.json giữ nguyên execution_stage='RUNNING' sau khi server khởi động lại hoặc từ dữ liệu seed, trong khi UI dịch mọi status IN_PROGRESS thành 'Đang làm' dù không có worker nào chạy.",
+      "guardrail": "Dùng live-execution-state.ts làm nguồn chân lý duy nhất: chỉ hiển thị WORKING / '● Đang chạy thực tế' khi worker đang sống; mọi đầu việc IN_PROGRESS chưa có worker sống phải tự quy về QUEUED và hiển thị 'Chờ chạy tiếp' / 'Chờ thực hiện'.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-01 21:41:05"
     }
   ]
 }

@@ -56,3 +56,18 @@
 - **Phòng phát sinh:** `orch-ban-giam-sat` (2026-11-30 15:17:22)
 - **Nguyên nhân gốc:** src/lib/corp-service.ts checkChairmanPin trả ok:true khi CHAIRMAN_ACCESS_PIN rỗng; các route ghi dựa vào hàm này. Phát hiện bằng đọc mã, không phải bằng chứng khai thác thực tế.
 - **Rào chắn phòng ngừa:** Bắt buộc xác thực cho truy cập từ xa và kiểm tra quyền từng hành động; thiếu cấu hình phải từ chối. Kiểm thử truy cập không xác thực, thiếu PIN, quyền agent và approval trước khi mở tunnel; giữ lớp Access bên ngoài nếu sử dụng.
+
+### ERR-010 — Ảnh lớn phá khung báo cáo HTML & tệp JSON máy lọt danh sách báo cáo Chủ tịch
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-01 21:41:05)
+- **Nguyên nhân gốc:** Template HTML export thiếu max-width:100% cho thẻ img khiến ảnh 2048px đẩy lệch bố cục; bộ quét Deliverables cho phép cả đuôi .json/.jsonl hiển thị lên trang báo cáo.
+- **Rào chắn phòng ngừa:** Bắt buộc đặt max-width:100% + căn giữa + lightbox zoom cho mọi ảnh trong buildStandaloneOfficeDocsHtml và loại bỏ toàn bộ .json/.jsonl khỏi pushArtifact của trang báo cáo người đọc.
+
+### ERR-011 — Nhảy chéo hãng AI ngầm & cắt timeout 90s làm xả nhầm báo cáo fallback
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-01 21:41:05)
+- **Nguyên nhân gốc:** Router chat bỏ qua cấu hình active_provider/active_model đã chọn, gặp thiếu API key liền fallback sang Codex; timeout 90s quá ngắn cho model suy luận sâu như gpt-6.2-astra và fallback khớp từ khóa chung chung ('doanh thu') dẫn tới xả nhầm báo cáo Tháng 11.
+- **Rào chắn phòng ngừa:** Bắt buộc gọi đúng CLI theo active_provider/active_model đã chọn qua NextAI Local Daemon (timeout 360s, hỗ trợ /cancel); cấm tự nhảy chéo sang hãng khác và khi lỗi CLI phải báo trung thực lý do lỗi, không đổ bảng dữ liệu lạc đề.
+
+### ERR-012 — Mâu thuẫn trạng thái Chờ việc vs Đang làm do cờ RUNNING tĩnh trên JSON
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-01 21:41:05)
+- **Nguyên nhân gốc:** File agent_tasks.json giữ nguyên execution_stage='RUNNING' sau khi server khởi động lại hoặc từ dữ liệu seed, trong khi UI dịch mọi status IN_PROGRESS thành 'Đang làm' dù không có worker nào chạy.
+- **Rào chắn phòng ngừa:** Dùng live-execution-state.ts làm nguồn chân lý duy nhất: chỉ hiển thị WORKING / '● Đang chạy thực tế' khi worker đang sống; mọi đầu việc IN_PROGRESS chưa có worker sống phải tự quy về QUEUED và hiển thị 'Chờ chạy tiếp' / 'Chờ thực hiện'.

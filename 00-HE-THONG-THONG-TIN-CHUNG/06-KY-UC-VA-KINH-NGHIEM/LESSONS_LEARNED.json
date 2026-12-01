@@ -2,6 +2,83 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-011",
+      "timestamp": "2026-12-01 21:41:05",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-043-HoaiNam",
+      "task_id": "SPCN-PORTAL-01122026-03",
+      "lesson": "Trạng thái 'Đang chạy' / 'WORKING' phải luôn dẫn xuất từ tiến trình sống trong bộ nhớ/Daemon, không bao giờ tin mù quáng vào cờ RUNNING tĩnh lưu trên file JSON từ phiên cũ.",
+      "related_error": "Đã phát hiện & xử lý dứt điểm: 23 đầu việc Minh Châu và 18 đầu việc 1COMPANY còn kẹt cờ execution_stage=RUNNING tĩnh từ trước khi restart server khiến Bảng việc báo 'Đang làm' mâu thuẫn với Sổ bộ Nhân sự báo 'Chờ việc'.",
+      "distilled_error_id": "ERR-012"
+    },
+    {
+      "lesson_id": "LSN-010",
+      "timestamp": "2026-12-01 21:41:05",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-043-HoaiNam",
+      "task_id": "SPCN-PORTAL-01122026-02",
+      "lesson": "Tuyệt đối không hardcode danh sách model tĩnh hay lặng lẽ nhảy chéo sang hãng AI khác; mọi cuộc gọi CLI suy luận sâu phải chạy nền bất đồng bộ (timeout >= 6 phút) với cơ chế hủy tiến trình qua job_id và báo lỗi trung thực thay vì đổ fallback không liên quan.",
+      "related_error": "Đã phát hiện & xử lý dứt điểm: chọn Gemini 4 Neon nhưng hệ thống tự rơi sang OpenAI Codex; codex/gpt-6.2-astra bị cắt timeout ở 90s rồi xả nhầm bảng fallback Tháng 11.",
+      "distilled_error_id": "ERR-011"
+    },
+    {
+      "lesson_id": "LSN-009",
+      "timestamp": "2026-12-01 21:41:05",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-043-HoaiNam",
+      "task_id": "SPCN-PORTAL-01122026-01",
+      "lesson": "Luôn kiểm chứng DOM thực tế bằng Chrome DevTools (horizontalOverflow, leftGap/rightGap, primaryRestingBg, sidebarScrollDiff=0) trước khi báo hoàn thành.",
+      "related_error": "Đã phát hiện & xử lý dứt điểm: ảnh 2048px không có max-width:100% làm lệch báo cáo HTML; các file JSON nội bộ (HR_AGENT_ROSTER_MASTER.json, DAILY_ADS_WATCHDOG.json, ACTION_ACTIVITY_LOG.json) lọt vào mục Kết quả hoàn thành.",
+      "distilled_error_id": "ERR-010"
+    },
+    {
+      "lesson_id": "LSN-008",
+      "timestamp": "2026-12-01 15:46:00",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-015-Trọng Nghĩa",
+      "task_id": "WD-ADS_0730-2026-12-01",
+      "lesson": "Watchdog giữ kỷ luật báo cáo Ads đúng khung giờ 07:30 (RECOVERED_LATE).",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-007",
+      "timestamp": "2026-12-01 12:35:07",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-014-Mỹ Duyên",
+      "task_id": "WD-ADS_1200-2026-12-01",
+      "lesson": "Watchdog giữ kỷ luật báo cáo Ads đúng khung giờ 12:00 (RECOVERED_LATE).",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-006",
+      "timestamp": "2026-12-01 12:35:07",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-015-Trọng Nghĩa",
+      "task_id": "WD-ADS_0730-2026-12-01",
+      "lesson": "Watchdog giữ kỷ luật báo cáo Ads đúng khung giờ 07:30 (RECOVERED_LATE).",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-005",
+      "timestamp": "2026-11-30 16:00:30",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-022-Thu Trang",
+      "task_id": "MKT-T-003",
+      "lesson": "Hoàn tất đầu việc MKT-T-003 đúng hạn (Hằng ngày 19:30).",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
       "lesson_id": "LSN-004",
       "timestamp": "2026-11-30 15:39:59",
       "department_id": "orch-san-pham-cong-nghe",
