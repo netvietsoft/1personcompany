@@ -17,7 +17,7 @@ import {
 import { drainRuntimeOutbox } from "./event-projector";
 import { authorizeRunAccess, type AuthenticatedPrincipal } from "./policy";
 import { getRuntimeStore, type RuntimeStore } from "./store";
-import { assertSafePathWithinRoot } from "./workspace-service";
+import { assertSafePathWithinRoot, resolveCanonicalWithAncestors } from "./workspace-service";
 
 const SENSITIVE_SOURCE_BASENAME_RX =
   /^(\.env(\..+)?|id_rsa|id_ed25519|runtime_client_tokens\.json|runtime_v2\.sqlite(-wal|-shm)?|.*\.(key|pem|p12|pfx|jks))$/i;
@@ -114,7 +114,7 @@ export function exportAndValidateArtifact(
 
   const outRoot = path.join(store.root, "BUSINESS DATA", "OUT");
   fs.mkdirSync(outRoot, { recursive: true });
-  const canonicalOutRoot = fs.realpathSync(outRoot);
+  const canonicalOutRoot = resolveCanonicalWithAncestors(outRoot);
 
   const relNorm = String(input.output_relative_path || "")
     .replace(/\\/g, "/")
