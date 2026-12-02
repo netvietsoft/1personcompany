@@ -399,14 +399,9 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   return (
     <div className="card" style={{ marginBottom: 16 }}>
       <div className="card-head" style={{ flexWrap: "wrap", gap: 10 }}>
-        <div>
-          <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
-            <Activity size={17} /> Điều phối Runtime v2 (ACID Runs · SSE · Workspaces · Triggers)
-          </h2>
-          <div className="muted" style={{ fontSize: "0.8rem", marginTop: 2 }}>
-            Tách bạch trạng thái chạy &amp; nghiệm thu · Chống đè lệnh (Idempotency) · Không tự báo Đã dừng khi backend chưa xác nhận.
-          </div>
-        </div>
+        <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+          <Activity size={17} /> Runtime Coordinator v2
+        </h2>
         <div className="btn-row" style={{ gap: 6 }}>
           <button
             className="btn btn-secondary btn-sm"

@@ -1177,12 +1177,7 @@ export default function BusinessDataPanel({
       {subView === "token_policy" && (
         <div className="card">
           <div className="card-head">
-            <div>
-              <h2>Chính sách Phân vùng Dữ liệu AI &amp; Chống Đốt Token</h2>
-              <div className="muted">
-                Mỗi phòng ban AI chỉ được đọc đúng thư mục riêng của phòng + các nguồn Data Sync liên quan + mục lục gọn nhẹ của <code>IN/chung/</code>.
-              </div>
-            </div>
+            <h2>Phân vùng dữ liệu AI</h2>
             <span className="pill pill-ok">
               Tiết kiệm ~{summary?.estimated_token_savings_pct ?? 90}% Token
             </span>
@@ -1253,13 +1248,10 @@ export default function BusinessDataPanel({
       {subView === "cloud_guide" && (
         <div className="grid-2">
           <div className="card">
-            <h2>Nguồn 1: Dữ liệu vào từ Khung Chat (tu-khung-chat)</h2>
-            <p className="muted" style={{ fontSize: "0.85rem" }}>
-              Khi triển khai trên Cloud Server, Chủ tịch hoặc Trưởng phòng gửi ảnh/file qua khung Chat kiểu Gemini/ChatGPT sẽ được tự động phân loại chuẩn:
-            </p>
+            <h2>Nguồn 1: Từ khung Chat</h2>
             <ul style={{ fontSize: "0.85rem", lineHeight: 1.7, paddingLeft: 18 }}>
-              <li>Chat tại <b>Bàn Chủ Tịch ➔ CEO</b>: lưu vào <code>BUSINESS DATA/IN/chu-tich/tu-khung-chat/</code> ➔ CEO điều phối xuống đúng phòng liên quan.</li>
-              <li>Chat tại <b>từng Phòng ban</b>: lưu thẳng vào <code>BUSINESS DATA/IN/&lt;phong-ban&gt;/tu-khung-chat/</code> ➔ chỉ phòng đó sử dụng, không rò rỉ token sang phòng khác.</li>
+              <li>Bàn Chủ Tịch ➔ <code>IN/chu-tich/tu-khung-chat/</code></li>
+              <li>Phòng ban ➔ <code>IN/&lt;phong-ban&gt;/tu-khung-chat/</code></li>
             </ul>
             <div className="btn-row">
               <button className="btn btn-primary btn-sm" onClick={() => navigateToFolder("IN/chu-tich/tu-khung-chat")}>
@@ -1269,21 +1261,18 @@ export default function BusinessDataPanel({
           </div>
 
           <div className="card">
-            <h2>Nguồn 2: Upload trực tiếp lên Cloud (upload-truc-tiep) &amp; Data Sync</h2>
-            <p className="muted" style={{ fontSize: "0.85rem" }}>
-              Upload trực tiếp bảng giá, ảnh mẫu, file Excel, hợp đồng hoặc kéo tự động từ các nền tảng ngoài:
-            </p>
+            <h2>Nguồn 2: Upload &amp; Data Sync</h2>
             <ul style={{ fontSize: "0.85rem", lineHeight: 1.7, paddingLeft: 18 }}>
-              <li><b>Kho dùng chung Tập đoàn:</b> <code>BUSINESS DATA/IN/chung/upload-truc-tiep/</code> (AI đọc Index-Only tiết kiệm token).</li>
-              <li><b>Kho riêng từng Phòng:</b> <code>BUSINESS DATA/IN/&lt;phong-ban&gt;/upload-truc-tiep/</code>.</li>
-              <li><b>Data Sync đa nguồn:</b> <code>BUSINESS DATA/IN/data-sync/</code> chia riêng <code>shopee</code>, <code>pancake</code>, <code>facebook</code>, <code>tiktok</code>, <code>viettel-post</code>, <code>ga4</code>, <code>meta-ads</code>, <code>khac</code>.</li>
+              <li>Kho chung: <code>IN/chung/upload-truc-tiep/</code></li>
+              <li>Kho phòng: <code>IN/&lt;phong-ban&gt;/upload-truc-tiep/</code></li>
+              <li>Data Sync: <code>IN/data-sync/</code></li>
             </ul>
             <div className="btn-row">
               <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder("IN/chung/upload-truc-tiep")}>
-                Mở Kho Chung Tập đoàn
+                Mở Kho Chung
               </button>
               <button className="btn btn-secondary btn-sm" onClick={() => navigateToFolder("IN/data-sync")}>
-                Mở Data Sync (8 nguồn)
+                Mở Data Sync
               </button>
             </div>
           </div>

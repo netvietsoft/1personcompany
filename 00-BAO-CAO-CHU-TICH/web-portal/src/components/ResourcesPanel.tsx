@@ -284,10 +284,7 @@ export default function ResourcesPanel({
       {subView === "pool" && (
         <div className="card">
           <div className="card-head">
-            <div>
-              <h2>Kho Tài Nguyên Tập Đoàn — Đang Có · Đã Dùng · Còn Lại ({filteredPool.length})</h2>
-              <div className="muted">Theo dõi định mức thực tế và số dư còn lại của từng nhóm tài nguyên (ngân sách USD, token AI, GPU, proxy, thiết bị thật).</div>
-            </div>
+            <h2>Kho Tài Nguyên ({filteredPool.length})</h2>
             <div className="filter-bar">
               <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
                 <option value="">Tất cả 10 phòng ban</option>
@@ -440,12 +437,9 @@ export default function ResourcesPanel({
       {subView === "requests" && (
         <div className="card">
           <div className="card-head">
-            <div>
-              <h2>Phiếu Yêu Cầu Thêm Tài Nguyên ({requests.length})</h2>
-              <div className="muted">Khi Chủ tịch phê duyệt, hệ thống tự động cộng số lượng được cấp vào kho tài nguyên Tập đoàn.</div>
-            </div>
+            <h2>Yêu Cầu Tài Nguyên ({requests.length})</h2>
             <button className="btn btn-primary btn-sm" onClick={() => setShowReqModal(true)}>
-              <Plus size={14} /> Tạo phiếu yêu cầu mới
+              <Plus size={14} /> Tạo phiếu
             </button>
           </div>
 
@@ -504,10 +498,7 @@ export default function ResourcesPanel({
       {subView === "caps" && (
         <div className="card">
           <div className="card-head">
-            <div>
-              <h2>Ngân Sách Ngày &amp; Giới Hạn Phiên Chạy 10 Phòng Ban</h2>
-              <div className="muted">Kiểm soát trần chi phí theo ngày, số worker chạy song song và số lần thử lại tối đa (khuyến nghị Ban Giám sát).</div>
-            </div>
+            <h2>Ngân Sách &amp; Giới Hạn Phòng Ban</h2>
           </div>
 
           <div className="desktop-table-only table-wrap">

@@ -889,22 +889,22 @@ export default function ChairmanPortalApp({
   });
 
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
-    overview: { title: "Bàn Chủ Tịch — Điều hành Tập đoàn", sub: `Trung tâm ra quyết định dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
-    chairman_reports: { title: "Báo cáo Trình Chủ Tịch", sub: "Doanh thu hàng ngày · Chi phí hàng ngày · Báo cáo kinh doanh · Toàn bộ hồ sơ các phòng gửi lên Chủ tịch" },
-    customers: { title: "Data Khách Hàng Đa Kênh (CRM MySQL)", sub: "Dùng chung cơ sở dữ liệu MySQL customer_crm (D:\\SetupC\\WWW\\crm) — Đồng bộ Pancake POS · Viettel Post · Zalo OA · Messenger · Shopee · TikTok Shop" },
-    work: { title: "Giao việc & Tiến độ (Cha · Con · Lá)", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent & Báo cáo nhân viên phòng theo URL SEO chi tiết" },
-    deliverables: { title: "Công việc hoàn thành & Kết quả", sub: "Xem các đầu việc phòng ban đã hoàn thành, biên bản 6 hạng mục và mở đọc trực tiếp tệp báo cáo/sản phẩm" },
-    businessdata: { title: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)", sub: "IN: dữ liệu gốc đầu vào hiện có của doanh nghiệp (AI chỉ đọc) · OUT: dữ liệu sạch, báo cáo sức khỏe & sản phẩm/thành phẩm (CT-09)" },
-    resources: { title: "Tài nguyên & Yêu cầu bổ sung", sub: "Theo dõi tài nguyên đang có, tài nguyên còn lại (RAM/Ổ đĩa/Ngân sách/Token/Proxy) và duyệt phiếu yêu cầu thêm tài nguyên" },
-    autonomy: { title: "Đa Model · MCP · Skills Tự chủ", sub: "Gán model riêng theo phòng/chức năng (Claude · Codex · Gemini Image · Veo 3), cắm MCP/API/Token ngoài và cấp quyền Do Smart Things" },
-    keys: { title: "AI Keys & Cảnh báo sự cố", sub: "Giám sát hạn mức token, phiên đăng nhập Auth và chuyển nóng dự phòng 1-click" },
-    action: { title: "Hoạt động nhân sự (Action)", sub: "Theo dõi trực tiếp nhân sự đang làm việc, đang nghỉ hoặc bị kẹt token" },
-    office3d: { title: "Văn phòng 3D", sub: "Không gian mô hình kiến trúc sáng — nhân sự nghỉ & hết token tự rời bàn ra khu Lounge" },
-    hr: { title: "Phòng Nhân sự", sub: "Tiếp nhận phiếu yêu cầu từ các phòng, cấp mã NV, đặt tên, bổ nhiệm chức vụ & điều chuyển" },
-    office_org: { title: "Quản lý Khối Văn phòng", sub: "Thêm, sửa, xóa phòng ban, Giám đốc phòng (quyền hạn, nhiệm vụ, kỹ năng) & Nhân viên phòng — tự động đồng bộ DB, thư mục & khai báo CEO" },
-    departments: { title: "Phòng ban, Báo cáo Phòng & Can thiệp", sub: "Orchestrators độc lập, báo cáo nhân viên từng phòng gửi lên và điều phối đa kênh" },
-    knowledge: { title: "Luật Cứng, Tri Thức & Nhân Bản", sub: "Thư mục Rule_for_Agents, luật đặt tên file cứng, sổ Log/Memory/Kinh nghiệm, kho lỗi chưng cất & nhân bản công ty" },
-    settings: { title: "Cài đặt Hệ thống & AI", sub: "Cấu hình linh hoạt theo chuẩn Paseo: Chung · Giao diện · Chat · Host & Daemon · Providers (Gemini 4 Neon) · Kho Tài khoản AI" },
+    overview: { title: "Bàn Chủ Tịch", sub: "" },
+    chairman_reports: { title: "Báo Cáo", sub: "" },
+    customers: { title: "Data Khách Hàng", sub: "" },
+    work: { title: "Giao Việc & Tiến Độ", sub: "" },
+    deliverables: { title: "Kết Quả & Tệp", sub: "" },
+    businessdata: { title: "Kho Dữ Liệu", sub: "" },
+    resources: { title: "Tài Nguyên", sub: "" },
+    autonomy: { title: "Model · MCP · Skills", sub: "" },
+    keys: { title: "AI Keys", sub: "" },
+    action: { title: "Hoạt Động Nhân Sự", sub: "" },
+    office3d: { title: "Văn Phòng 3D", sub: "" },
+    hr: { title: "Phòng Nhân Sự", sub: "" },
+    office_org: { title: "Khối Văn Phòng", sub: "" },
+    departments: { title: "Phòng Ban", sub: "" },
+    knowledge: { title: "Luật & Tri Thức", sub: "" },
+    settings: { title: "Cài Đặt", sub: "" },
   };
 
   const alertCount = criticalProviders.length + warningProviders.length;
@@ -1295,7 +1295,7 @@ export default function ChairmanPortalApp({
         <header className="topbar">
           <div>
             <h1>{pageMeta[tab].title}</h1>
-            <div className="topbar-sub">{pageMeta[tab].sub}</div>
+            {pageMeta[tab].sub && <div className="topbar-sub">{pageMeta[tab].sub}</div>}
           </div>
           <div className="topbar-actions">
             <button
@@ -1417,12 +1417,9 @@ export default function ChairmanPortalApp({
             {/* CHAIRMAN QUICK REPORTS DESK — CHỦ TỊCH CHỈ BẤM XEM */}
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Báo cáo trình Chủ tịch — Bấm xem nhanh để ra quyết định</h2>
-                  <div className="muted">Doanh thu hàng ngày · Chi phí hàng ngày · Báo cáo kinh doanh · Toàn bộ hồ sơ các phòng ban gửi lên.</div>
-                </div>
+                <h2>Báo cáo nhanh</h2>
                 <button className="btn btn-primary btn-sm" onClick={() => navigatePath("/ban-chu-tich/bao-cao")}>
-                  <BarChart3 size={14} /> Mở Trung tâm Báo cáo <ArrowUpRight size={13} />
+                  <BarChart3 size={14} /> Xem tất cả <ArrowUpRight size={13} />
                 </button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
@@ -1634,14 +1631,9 @@ export default function ChairmanPortalApp({
             {/* QUICK LIVE AI SELECTOR BAR */}
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>AI Đang LIVE — Chọn Chạy Ngay (Hỗ trợ Đăng nhập Auth URL &amp; API Key)</h2>
-                  <div className="muted">
-                    Các AI đã đăng nhập qua Link Authentication URL (OAuth / CLI) hoặc API Key đều tự hiển thị <b>xanh lá LIVE</b> — bấm chọn trực tiếp để chạy ngay không bắt buộc có API Key.
-                  </div>
-                </div>
+                <h2>AI Đang LIVE</h2>
                 <span className="pill pill-ok">
-                  <span className="live-dot" /> {(providerHealth?.providers || []).filter((p) => p.is_live).length}/{(providerHealth?.providers || []).length} AI đang LIVE
+                  <span className="live-dot" /> {(providerHealth?.providers || []).filter((p) => p.is_live).length}/{(providerHealth?.providers || []).length} LIVE
                 </span>
               </div>
 
@@ -1689,10 +1681,7 @@ export default function ChairmanPortalApp({
 
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Trạng thái 8 Nhà cung cấp AI &amp; Cứu hộ đình trệ</h2>
-                  <div className="muted">Hỗ trợ cả đăng nhập qua Link Authentication URL (OAuth, không cần API Key) lẫn API Key truyền thống. Hãng nào LIVE sẽ nổi màu xanh và chọn chạy được ngay.</div>
-                </div>
+                <h2>Nhà cung cấp AI</h2>
               </div>
 
               <div className="provider-grid">
@@ -1977,12 +1966,9 @@ export default function ChairmanPortalApp({
         {tab === "office3d" && (
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Trụ sở 3D NextAI ({allAgents.length} nhân sự)</h2>
-                <div className="muted">Kế thừa kiến trúc ánh sáng ban ngày &amp; cơ chế rời bàn ra khu nghỉ khi hết token từ dự án MIT khanh020905/my-office.</div>
-              </div>
+              <h2>Văn phòng 3D ({allAgents.length} nhân sự)</h2>
               <button className="btn btn-primary btn-sm" onClick={() => setShowHireModal(true)}>
-                <Plus size={14} /> Thêm nhân sự vào văn phòng
+                <Plus size={14} /> Thêm nhân sự
               </button>
             </div>
             <VirtualOffice3D
@@ -2001,12 +1987,9 @@ export default function ChairmanPortalApp({
           <>
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Phiếu yêu cầu nhân sự từ các phòng ban (Hợp đồng CT-08)</h2>
-                  <div className="muted">Orchestrator phòng ban gửi yêu cầu tuyển mới, bổ nhiệm hoặc điều chuyển để Phòng Nhân sự cấp mã NV &amp; gán Model AI.</div>
-                </div>
+                <h2>Phiếu yêu cầu nhân sự</h2>
                 <button className="btn btn-secondary btn-sm" onClick={() => setShowReqModal(true)}>
-                  <Send size={13} /> Gửi phiếu yêu cầu
+                  <Send size={13} /> Tạo phiếu
                 </button>
               </div>
               <div className="list-stack">
@@ -2319,20 +2302,17 @@ export default function ChairmanPortalApp({
                         {/* PER-DEPARTMENT EMPLOYEE REPORTS CARD */}
                         <div className="card">
                           <div className="card-head">
-                            <div>
-                              <h2>Báo cáo nhân viên {deptDetail.manifest?.name} gửi lên ({(deptDetail.employee_reports?.submitted_docs || []).length})</h2>
-                              <div className="muted">Tổng hợp báo cáo, thành phẩm và biên bản hoàn thành nhân sự trong phòng đã nộp lên.</div>
-                            </div>
+                            <h2>Báo cáo phòng ({(deptDetail.employee_reports?.submitted_docs || []).length})</h2>
                             <button
                               className="btn btn-secondary btn-sm"
                               onClick={() => jumpToWork("dept", deptDetail.manifest.id, "reports")}
                             >
-                              Mở đầy đủ (SEO) <ArrowUpRight size={13} />
+                              Xem tất cả <ArrowUpRight size={13} />
                             </button>
                           </div>
 
                           {(deptDetail.employee_reports?.submitted_docs || []).length === 0 ? (
-                            <p className="muted">Phòng chưa có tệp báo cáo mới nộp. Khi nhân sự AI chạy xong nhiệm vụ, báo cáo sẽ tự động xuất hiện ngay tại đây.</p>
+                            <p className="muted">Chưa có báo cáo.</p>
                           ) : (
                             <div className="list-stack">
                               {(deptDetail.employee_reports?.submitted_docs || []).slice(0, 10).map((doc: any) => (
@@ -2390,10 +2370,7 @@ export default function ChairmanPortalApp({
                   <div className="modal-backdrop" onClick={() => setDeptReportPreview(null)}>
                     <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
                       <div className="modal-header">
-                        <div>
-                          <h2 style={{ margin: 0 }}>{deptReportPreview.title || "Văn bản báo cáo"}</h2>
-                          <div className="muted" style={{ fontSize: "0.78rem" }}>Bản xem chuẩn Office Docs · có thể tải Word hoặc Excel</div>
-                        </div>
+                        <h2 style={{ margin: 0 }}>{deptReportPreview.title || "Báo cáo"}</h2>
                         <div className="btn-row">
                           <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(deptReportPreview.relative_path)}&format=docx`}>
                             <Download size={12} /> Word

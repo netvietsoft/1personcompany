@@ -382,12 +382,9 @@ export default function ChairmanReportsPanel({
           {/* Pending Chairman Decisions (100% Unified with Realtime 5 Channels!) */}
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Quyết định &amp; Tờ trình chờ Chủ tịch phê duyệt</h2>
-                <div className="muted">Đồng bộ 2 chiều tức thời với Bàn Chủ Tịch &amp; Realtime 5 Kênh — duyệt 1 nơi tự cập nhật cả hai.</div>
-              </div>
+              <h2>Chờ duyệt</h2>
               <span className={`pill ${pendingDecisions.length > 0 ? "pill-warn" : "pill-ok"}`}>
-                {pendingDecisions.length > 0 ? `${pendingDecisions.length} chờ Chủ tịch duyệt` : "Đã duyệt sạch"}
+                {pendingDecisions.length > 0 ? `${pendingDecisions.length} chờ duyệt` : "Đã duyệt"}
               </span>
             </div>
 
@@ -433,10 +430,7 @@ export default function ChairmanReportsPanel({
           {/* All Reports Submitted Up to Chairman — 1-Click View */}
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Báo cáo từ các phòng ban trình Chủ tịch ({filteredDocs.length})</h2>
-                <div className="muted">Chủ tịch chỉ cần bấm <b>Xem báo cáo</b> để đọc chuẩn văn phòng Docs, tải Word/Excel hoặc ra quyết định.</div>
-              </div>
+              <h2>Báo cáo phòng ban ({filteredDocs.length})</h2>
               <div className="filter-bar">
                 <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
                   <option value="ALL">Tất cả phòng ban</option>
@@ -592,10 +586,7 @@ export default function ChairmanReportsPanel({
           {/* Per-Department Quick Report Directory (Click straight into Dept Employee Reports Leaf!) */}
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Báo cáo nhân viên theo từng phòng ban ({deptRollup.length} phòng)</h2>
-                <div className="muted">Bấm vào bất kỳ phòng nào để xem toàn bộ báo cáo nhân viên AI trong phòng gửi lên Giám đốc &amp; Chủ tịch.</div>
-              </div>
+              <h2>Theo phòng ban ({deptRollup.length})</h2>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 10 }}>
               {deptRollup.map((d: any) => (
@@ -653,11 +644,8 @@ export default function ChairmanReportsPanel({
           {pancake7d && (
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Đối soát Doanh thu thực Pancake POS 7 ngày gần nhất (Snapshot {pancake7d.snapshot_date})</h2>
-                  <div className="muted">Số liệu khớp trực tiếp giữa Meta Ads và Đơn hàng thật trên Pancake POS.</div>
-                </div>
-                <span className="pill pill-ok">LIVE · ROAS thực ước tính {pancake7d.est_real_roas}x</span>
+                <h2>Doanh thu Pancake 7 ngày ({pancake7d.snapshot_date})</h2>
+                <span className="pill pill-ok">ROAS {pancake7d.est_real_roas}x</span>
               </div>
               <div className="metric-grid" style={{ marginBottom: 0 }}>
                 <div className="metric-card">
@@ -688,10 +676,7 @@ export default function ChairmanReportsPanel({
 
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Bảng Doanh thu hàng ngày ({dailyMetrics.length} ngày thật)</h2>
-                <div className="muted">Dữ liệu thực trích từ lịch sử vận hành doanh nghiệp (`daily_account_history.csv`) — Chủ tịch theo dõi biến động theo từng ngày.</div>
-              </div>
+              <h2>Doanh thu hàng ngày ({dailyMetrics.length} ngày)</h2>
             </div>
             {dailyMetrics.length === 0 ? (
               <p className="muted">Chưa có dữ liệu doanh thu hàng ngày trong BUSINESS DATA/IN. Khi import dữ liệu bán hàng/POS, bảng doanh thu hàng ngày sẽ tự hiển thị tại đây.</p>
@@ -751,10 +736,7 @@ export default function ChairmanReportsPanel({
         <>
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Báo cáo Chi phí hàng ngày &amp; Lợi nhuận ước tính ({dailyMetrics.length} ngày)</h2>
-                <div className="muted">Tách rõ Chi phí Ads thực chi, Giá vốn ước tính (30% DT), Phí ship dự kiến (25k/đơn) và Lãi ròng từng ngày.</div>
-              </div>
+              <h2>Chi phí &amp; Lợi nhuận ({dailyMetrics.length} ngày)</h2>
             </div>
             {dailyMetrics.length === 0 ? (
               <p className="muted">Chưa có bảng chi phí hàng ngày trong BUSINESS DATA/IN.</p>
@@ -803,10 +785,7 @@ export default function ChairmanReportsPanel({
           {(hub?.product_pnl || []).length > 0 && (
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Phân tích Lãi / Lỗ theo từng Mã Sản Phẩm (T11 · {filteredPnl.length} mã)</h2>
-                  <div className="muted">Giúp Chủ tịch nhìn rõ ngay mã nào đang gánh lãi (Scale mạnh) và mã nào đốt Ads lỗ (Cắt ngay).</div>
-                </div>
+                <h2>Lãi / Lỗ theo mã SP ({filteredPnl.length})</h2>
                 <div className="btn-row">
                   <button className={`btn btn-sm ${pnlFilter === "ALL" ? "btn-active-blue" : "btn-secondary"}`} onClick={() => setPnlFilter("ALL")}>
                     Tất cả ({hub.product_pnl.length})
@@ -872,10 +851,7 @@ export default function ChairmanReportsPanel({
       {activeLeaf === "kinh-doanh-nhan-vien" && (
         <div className="card">
           <div className="card-head">
-            <div>
-              <h2>Hiệu suất Kinh doanh &amp; Chốt đơn theo từng Nhân sự Sale (T11)</h2>
-              <div className="muted">Dữ liệu đối soát từ hệ thống Pancake POS — tỷ trọng chốt, tỷ lệ giao thành công ròng và doanh thu thực tế.</div>
-            </div>
+            <h2>Hiệu suất Sale</h2>
           </div>
           {(hub?.seller_performance || []).length === 0 ? (
             <p className="muted">Chưa có bảng hiệu suất nhân viên trong BUSINESS DATA/IN.</p>
@@ -1037,10 +1013,12 @@ export default function ChairmanReportsPanel({
           <div className="modal-sheet" style={{ width: "min(1140px, calc(100vw - 32px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>{viewingDoc.title || "Văn bản báo cáo"}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  {viewingDoc.department_name} · Bản xem chuẩn Office Docs
-                </div>
+                <h2 style={{ margin: 0 }}>{viewingDoc.title || "Báo cáo"}</h2>
+                {viewingDoc.department_name && (
+                  <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                    {viewingDoc.department_name}
+                  </div>
+                )}
               </div>
               <div className="btn-row">
                 <a

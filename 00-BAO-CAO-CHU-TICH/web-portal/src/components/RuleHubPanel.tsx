@@ -196,12 +196,7 @@ export default function RuleHubPanel({
       {/* FILENAME BUILDER & HARD VALIDATOR */}
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2><FileCheck2 size={16} /> Công cụ Sinh &amp; Kiểm định Tên File Chuẩn Cứng</h2>
-            <div className="muted">
-              Luật cứng bắt buộc: <code>&lt;TenFileHoacBaoCao&gt;_&lt;TenAgent&gt;_PHONG-&lt;XXX&gt;_&lt;DD_MM_YYYY&gt;.&lt;ext&gt;</code>
-            </div>
-          </div>
+          <h2><FileCheck2 size={16} /> Kiểm Định Tên File</h2>
         </div>
 
         <form className="grid-2" onSubmit={handleBuildFilename} style={{ marginBottom: 12 }}>
@@ -268,10 +263,7 @@ export default function RuleHubPanel({
       {/* CENTRAL RULE VIEWER (5 CORE + 10 DEPARTMENT HARD RULES) */}
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2><FolderLock size={16} /> Thư mục luật tập trung: <code>Rule_for_Agents/</code></h2>
-            <div className="muted">Mọi AI Agent (Claude, Codex, Gemini, DeepSeek, Grok, Muse, Qwen, Local) bắt buộc đọc trước khi thực thi.</div>
-          </div>
+          <h2><FolderLock size={16} /> <code>Rule_for_Agents/</code></h2>
         </div>
 
         <div className="dept-select-mobile">
@@ -355,12 +347,9 @@ export default function RuleHubPanel({
       {/* 6-ITEM POST-TASK LEDGER: LOG · TASK · MEMORY · ERROR · CHƯNG CẤT LỖI · KINH NGHIỆM */}
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2><ShieldAlert size={16} /> Sổ Hậu Kiểm 6 Hạng Mục Sau Khi Xong Việc ({logs.length})</h2>
-            <div className="muted">Ghi bắt buộc: Log · Task · Memory · Error · Chưng cất lỗi · Kinh nghiệm cho từng công việc đã hoàn thành hoặc phát sinh lỗi.</div>
-          </div>
+          <h2><ShieldAlert size={16} /> Hậu Kiểm 6 Mục ({logs.length})</h2>
           <button className="btn btn-primary btn-sm" onClick={() => setShowRecordModal(true)}>
-            <Plus size={14} /> Ghi biên bản 6 hạng mục
+            <Plus size={14} /> Ghi biên bản
           </button>
         </div>
 

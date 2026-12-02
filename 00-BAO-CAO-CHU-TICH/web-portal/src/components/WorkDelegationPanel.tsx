@@ -1249,12 +1249,9 @@ export default function WorkDelegationPanel({
           {/* CHAIRMAN REQUESTS BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
           <div className="bulletin-board">
             <div className="card-head">
-              <div>
-                <h2>Yêu cầu từ Chủ tịch gửi Tổng Giám Đốc (CEO)</h2>
-                <div className="muted">Chủ tịch ban hành mục tiêu cấp Tập đoàn — CEO chịu trách nhiệm phân rã xuống từng phòng ban.</div>
-              </div>
+              <h2>Yêu cầu từ Chủ tịch</h2>
               <button className="btn btn-primary btn-sm" onClick={() => setShowChairmanReqModal(true)}>
-                <Plus size={14} /> Đưa yêu cầu mới
+                <Plus size={14} /> Tạo yêu cầu
               </button>
             </div>
 
@@ -1321,12 +1318,9 @@ export default function WorkDelegationPanel({
           {/* CEO MASTER ASSIGNMENT BULLETIN BOARD (BẢNG TỪ XANH CHỮ TRẮNG) */}
           <div className="bulletin-board">
             <div className="card-head">
-              <div>
-                <h2>Bảng phân công công việc của Phòng CEO xuống từng đơn vị</h2>
-                <div className="muted">Theo dõi đầu việc, tiến độ hoàn thành, deadline và cảnh báo từ Giám đốc từng phòng ban.</div>
-              </div>
+              <h2>Phân công đơn vị</h2>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowCeoAssignModal(true)}>
-                <Plus size={14} /> Giao việc cho đơn vị
+                <Plus size={14} /> Giao việc
               </button>
             </div>
 
@@ -1803,10 +1797,7 @@ export default function WorkDelegationPanel({
           {deptSubView === "tasks" && (
           <div className="bulletin-board">
             <div className="card-head">
-              <div>
-                <h2>Bảng phân công từng Agent — {deptName} ({filteredDeptTasks.length})</h2>
-                <div className="muted">Phân rõ việc 1 lần, việc lặp lại hằng ngày và cập nhật tức thì mọi lỗi / chậm tiến độ lên Giám đốc phòng.</div>
-              </div>
+              <h2>Phân công Agent — {deptName} ({filteredDeptTasks.length})</h2>
               <div className="filter-bar">
                 <select value={freqFilter} onChange={(e) => setFreqFilter(e.target.value as any)}>
                   <option value="ALL">Tất cả đầu việc</option>
@@ -2106,15 +2097,12 @@ export default function WorkDelegationPanel({
               {/* Per-Agent Submitted Report Cards */}
               <div className="card">
                 <div className="card-head">
-                  <div>
-                    <h2>Báo cáo theo từng nhân sự trong {selectedDeptDisplayName}</h2>
-                    <div className="muted">Giám đốc phòng &amp; Chủ tịch bấm trực tiếp vào nhân sự để xem việc và báo cáo nộp lên.</div>
-                  </div>
+                  <h2>Báo cáo nhân sự — {selectedDeptDisplayName}</h2>
                   <button
                     className="btn btn-secondary btn-sm"
                     onClick={() => navWork("/ban-chu-tich/bao-cao/ho-so-trinh-duyet")}
                   >
-                    Lên Báo cáo trình Chủ tịch <ArrowUpRight size={13} />
+                    Báo cáo Chủ tịch <ArrowUpRight size={13} />
                   </button>
                 </div>
 
@@ -2177,13 +2165,10 @@ export default function WorkDelegationPanel({
               {/* Submitted Report Documents from This Department */}
               <div className="card">
                 <div className="card-head">
-                  <div>
-                    <h2>Văn bản &amp; Báo cáo nhân viên {selectedDeptDisplayName} đã nộp ({(deptEmployeeReports?.submitted_docs || []).length})</h2>
-                    <div className="muted">Tổng hợp từ thư mục <code>BAO-CAO/</code>, <code>SAN-PHAM/</code> và <code>BUSINESS DATA/OUT/</code> gắn mã phòng.</div>
-                  </div>
+                  <h2>Tệp báo cáo đã nộp ({(deptEmployeeReports?.submitted_docs || []).length})</h2>
                 </div>
                 {(deptEmployeeReports?.submitted_docs || []).length === 0 ? (
-                  <p className="muted">Phòng chưa nộp văn bản báo cáo nào. Giao việc cho Agent chạy sẽ tự động xuất báo cáo chuẩn và hiển thị ngay tại đây.</p>
+                  <p className="muted">Chưa có báo cáo.</p>
                 ) : (
                   <div className="table-wrap">
                     <table>
@@ -2255,7 +2240,7 @@ export default function WorkDelegationPanel({
               {(deptEmployeeReports?.post_task_logs || []).length > 0 && (
                 <div className="card">
                   <div className="card-head">
-                    <h2>Biên bản Hậu kiểm 6 hạng mục nhân viên nộp lên ({deptEmployeeReports.post_task_logs.length})</h2>
+                    <h2>Hậu kiểm 6 mục ({deptEmployeeReports.post_task_logs.length})</h2>
                   </div>
                   <div className="list-stack">
                     {deptEmployeeReports.post_task_logs.slice(0, 12).map((lg: any, idx: number) => (
@@ -2285,12 +2270,7 @@ export default function WorkDelegationPanel({
         <div className="modal-backdrop" onClick={() => setViewingArtifact(null)}>
           <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>{viewingArtifact.title || "Văn bản báo cáo"}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  Bản xem chuẩn Office Docs · Có thể tải Word hoặc Excel
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>{viewingArtifact.title || "Báo cáo"}</h2>
               <div className="btn-row">
                 {viewingArtifact.relative_path && (
                   <>

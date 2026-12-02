@@ -456,14 +456,9 @@ export default function OfficeOrgManagementPanel({
       {/* MAIN TOOLBAR & DEPARTMENT LIST */}
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Building2 size={18} /> Quản lý Khối Văn phòng &amp; Cơ cấu Phòng ban ({filteredDepts.length})
-            </h2>
-            <div className="muted">
-              Thêm, sửa, xóa phòng ban cùng Giám đốc phòng (quyền hạn, nhiệm vụ, kỹ năng) &amp; Nhân viên phòng (chức năng, nhiệm vụ, kỹ năng) — tự động đồng bộ DB, cây thư mục và khai báo tới CEO &amp; toàn bộ công ty.
-            </div>
-          </div>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Building2 size={18} /> Khối Văn Phòng ({filteredDepts.length})
+          </h2>
           <div className="btn-row">
             <div style={{ position: "relative" }}>
               <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
@@ -667,14 +662,9 @@ export default function OfficeOrgManagementPanel({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>
-                  {modalMode === "CREATE" ? "Thêm Phòng ban mới (Khối Văn phòng)" : `Chỉnh sửa Phòng ban: ${form.name}`}
-                </h2>
-                <div className="muted" style={{ fontSize: "0.8rem", marginTop: 2 }}>
-                  Tự động tạo/sửa DB, cây thư mục phòng, luật cứng, sổ bộ AI Agents và khai báo với CEO &amp; các phòng ban khác.
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>
+                {modalMode === "CREATE" ? "Thêm Phòng Ban" : `Sửa Phòng: ${form.name}`}
+              </h2>
               <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setModalMode(null)}>
                 <X size={16} />
               </button>

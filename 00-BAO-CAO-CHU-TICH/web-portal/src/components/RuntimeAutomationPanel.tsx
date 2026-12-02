@@ -239,18 +239,13 @@ export default function RuntimeAutomationPanel({
       {cfg && (
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="card-head">
-            <div>
-              <h2>Chế độ Thực thi Toàn Năng (Làm như Paseo · Sẵn sàng Cloud ➔ Windows)</h2>
-              <div className="muted" style={{ fontSize: "0.82rem" }}>
-                Chọn cách Web Portal gọi Agent: tự động đẩy các lệnh cần mở Chrome/Playwright/LDPlayer sang <b>Paseo Full-Tool</b> hoặc bật chạy tất cả qua Paseo.
-              </div>
-            </div>
+            <h2>Chế Độ Thực Thi</h2>
             <div className="btn-row">
               <button className="btn btn-secondary btn-sm" disabled={loading || busy} onClick={loadProbe}>
-                <RefreshCw size={13} /> Đo lại thực tế
+                <RefreshCw size={13} /> Đo lại
               </button>
               <button className="btn btn-primary btn-sm" disabled={busy} onClick={handleSaveConfig}>
-                <Save size={13} /> Lưu cấu hình Base
+                <Save size={13} /> Lưu
               </button>
             </div>
           </div>
@@ -357,7 +352,7 @@ export default function RuntimeAutomationPanel({
         <div className="card">
           <div className="card-head">
             <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Zap size={16} color="#2563eb" /> 1. Gọi Paseo Full-Tool Agent trực tiếp
+              <Zap size={16} color="#2563eb" /> Paseo Agent
             </h2>
           </div>
           <div style={{ display: "grid", gap: 8 }}>
@@ -412,7 +407,7 @@ export default function RuntimeAutomationPanel({
         <div className="card">
           <div className="card-head">
             <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Globe size={16} color="#15803d" /> 2. Playwright Mở Chrome &amp; Chụp màn hình
+              <Globe size={16} color="#15803d" /> Playwright Chrome
             </h2>
           </div>
           <div style={{ display: "grid", gap: 8 }}>
@@ -467,7 +462,7 @@ export default function RuntimeAutomationPanel({
         <div className="card">
           <div className="card-head">
             <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Chrome size={16} color="#2563eb" /> 3. Chrome DevTools (Điều khiển Chrome trực tiếp)
+              <Chrome size={16} color="#2563eb" /> Chrome DevTools
             </h2>
           </div>
           <div style={{ display: "grid", gap: 8 }}>
@@ -504,7 +499,7 @@ export default function RuntimeAutomationPanel({
         <div className="card">
           <div className="card-head">
             <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Smartphone size={16} color="#d97706" /> 4. LDPlayer &amp; Android ADB
+              <Smartphone size={16} color="#d97706" /> LDPlayer &amp; ADB
             </h2>
           </div>
           <div style={{ display: "grid", gap: 8 }}>
@@ -600,12 +595,7 @@ export default function RuntimeAutomationPanel({
       {/* LIVE RUNTIME JOBS & PASEO AGENTS TABLE */}
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2>Lịch sử Job Thực Thi &amp; Paseo Agents ({jobs.length} job · {(probe?.paseo?.active_agents || []).length} Paseo Agent)</h2>
-            <div className="muted" style={{ fontSize: "0.8rem" }}>
-              Theo dõi ảnh chụp màn hình từ Playwright/DevTools/Android và xem log / điều khiển trực tiếp các Paseo Full-Tool Agent.
-            </div>
-          </div>
+          <h2>Lịch Sử Job ({jobs.length})</h2>
         </div>
 
         <div className="table-wrap">

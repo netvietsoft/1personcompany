@@ -250,12 +250,7 @@ export default function AdsWatchdogPanel({
       {/* TODAY'S 3 DAILY ADS REPORT SLOTS (07:30 · 12:00 · 20:00) */}
       <div className="bulletin-board">
         <div className="card-head">
-          <div>
-            <h2>Lịch Báo Cáo Ads Hôm Nay ({data?.today_date}) — Luồng Kiểm Tra 2 Cấp</h2>
-            <div className="muted">
-              <b>07:30 Sáng</b> (Tổng kết ngày hôm trước) · <b>12:00 Trưa</b> (Nửa ngày xem điều chỉnh) · <b>20:00 Tối</b> (Tổng kết ngày &amp; Phương án tiếp theo).
-            </div>
-          </div>
+          <h2>Báo cáo Ads hôm nay ({data?.today_date})</h2>
         </div>
 
         <div style={{ display: "grid", gap: 12 }}>
@@ -459,7 +454,7 @@ export default function AdsWatchdogPanel({
         <div className="grid-2">
           <div className="card">
             <div className="card-head">
-              <h2>Nhật ký Watchdog giám sát đúng giờ ({logs.length})</h2>
+              <h2>Nhật ký Watchdog ({logs.length})</h2>
             </div>
             {logs.length === 0 ? (
               <p className="muted">Chưa có nhật ký Watchdog.</p>
@@ -482,10 +477,10 @@ export default function AdsWatchdogPanel({
 
           <div className="card">
             <div className="card-head">
-              <h2>Lịch sử Báo cáo Ads các ngày trước ({historyRuns.length})</h2>
+              <h2>Lịch sử báo cáo ({historyRuns.length})</h2>
             </div>
             {historyRuns.length === 0 ? (
-              <p className="muted">Các báo cáo ngày 07:30 · 12:00 · 20:00 của những ngày tiếp theo sẽ được lưu lịch sử đầy đủ tại đây.</p>
+              <p className="muted">Chưa có lịch sử.</p>
             ) : (
               <div className="list-stack">
                 {historyRuns.slice(0, 10).map((h: any) => (
@@ -519,10 +514,7 @@ export default function AdsWatchdogPanel({
         <div className="modal-backdrop" onClick={() => setViewingDoc(null)}>
           <div className="modal-sheet" style={{ width: "min(960px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>{viewingDoc.title || "Báo cáo Ads chuẩn Office Docs"}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem" }}>Bản xem chuẩn văn phòng Docs · có thể tải Word hoặc Excel</div>
-              </div>
+              <h2 style={{ margin: 0 }}>{viewingDoc.title || "Báo cáo Ads"}</h2>
               <div className="btn-row">
                 <a className="btn btn-secondary btn-sm" href={`/api/deliverables/export?path=${encodeURIComponent(viewingDoc.relative_path)}&format=docx`}>
                   <Download size={12} /> Word (.docx)

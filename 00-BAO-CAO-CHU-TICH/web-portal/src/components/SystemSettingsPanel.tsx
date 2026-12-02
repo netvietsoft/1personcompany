@@ -150,12 +150,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
         <div className="row-head" style={{ alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <Settings size={20} color="#135638" />
-            <div>
-              <h2 style={{ margin: 0, fontSize: "1.08rem" }}>Cài đặt Hệ thống, NextAI Daemon &amp; CLI Models</h2>
-              <div className="muted" style={{ fontSize: "0.8rem" }}>
-                Tự vận hành NextAI Local Daemon độc lập (cổng {daemon.port}) · Tự quét danh sách model thật từ các CLI đã cài trên máy ({host?.total_discovered_models ?? 0} models)
-              </div>
-            </div>
+            <h2 style={{ margin: 0, fontSize: "1.08rem" }}>Cài Đặt Hệ Thống</h2>
           </div>
           <div className="btn-row">
             <button
@@ -234,12 +229,9 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
               {/* 1. GENERAL */}
               {section === "general" && (
                 <div>
-                  <h3 style={{ margin: "0 0 12px" }}>Cài đặt Chung (General)</h3>
+                  <h3 style={{ margin: "0 0 12px" }}>Chung</h3>
                   <div className="settings-row">
-                    <div>
-                      <b>Ngôn ngữ giao diện</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Áp dụng cho nhãn điều hướng và thông báo Portal</div>
-                    </div>
+                    <b>Ngôn ngữ</b>
                     <select
                       value={settings.language}
                       onChange={(e) => savePatch({ language: e.target.value })}
@@ -251,10 +243,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Mở báo cáo sang tab mới (URL riêng)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Khi bấm Xem báo cáo sẽ mở trực tiếp sang tab trình duyệt mới</div>
-                    </div>
+                    <b>Mở báo cáo sang tab mới</b>
                     <button
                       type="button"
                       role="switch"
@@ -265,10 +254,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Ẩn log hệ thống &amp; lịch sử chat khỏi trang Kết quả hoàn thành</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Loại bỏ DAILY_ADS_WATCHDOG, ACTION_ACTIVITY_LOG, CEO_CHAT_HISTORY khỏi danh sách báo cáo</div>
-                    </div>
+                    <b>Ẩn log hệ thống khỏi danh sách báo cáo</b>
                     <button
                       type="button"
                       role="switch"
@@ -283,33 +269,27 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
               {/* 2. APPEARANCE */}
               {section === "appearance" && (
                 <div>
-                  <h3 style={{ margin: "0 0 12px" }}>Giao diện (Appearance)</h3>
+                  <h3 style={{ margin: "0 0 12px" }}>Giao diện</h3>
                   <div className="settings-row">
-                    <div>
-                      <b>Mật độ hiển thị bảng &amp; thẻ</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Tối ưu khoảng trống trên màn hình 100%, nền trắng chữ đen/xanh sạch sẽ</div>
-                    </div>
+                    <b>Mật độ hiển thị</b>
                     <select
                       value={settings.theme_density}
                       onChange={(e) => savePatch({ theme_density: e.target.value })}
                       style={{ width: 190 }}
                     >
-                      <option value="compact">Gọn gàng (Compact)</option>
-                      <option value="comfortable">Thoải mái (Comfortable)</option>
+                      <option value="compact">Gọn gàng</option>
+                      <option value="comfortable">Thoải mái</option>
                     </select>
                   </div>
                   <div className="settings-row">
-                    <div>
-                      <b>Cỡ chữ khung Chat điều hành</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Tăng cỡ chữ giúp đọc báo cáo CEO &amp; Giám đốc rõ ràng hơn</div>
-                    </div>
+                    <b>Cỡ chữ khung Chat</b>
                     <select
                       value={settings.chat_font_scale}
                       onChange={(e) => savePatch({ chat_font_scale: e.target.value })}
                       style={{ width: 190 }}
                     >
                       <option value="normal">Chuẩn (14.5px)</option>
-                      <option value="large">Lớn dễ đọc (16px)</option>
+                      <option value="large">Lớn (16px)</option>
                     </select>
                   </div>
                 </div>
@@ -318,42 +298,33 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
               {/* 3. CHAT */}
               {section === "chat" && (
                 <div>
-                  <h3 style={{ margin: "0 0 12px" }}>Khung Chat &amp; Quyền Thực Thi Mặc Định</h3>
+                  <h3 style={{ margin: "0 0 12px" }}>Khung Chat</h3>
                   <div className="settings-row">
-                    <div>
-                      <b>Phím tắt gửi tin nhắn (Send shortcut)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Nhấn Enter gửi ngay lập tức (Shift+Enter xuống dòng)</div>
-                    </div>
+                    <b>Phím tắt gửi tin</b>
                     <select
                       value={settings.send_shortcut}
                       onChange={(e) => savePatch({ send_shortcut: e.target.value })}
                       style={{ width: 200 }}
                     >
-                      <option value="Enter">Enter để gửi</option>
-                      <option value="Ctrl+Enter">Ctrl + Enter để gửi</option>
+                      <option value="Enter">Enter</option>
+                      <option value="Ctrl+Enter">Ctrl + Enter</option>
                     </select>
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Chế độ gửi khi Agent đang bận (Default send mode)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Steer: điều hướng trực tiếp · Queue: xếp hàng chờ lần lượt</div>
-                    </div>
+                    <b>Chế độ gửi khi đang bận</b>
                     <select
                       value={settings.default_send_mode}
                       onChange={(e) => savePatch({ default_send_mode: e.target.value })}
                       style={{ width: 200 }}
                     >
-                      <option value="steer">Steer (Điều hướng ngay)</option>
-                      <option value="queue">Queue (Xếp hàng chờ)</option>
+                      <option value="steer">Steer</option>
+                      <option value="queue">Queue</option>
                     </select>
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Nhà cung cấp &amp; Model CLI mặc định</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Danh sách model quét sống trực tiếp từ các CLI đã cài trên máy</div>
-                    </div>
+                    <b>Model CLI mặc định</b>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <select
                         value={settings.default_provider}
@@ -388,10 +359,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Mức suy luận mặc định (Reasoning Effort)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Áp dụng cho các model hỗ trợ đa mức effort (Codex GPT-6.2/6.1/6 · Claude · Antigravity)</div>
-                    </div>
+                    <b>Mức suy luận mặc định</b>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {EFFORT_OPTIONS.map((opt) => (
                         <button
@@ -407,18 +375,15 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                   </div>
 
                   <div className="settings-row">
-                    <div>
-                      <b>Quyền thao tác trên máy (Machine Permission)</b>
-                      <div className="muted" style={{ fontSize: "0.78rem" }}>Full access: toàn quyền đọc/ghi/chạy lệnh · Standard: giới hạn phòng · Read-only: chỉ đọc</div>
-                    </div>
+                    <b>Quyền thao tác máy</b>
                     <select
                       value={settings.default_permission}
                       onChange={(e) => savePatch({ default_permission: e.target.value })}
                       style={{ width: 200 }}
                     >
-                      <option value="full-access">Full access (Toàn quyền)</option>
-                      <option value="standard">Standard (Trong phòng)</option>
-                      <option value="read-only">Read-only (Chỉ đọc)</option>
+                      <option value="full-access">Full access</option>
+                      <option value="standard">Standard</option>
+                      <option value="read-only">Read-only</option>
                     </select>
                   </div>
                 </div>
@@ -429,9 +394,9 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                 <div style={{ display: "grid", gap: 16 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
                     <div>
-                      <h3 style={{ margin: 0 }}>Host &amp; NextAI Local Daemon Độc Lập</h3>
+                      <h3 style={{ margin: 0 }}>Host &amp; NextAI Daemon</h3>
                       <div className="muted" style={{ fontSize: "0.8rem" }}>
-                        Máy chủ: <code>{host.hostname}</code> · {host.platform} · Node {host.node_version}
+                        <code>{host.hostname}</code> · {host.platform} · Node {host.node_version}
                       </div>
                     </div>
                     <div className="btn-row">
@@ -613,12 +578,7 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
               {section === "providers" && (
                 <div style={{ display: "grid", gap: 14 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                    <div>
-                      <h3 style={{ margin: 0 }}>Nhà cung cấp AI &amp; Model Quét Tự Động Từ CLI Máy ({host.total_discovered_models} models)</h3>
-                      <div className="muted" style={{ fontSize: "0.8rem" }}>
-                        Đọc trực tiếp từ CLI đã cài trên máy (`agy models`, `~/.codex/models_cache.json`, `claude`, `ollama list`) — cập nhật lần cuối: {host.probed_at}
-                      </div>
-                    </div>
+                    <h3 style={{ margin: 0 }}>Nhà Cung Cấp AI ({host.total_discovered_models} models)</h3>
                     <div className="btn-row">
                       <button
                         type="button"

@@ -391,26 +391,21 @@ export default function CustomerDataHubPanel({
       {(subView === "overview" || subView === "pancake" || subView === "shopee_tiktok") && data?.ok && (
         <div className="card">
           <div className="card-head" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div>
-              <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-                {subView === "pancake" ? (
-                  <>
-                    <Package size={16} /> Khách hàng đồng bộ từ Pancake POS
-                  </>
-                ) : subView === "shopee_tiktok" ? (
-                  <>
-                    <ShoppingBag size={16} /> Khách hàng &amp; Đơn Shopee · TikTok Shop
-                  </>
-                ) : (
-                  <>
-                    <Users size={16} /> Danh sách Khách hàng Hợp nhất Đa kênh ({fmtNum(data.pagination.total)})
-                  </>
-                )}
-              </h2>
-              <div className="muted" style={{ fontSize: "0.8rem", marginTop: 2 }}>
-                Hợp nhất tự động theo SĐT chuẩn Việt Nam · Bấm vào từng khách hàng để xem Hồ sơ 360° &amp; lịch sử đơn.
-              </div>
-            </div>
+            <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              {subView === "pancake" ? (
+                <>
+                  <Package size={16} /> Khách hàng Pancake
+                </>
+              ) : subView === "shopee_tiktok" ? (
+                <>
+                  <ShoppingBag size={16} /> Shopee · TikTok Shop
+                </>
+              ) : (
+                <>
+                  <Users size={16} /> Khách hàng ({fmtNum(data.pagination.total)})
+                </>
+              )}
+            </h2>
 
             <div className="btn-row" style={{ gap: 6 }}>
               {subView === "pancake" && (
@@ -664,14 +659,9 @@ export default function CustomerDataHubPanel({
       {subView === "viettel_post" && data?.ok && (
         <div className="card">
           <div className="card-head" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div>
-              <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-                <Truck size={16} /> Khách hàng &amp; Vận đơn Viettel Post ({fmtNum(data.viettel_summary?.total || 0)})
-              </h2>
-              <div className="muted" style={{ fontSize: "0.8rem", marginTop: 2 }}>
-                Bảng <code>viettel_customers</code> từ MySQL <code>customer_crm</code> · Theo dõi tồn cần cứu đơn, hoàn/hủy &amp; đối soát COD.
-              </div>
-            </div>
+            <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              <Truck size={16} /> Viettel Post ({fmtNum(data.viettel_summary?.total || 0)})
+            </h2>
             <button
               className="btn btn-secondary btn-sm"
               disabled={syncing}
@@ -787,14 +777,9 @@ export default function CustomerDataHubPanel({
 
           <div className="card">
             <div className="card-head" style={{ flexWrap: "wrap", gap: 10 }}>
-              <div>
-                <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-                  <MessageSquare size={16} /> Khách hàng Zalo OA &amp; Facebook Messenger ({fmtNum(data.pagination.total)})
-                </h2>
-                <div className="muted" style={{ fontSize: "0.8rem", marginTop: 2 }}>
-                  Hợp nhất từ <code>msg_contacts</code> + <code>users.zalo_user_id</code> + <code>customer_contact_identities</code>.
-                </div>
-              </div>
+              <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                <MessageSquare size={16} /> Zalo &amp; Messenger ({fmtNum(data.pagination.total)})
+              </h2>
               <div className="btn-row" style={{ gap: 6 }}>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -856,12 +841,7 @@ export default function CustomerDataHubPanel({
         <div style={{ display: "grid", gap: 14 }}>
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2 style={{ margin: 0 }}>Tích hợp Kênh trong NextAI Unified MySQL</h2>
-                <div className="muted" style={{ fontSize: "0.8rem" }}>
-                  Đọc/ghi trực tiếp vào <code>store_integrations</code> và <code>order_sources</code> trong CSDL riêng của NextAI (sẵn sàng triển khai Local &amp; Cloud).
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>Kênh đồng bộ</h2>
               <button className="btn btn-secondary btn-sm" disabled={syncing} onClick={() => runSync("all", 7)}>
                 <RefreshCw size={13} /> Chạy Đồng bộ Toàn Kênh
               </button>
@@ -920,7 +900,7 @@ export default function CustomerDataHubPanel({
 
           <div className="card">
             <div className="card-head">
-              <h2 style={{ margin: 0 }}>Nhật ký Đồng bộ Kênh (<code>crm_portal_sync_logs</code>)</h2>
+              <h2 style={{ margin: 0 }}>Nhật ký đồng bộ</h2>
             </div>
             <div className="table-wrap">
               <table>
@@ -1045,12 +1025,7 @@ export default function CustomerDataHubPanel({
         <div className="modal-backdrop" onClick={() => setShowImportModal(false)}>
           <div className="modal-sheet" style={{ width: "min(720px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>Nhập / Đồng bộ nhanh Data Khách hàng vào MySQL CRM</h2>
-                <div className="muted" style={{ fontSize: "0.8rem" }}>
-                  Tự chuẩn hóa SĐT (0xxx/84xxx), chống trùng khách hàng và ghi thẳng vào <code>users</code> + <code>orders</code>.
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>Nhập Data Khách Hàng</h2>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowImportModal(false)}>
                 <X size={15} />
               </button>

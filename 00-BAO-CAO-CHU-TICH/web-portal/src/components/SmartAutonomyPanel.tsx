@@ -554,14 +554,9 @@ export default function SmartAutonomyPanel({
           {ceoPolicy && (
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2>Chế độ Điều hành CEO &amp; Tự động hạ cánh khi không đủ Model</h2>
-                  <div className="muted">
-                    Các Agent đã nằm sẵn phía dưới — bạn có thể chỉ cần 1 CEO gọi phân công toàn Tập đoàn, hoặc quy định bảng Setting đa model rồi để CEO tự phân công &amp; tự thế thân nếu chưa đủ Key.
-                  </div>
-                </div>
+                <h2>Chế Độ Điều Hành CEO</h2>
                 <span className="pill pill-ok">
-                  CEO thực chạy: <b>{effectiveCeoBrain?.provider}/{effectiveCeoBrain?.model}</b>
+                  <b>{effectiveCeoBrain?.provider}/{effectiveCeoBrain?.model}</b>
                 </span>
               </div>
 
@@ -670,12 +665,7 @@ export default function SmartAutonomyPanel({
 
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Định tuyến Model theo Chức năng chuyên biệt (Đa phương thức)</h2>
-                <div className="muted">
-                  Setting ưu tiên cho từng loại việc (Claude · Codex · Gemini Image · Veo 3...) kèm trạng thái thực chạy hiện tại.
-                </div>
-              </div>
+              <h2>Định Tuyến Model Theo Chức Năng</h2>
             </div>
 
             <div className="provider-grid">
@@ -737,10 +727,7 @@ export default function SmartAutonomyPanel({
 
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Cấu hình Model riêng cho từng Phòng ban (10 Orchestrators)</h2>
-                <div className="muted">Mỗi phòng chạy model chính độc lập và có thể phối hợp nhiều model chuyên biệt bên trong cùng phòng.</div>
-              </div>
+              <h2>Model Theo Phòng Ban</h2>
             </div>
 
             {/* DESKTOP TABLE */}
@@ -906,10 +893,7 @@ export default function SmartAutonomyPanel({
 
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Kho cắm MCP · API · Token &amp; Tự động hóa Ứng dụng ngoài ({filteredConnectors.length})</h2>
-                <div className="muted">Cắm trực tiếp cho từng phòng ban để Agent chủ động điều khiển web/app bên ngoài và tự kéo dữ liệu về.</div>
-              </div>
+              <h2>Cổng Kết Nối MCP · API ({filteredConnectors.length})</h2>
               <div className="filter-bar">
                 <select value={connDeptFilter} onChange={(e) => setConnDeptFilter(e.target.value)}>
                   <option value="">Tất cả 10 phòng ban</option>
@@ -1005,13 +989,8 @@ export default function SmartAutonomyPanel({
           {/* AUTONOMY POLICY & PER-DEPARTMENT PERMISSIONS */}
           <div className="card">
             <div className="card-head">
-              <div>
-                <h2>Cấp quyền tự chủ &quot;Do Smart Things&quot; cho 10 Phòng ban</h2>
-                <div className="muted">
-                  {policy?.motto || "Cho phép Agent tự tìm & cài Skills, tìm & clone repo GitHub chuẩn MIT/Apache và chủ động kết nối ứng dụng ngoài."}
-                </div>
-              </div>
-              <span className="pill pill-ok"><ShieldCheck size={13} /> Rào chắn MIT / Apache-2.0</span>
+              <h2>Quyền Tự Chủ Phòng Ban</h2>
+              <span className="pill pill-ok"><ShieldCheck size={13} /> MIT / Apache-2.0</span>
             </div>
 
             {/* DESKTOP TABLE */}
@@ -1135,10 +1114,7 @@ export default function SmartAutonomyPanel({
           <div className="grid-2">
             <div className="card">
               <div className="card-head">
-                <div>
-                  <h2><GitBranch size={16} /> Tìm kiếm &amp; Tích hợp GitHub Repo trực tiếp</h2>
-                  <div className="muted">Agent hoặc Chủ tịch tìm kho nguồn mở phù hợp, kiểm tra giấy phép MIT/Apache và clone về dùng ngay.</div>
-                </div>
+                <h2><GitBranch size={16} /> Tìm GitHub Repo</h2>
               </div>
               <form className="filter-bar" style={{ marginBottom: 14 }} onSubmit={handleSearchGitHub}>
                 <input

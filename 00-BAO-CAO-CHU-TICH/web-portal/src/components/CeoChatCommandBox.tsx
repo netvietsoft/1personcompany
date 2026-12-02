@@ -768,27 +768,16 @@ export default function CeoChatCommandBox({
           <div className="ceo-chat-avatar">
             <Sparkles size={17} />
           </div>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: "0.96rem", color: "#09090b", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span>
-                {isDept
-                  ? `Chat Đa Phương Thức Chủ Tịch / CEO ➔ ${departmentName || meta?.department_name || "Phòng ban"}`
-                  : "Chat Chỉ Đạo Trực Tiếp Với CEO"}
-              </span>
-              <span className="pill pill-ok" style={{ fontSize: "0.7rem" }}>
-                {meta?.ceo_name || (isDept ? "Giám đốc phòng" : "Tổng Giám Đốc (CEO AI)")}
-                {!isDept ? ` · ${meta?.total_departments || 12} phòng` : ` · ${meta?.dept_agents_count ?? ""} Agent`}
-              </span>
-            </div>
-            <div className="muted" style={{ fontSize: "0.76rem", marginTop: 2 }}>
-              File/ảnh tải ở đây tự lưu vào <code>{meta?.data_in_chat_folder || (isDept ? "BUSINESS DATA/IN/<phong>/tu-khung-chat" : "BUSINESS DATA/IN/chu-tich/tu-khung-chat")}</code> · Trần Token AI:{" "}
-              <b>{meta?.token_budget || 1800} tokens</b> (chống đọc thừa)
-              {(meta?.allowed_sync_sources || []).length > 0 && (
-                <>
-                  {" "}· Sync: <code>{(meta.allowed_sync_sources as string[]).join(", ")}</code>
-                </>
-              )}
-            </div>
+          <div style={{ fontWeight: 700, fontSize: "0.96rem", color: "#09090b" }}>
+            {(() => {
+              if (isDept) {
+                return `Chat Với ${departmentName || meta?.department_name || "Phòng ban"}`;
+              }
+              const cleanCeoName = String(meta?.ceo_name || "")
+                .replace(/^CEO\s*[-–—:]\s*/i, "")
+                .trim();
+              return cleanCeoName ? `Chat Với CEO ${cleanCeoName}` : "Chat Với CEO";
+            })()}
           </div>
         </div>
 
@@ -797,29 +786,29 @@ export default function CeoChatCommandBox({
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => openScopedExplorer(meta?.explorer_in_path || "IN/chu-tich")}
-            title="Mở thư mục IN/OUT của phạm vi này trong Trình quản lý Windows Explorer"
+            title="Mở kho dữ liệu"
           >
-            <FolderOpen size={13} /> Kho dữ liệu {isDept ? "phòng" : "Chủ tịch"}
+            <FolderOpen size={13} /> Kho dữ liệu
           </button>
           <button
             type="button"
             className={`btn btn-sm ${mode === "DISPATCH" ? "btn-active-blue" : "btn-secondary"}`}
             onClick={() => setMode("DISPATCH")}
           >
-            {isDept ? "Giao phòng chạy ngay" : "CEO phân rã & giao phòng"}
+            Giao phòng
           </button>
           <button
             type="button"
             className={`btn btn-sm ${mode === "CHAT_ONLY" ? "btn-active-blue" : "btn-secondary"}`}
             onClick={() => setMode("CHAT_ONLY")}
           >
-            Trao đổi / Vi hành
+            Trao đổi
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={handleClearChat}
-            title="Bắt đầu cuộc hội thoại mới"
+            title="Chat mới"
           >
             <RotateCcw size={13} /> Chat mới
           </button>
@@ -1100,8 +1089,8 @@ export default function CeoChatCommandBox({
           }}
           placeholder={
             isDept
-              ? `Nhập chỉ đạo hoặc chất vấn ${departmentName || "Giám đốc phòng"}... (Enter để gửi)`
-              : "Nhập chỉ đạo hoặc chất vấn CEO... (Enter để gửi, hỗ trợ chạy nền kể cả khi chuyển tab)"
+              ? `Nhập chỉ đạo ${departmentName || "phòng"}...`
+              : "Nhập chỉ đạo CEO..."
           }
         />
 
@@ -1694,10 +1683,12 @@ export default function CeoChatCommandBox({
           <div className="modal-sheet" style={{ width: "min(1120px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>{chatReportPreview.title || "Hồ sơ & Báo cáo chi tiết"}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  {chatReportPreview.department_name || "Tập đoàn"} · Bản xem duyệt trực tuyến (Web &amp; Mobile)
-                </div>
+                <h2 style={{ margin: 0 }}>{chatReportPreview.title || "Báo cáo"}</h2>
+                {chatReportPreview.department_name && (
+                  <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                    {chatReportPreview.department_name}
+                  </div>
+                )}
               </div>
               <div className="btn-row">
                 {chatReportPreview.relative_path && (

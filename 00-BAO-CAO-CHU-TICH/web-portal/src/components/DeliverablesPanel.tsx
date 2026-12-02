@@ -385,20 +385,15 @@ export default function DeliverablesPanel({
 
       <div className="card">
         <div className="card-head">
-          <div>
-            <h2>
-              {subView === "artifacts"
-                ? "Báo cáo Văn phòng (Docs · Word · Excel) & Trạng thái Đọc"
-                : subView === "tasks"
-                ? "Danh sách công việc phòng ban đã hoàn thành"
-                : subView === "logs"
-                ? "Sổ hậu kiểm 6 hạng mục đã đóng sổ"
-                : "Lịch sử gửi đi & chia sẻ báo cáo"}
-            </h2>
-            <div className="muted">
-              Hỗ trợ xem dạng văn phòng Docs, tải xuống Word (.docx) / Excel (.xlsx), theo dõi Chưa đọc / Đã đọc, gửi đi qua Email / Webhook / Phòng ban và chia sẻ bằng URL chuẩn SEO.
-            </div>
-          </div>
+          <h2>
+            {subView === "artifacts"
+              ? "Báo cáo & Tệp"
+              : subView === "tasks"
+              ? "Công việc hoàn thành"
+              : subView === "logs"
+              ? "Hậu kiểm 6 mục"
+              : "Lịch sử chia sẻ"}
+          </h2>
           {subView !== "dispatches" && (
             <div className="filter-bar">
               {subView === "artifacts" && (

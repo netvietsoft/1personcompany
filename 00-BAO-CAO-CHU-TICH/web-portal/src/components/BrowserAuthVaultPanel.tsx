@@ -199,45 +199,18 @@ export default function BrowserAuthVaultPanel({ onNotify }: BrowserAuthVaultPane
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      {/* ARCHITECTURE EXPLANATION CARD */}
-      <div className="card" style={{ background: "#f8fafc" }}>
-        <div className="card-head" style={{ marginBottom: 8 }}>
-          <div>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <ShieldCheck size={18} color="#0284c7" /> Kho Tài Khoản &amp; Phiên Đăng Nhập AI (Playwright Tự Vận Hành)
-            </h2>
-            <div className="muted" style={{ marginTop: 3, lineHeight: 1.5 }}>
-              Giải quyết triệt để bài toán AI Agent mở <b>Facebook, Pancake, Shopee, TikTok, Viettel Post</b> chạy ngầm trên <b>Máy cá nhân, Server Cloud hoặc điều khiển từ Mobile App</b>:
-            </div>
-          </div>
+      <div className="card">
+        <div className="card-head" style={{ marginBottom: 0 }}>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <ShieldCheck size={18} color="#0284c7" /> Kho Tài Khoản AI
+          </h2>
           <div className="btn-row">
             <button className="btn btn-secondary btn-sm" disabled={loading} onClick={() => loadVault()}>
               <RefreshCw size={13} /> Làm mới
             </button>
             <button className="btn btn-primary btn-sm" onClick={() => openEditModal()}>
-              <Plus size={14} /> Thêm Website / Tài khoản
+              <Plus size={14} /> Thêm tài khoản
             </button>
-          </div>
-        </div>
-
-        <div className="org-grid-3" style={{ fontSize: "0.8rem", color: "#334155" }}>
-          <div style={{ background: "#fff", border: "1px solid var(--border-hairline)", borderRadius: 10, padding: 12 }}>
-            <b style={{ color: "#0369a1" }}>Cách 1 · Nạp Cookie JSON (Khuyên dùng Server / Mobile)</b>
-            <div className="muted" style={{ marginTop: 4 }}>
-              Xuất Cookie từ Chrome (Cookie-Editor) dán vào đây 1 lần ➔ lưu thành <code>storage_state.json</code>. AI Agent mở Facebook/Shopee <b>đã đăng nhập sẵn</b>, không bị Checkpoint &amp; không cần màn hình!
-            </div>
-          </div>
-          <div style={{ background: "#fff", border: "1px solid var(--border-hairline)", borderRadius: 10, padding: 12 }}>
-            <b style={{ color: "#15803d" }}>Cách 2 · Đặt sẵn User / Pass mã hóa AES-256</b>
-            <div className="muted" style={{ marginTop: 4 }}>
-              Lưu sẵn Email/SĐT + Mật khẩu + mã 2FA (mã hóa AES-256-GCM tại máy chủ, không lộ ra web &amp; không push GitHub). Khi phiên hết hạn, Agent tự động đăng nhập lại.
-            </div>
-          </div>
-          <div style={{ background: "#fff", border: "1px solid var(--border-hairline)", borderRadius: 10, padding: 12 }}>
-            <b style={{ color: "#7c3aed" }}>Cách 3 · Mở Chrome đăng nhập 1 lần (Máy PC)</b>
-            <div className="muted" style={{ marginTop: 4 }}>
-              Bấm <b>Mở Chrome đăng nhập</b> ➔ Chủ tịch tự đăng nhập + xác minh 2FA 1 lần duy nhất ➔ phiên lưu vĩnh viễn vào <code>chrome_profile</code> riêng để Agent dùng ngầm mãi về sau.
-            </div>
           </div>
         </div>
       </div>
@@ -265,7 +238,7 @@ export default function BrowserAuthVaultPanel({ onNotify }: BrowserAuthVaultPane
       {/* ACCOUNTS LIST */}
       <div className="card">
         <div className="card-head">
-          <h2>Danh sách Nền tảng &amp; Trạng thái Phiên đăng nhập ({accounts.length})</h2>
+          <h2>Nền tảng ({accounts.length})</h2>
         </div>
 
         {loading ? (
@@ -373,12 +346,7 @@ export default function BrowserAuthVaultPanel({ onNotify }: BrowserAuthVaultPane
         <div className="modal-backdrop" onClick={() => !busy && setEditing(null)}>
           <div className="modal-sheet" style={{ width: "min(680px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>{editing.id ? `Cấu hình tài khoản: ${editing.label}` : "Thêm Website / Tài khoản AI mới"}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  Mật khẩu &amp; mã 2FA được mã hóa AES-256-GCM an toàn trên máy chủ, không bao giờ gửi công khai.
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>{editing.id ? editing.label : "Thêm tài khoản"}</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveAccount}>
@@ -474,12 +442,7 @@ export default function BrowserAuthVaultPanel({ onNotify }: BrowserAuthVaultPane
         <div className="modal-backdrop" onClick={() => !busy && setCookieTarget(null)}>
           <div className="modal-sheet" style={{ width: "min(700px, calc(100vw - 24px))" }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h2 style={{ margin: 0 }}>Nạp Cookie Phiên Đăng Nhập — {cookieTarget.label}</h2>
-                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
-                  Hỗ trợ dán JSON từ tiện ích <b>Cookie-Editor / EditThisCookie</b>, Playwright <code>storageState</code>, hoặc chuỗi <code>c_user=...; xs=...;</code>.
-                </div>
-              </div>
+              <h2 style={{ margin: 0 }}>Nạp Cookie — {cookieTarget.label}</h2>
               <button className="btn btn-ghost btn-sm" onClick={() => setCookieTarget(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleImportCookies}>
