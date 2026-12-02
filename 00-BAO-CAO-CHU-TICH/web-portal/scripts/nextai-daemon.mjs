@@ -201,7 +201,8 @@ function resolveAgyModel(requested, effort) {
   if (/carbon/.test(clean)) return `gemini-4-carbon-${eff === "xhigh" ? "high" : eff}`;
   if (/hydrogen/.test(clean)) return `gemini-4-hydrogen-${eff}`;
   if (/argon|flash|2\.5|3\.|gemini-4-neon/.test(clean)) return `gemini-4-neon-${eff}`;
-  return clean;
+  // Fallback unknown third-party provider model names (e.g., qwen3-coder-plus, deepseek-*) to a valid agy model
+  return `gemini-4-neon-${eff}`;
 }
 
 /* ============================================================================
@@ -812,10 +813,14 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
   else args.push("--mode", "accept-edits");
 
   let tmpPromptFile = "";
-  let cliPromptArg = promptWithImgs;
-  if (promptWithImgs.length > 22000) {
+  const effectivePrompt =
+    permissionMode === "read-only"
+      ? `[CHẾ ĐỘ RUNTIME READ-ONLY HEADLESS]: Không gọi công cụ shell/command/terminal và không ghi tệp trực tiếp (hệ thống Runtime Coordinator và Verifier sẽ tự động xuất tệp ra BUSINESS DATA/OUT và chạy kiểm chứng độc lập). Hãy trả lời trực tiếp bằng văn bản Markdown rõ ràng, đầy đủ, đúng yêu cầu bên dưới.\n\n${promptWithImgs}`
+      : promptWithImgs;
+  let cliPromptArg = effectivePrompt;
+  if (effectivePrompt.length > 22000) {
     tmpPromptFile = path.join(os.tmpdir(), `nextai_agy_prompt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
-    fs.writeFileSync(tmpPromptFile, promptWithImgs, "utf-8");
+    fs.writeFileSync(tmpPromptFile, effectivePrompt, "utf-8");
     cliPromptArg = `Đọc toàn bộ yêu cầu & ngữ cảnh trong tệp "${tmpPromptFile}" rồi trả lời trực tiếp bằng tiếng Việt đúng yêu cầu.`;
   }
   args.push(`--print=${cliPromptArg}`);
