@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0.0",
+  "probed_at": "2026-12-02 10:39:39",
+  "spec_ref": "DacTaPhatTrienNextAIRuntimeVaDieuPhoiAgents_Codex_PHONG-BGS_02_12_2026.md",
+  "host": {
+    "os": "win32",
+    "node": "v24.12.0",
+    "npm": "11.6.2",
+    "git": "2.54.0.windows.1",
+    "docker": "29.8.0",
+    "mysql_3306_probed": "DOWN (fallback local ACID SQLite WAL + versioned MySQL 8.4 migrations ready)"
+  },
+  "backends": {
+    "native": {
+      "version": "nextai-durable-daemon-v2",
+      "pinned": true,
+      "clis": {
+        "agy": "1.5.21",
+        "codex": "0.166.0",
+        "claude": "2.1.291"
+      },
+      "capabilities": {
+        "supports_worktree": true,
+        "supports_labels_lookup": true,
+        "supports_turn_identity": true,
+        "supports_history_cursor": true,
+        "send_modes": ["queue", "interrupt"],
+        "supports_permission_decision": false,
+        "supports_confirmed_cancel": true,
+        "supports_parentage": false
+      }
+    },
+    "paseo": {
+      "version": "0.11.0-beta.5",
+      "upstream_stable_note": "v0.18.2 (do NOT assume main/v0.18 APIs on beta.5!)",
+      "pinned": true,
+      "min_sdk_version_for_full_features": "0.18.2",
+      "capabilities": {
+        "supports_worktree": false,
+        "supports_labels_lookup": false,
+        "supports_turn_identity": false,
+        "supports_history_cursor": false,
+        "send_modes": ["queue"],
+        "supports_permission_decision": false,
+        "supports_confirmed_cancel": false,
+        "supports_parentage": false
+      }
+    }
+  }
+}

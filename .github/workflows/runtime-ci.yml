@@ -1,0 +1,41 @@
+name: NextAI Runtime Coordinator v2 CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify-runtime-v2:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: 00-BAO-CAO-CHU-TICH/web-portal
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: 00-BAO-CAO-CHU-TICH/web-portal/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run Runtime v2 Contract & Fault-Injection Tests (AC-01..AC-24)
+        run: npm test
+
+      - name: Production Next.js Build
+        run: npm run build

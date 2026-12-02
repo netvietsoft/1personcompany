@@ -57,7 +57,7 @@ export interface RuntimeExecutionJob {
   title: string;
   department_id: string;
   task_id?: string;
-  status: "QUEUED_FOR_WORKER" | "RUNNING" | "COMPLETED" | "FAILED" | "STOPPED";
+  status: "QUEUED_FOR_WORKER" | "RUNNING" | "CANCEL_REQUESTED" | "PENDING_VERIFY" | "COMPLETED" | "FAILED" | "STOPPED";
   engine: string;
   paseo_agent_id?: string;
   provider?: string;
@@ -66,6 +66,13 @@ export interface RuntimeExecutionJob {
   screenshot_explorer_path?: string;
   screenshot_raw_url?: string;
   output_summary?: string;
+  cancel_receipt?: {
+    confirmed: boolean;
+    state: "CONFIRMED" | "FAILED" | "UNKNOWN";
+    exit_code: number;
+    error?: string;
+    observed_at: string;
+  };
   result?: any;
   created_at: string;
   updated_at: string;
@@ -458,19 +465,27 @@ print(json.dumps({"rc": proc.returncode, "stdout": proc.stdout, "stderr": proc.s
           parsedOut.agent?.id ||
           (String(wrapper.stdout || "").match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] || "");
 
+        // RT-01: NEVER mark COMPLETED solely from wait_for_completion + exit 0 without verifying output/acceptance!
+        const verifiedDone = Boolean(
+          params.wait_for_completion &&
+            parsedOut &&
+            typeof parsedOut === "object" &&
+            String(parsedOut.status || "").toLowerCase() === "completed" &&
+            !parsedOut.error
+        );
         const job: RuntimeExecutionJob = {
           job_id: jobId,
           kind: "paseo_agent",
           title: params.title,
           department_id: deptId,
           task_id: params.task_id,
-          status: params.wait_for_completion ? "COMPLETED" : "RUNNING",
+          status: verifiedDone ? "PENDING_VERIFY" : "RUNNING",
           engine: `paseo/${prov} (${mode})`,
           paseo_agent_id: agentId,
           provider: prov,
           output_summary: agentId
-            ? `Đã khởi chạy Paseo Full-Tool Agent (${agentId.slice(0, 8)}) bằng ${prov} — có đầy đủ MCP Chrome DevTools, Playwright, Shell & ADB/LDPlayer.`
-            : `Đã kích hoạt Paseo Agent bằng ${prov}.`,
+            ? `Đã khởi chạy Paseo Full-Tool Agent (${agentId.slice(0, 8)}) bằng ${prov} — ${verifiedDone ? "phiên kỹ thuật đã trả về, chờ nghiệm thu artifact" : "đang chạy nền"}.`
+            : `Đã kích hoạt Paseo Agent bằng ${prov} (chờ đối soát session ID).`,
           result: parsedOut,
           created_at: nowStr(),
           updated_at: nowStr(),
@@ -560,20 +575,69 @@ print(json.dumps({"rc": r.returncode, "out": r.stdout, "err": r.stderr}))
   }
 }
 
-export async function stopPaseoAgent(agentId: string): Promise<{ ok: boolean; error?: string }> {
+export async function stopPaseoAgent(agentId: string): Promise<{
+  ok: boolean;
+  receipt: {
+    confirmed: boolean;
+    state: "CONFIRMED" | "FAILED" | "UNKNOWN";
+    exit_code: number;
+    error?: string;
+    observed_at: string;
+  };
+  error?: string;
+}> {
   const cfg = getRuntimeConfig();
   const host = (process.env.PASEO_HOST || cfg.paseo.host || "").trim();
   const hostArgs = host ? ["--host", host] : [];
+  const requestedAt = nowStr();
+
+  // RT-01 / ERR-015: Record CANCEL_REQUESTED first, NEVER mark STOPPED before verifying backend result!
+  const preStore = loadRuntimeJobsStore();
+  for (const j of preStore.jobs) {
+    if (j.paseo_agent_id === agentId || j.paseo_agent_id?.startsWith(agentId)) {
+      if (j.status === "RUNNING" || j.status === "QUEUED_FOR_WORKER") {
+        j.status = "CANCEL_REQUESTED";
+        j.updated_at = requestedAt;
+      }
+    }
+  }
+  saveRuntimeJobsStore(preStore);
+
   const res = await spawnCapture("paseo", ["stop", agentId, ...hostArgs], 15000);
+  const observedAt = nowStr();
+  const isTimeout = res.code === 124 || /\[TIMEOUT/i.test(res.stderr || "");
+  const confirmed = res.code === 0;
+  const receipt: {
+    confirmed: boolean;
+    state: "CONFIRMED" | "FAILED" | "UNKNOWN";
+    exit_code: number;
+    error?: string;
+    observed_at: string;
+  } = {
+    confirmed,
+    state: confirmed ? "CONFIRMED" : isTimeout ? "UNKNOWN" : "FAILED",
+    exit_code: res.code,
+    error: confirmed ? undefined : (res.stderr || res.stdout || `paseo stop exit ${res.code}`).slice(0, 300),
+    observed_at: observedAt,
+  };
+
   const store = loadRuntimeJobsStore();
   for (const j of store.jobs) {
     if (j.paseo_agent_id === agentId || j.paseo_agent_id?.startsWith(agentId)) {
-      j.status = "STOPPED";
-      j.updated_at = nowStr();
+      j.cancel_receipt = receipt;
+      j.updated_at = observedAt;
+      if (confirmed) {
+        j.status = "STOPPED";
+        j.output_summary = `Đã xác nhận dừng phiên Paseo (${agentId.slice(0, 8)}) lúc ${observedAt}.`;
+      } else {
+        // Keep CANCEL_REQUESTED (NOT STOPPED!) so operator/UI sees honest unconfirmed stop state!
+        j.status = "CANCEL_REQUESTED";
+        j.output_summary = `Yêu cầu dừng chưa được xác nhận (${receipt.state}): ${receipt.error || "cần đối soát lại"}.`;
+      }
     }
   }
   saveRuntimeJobsStore(store);
-  return { ok: res.code === 0, error: res.code !== 0 ? res.stderr : "" };
+  return { ok: confirmed, receipt, error: receipt.error };
 }
 
 /**

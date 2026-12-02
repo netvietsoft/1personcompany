@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { DepartmentSummary } from "@/lib/types";
 import type { RuntimeBaseConfig, RuntimeExecutionJob, RuntimeExecutionMode } from "@/lib/agent-runtime-base";
+import RuntimeCoordinatorV2Panel from "./RuntimeCoordinatorV2Panel";
 
 interface RuntimeAutomationPanelProps {
   departments: DepartmentSummary[];
@@ -165,6 +166,9 @@ export default function RuntimeAutomationPanel({
 
   return (
     <div>
+      {/* RUNTIME COORDINATOR V2 CONTROL PLANE (ACID RUNS · SSE · WORKSPACES · TRIGGERS) */}
+      <RuntimeCoordinatorV2Panel departments={departments} onNotify={onNotify} />
+
       {/* 4 LIVE REAL HEALTH CARDS (NO FAKE DATA - ERR-003) */}
       <div className="metric-grid" style={{ marginBottom: 14 }}>
         <div className="metric-card">

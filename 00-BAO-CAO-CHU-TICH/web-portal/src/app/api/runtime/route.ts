@@ -20,6 +20,10 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+  // RT-02: Enforce shared auth guard on GET runtime routes as well
+  const auth = checkChairmanPin(req.headers);
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: 401 });
+
   try {
     const url = new URL(req.url);
     const mode = url.searchParams.get("mode") || "probe";
@@ -48,16 +52,14 @@ export async function POST(req: Request) {
     const body = await req.json();
     const action = String(body.action || "").toUpperCase();
 
-    if (action === "UPDATE_CONFIG") {
-      const saved = saveRuntimeConfig(body.config || {});
-      return NextResponse.json({ ok: true, config: saved, message: "Đã lưu cấu hình Runtime Base (Paseo · Chrome · Playwright · LDPlayer)." });
+    // RT-02: Actions ALLOWED even during Emergency Stop (stop/cancel/complete-reporting/config)
+    if (action === "PASEO_STOP") {
+      const agentId = String(body.agent_id || "").trim();
+      if (!agentId) return NextResponse.json({ ok: false, error: "Thiếu agent_id." }, { status: 400 });
+      const res = await stopPaseoAgent(agentId);
+      return NextResponse.json(res, { status: res.ok ? 200 : 502 });
     }
 
-    // Worker polling actions (work even while running background nodes)
-    if (action === "WORKER_CLAIM_NEXT") {
-      const job = claimNextWorkerJob(String(body.worker_name || "WIN-WORKER"));
-      return NextResponse.json({ ok: true, job });
-    }
     if (action === "WORKER_COMPLETE_JOB") {
       const job = completeWorkerJob(
         String(body.job_id || ""),
@@ -68,9 +70,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, job });
     }
 
+    if (action === "UPDATE_CONFIG") {
+      const saved = saveRuntimeConfig(body.config || {});
+      return NextResponse.json({ ok: true, config: saved, message: "Đã lưu cấu hình Runtime Base (Paseo · Chrome · Playwright · LDPlayer)." });
+    }
+
+    // RT-02: Emergency Stop guard blocks ALL new claims, launches, sends, and side-effect actions!
     const sys = getSystemControlState();
     if (sys.emergency_stop) {
-      return NextResponse.json({ ok: false, error: `Hệ thống đang Dừng khẩn: ${sys.reason}` }, { status: 423 });
+      return NextResponse.json({ ok: false, error: `Hệ thống đang Dừng khẩn: ${sys.reason}`, code: "EMERGENCY_STOP_ACTIVE" }, { status: 423 });
+    }
+
+    if (action === "WORKER_CLAIM_NEXT") {
+      const job = claimNextWorkerJob(String(body.worker_name || "WIN-WORKER"));
+      return NextResponse.json({ ok: true, job });
     }
 
     if (action === "PASEO_RUN") {
@@ -94,13 +107,6 @@ export async function POST(req: Request) {
       const prompt = String(body.prompt || "").trim();
       if (!agentId || !prompt) return NextResponse.json({ ok: false, error: "Thiếu agent_id hoặc nội dung lệnh tiếp." }, { status: 400 });
       const res = await sendPaseoFollowUp(agentId, prompt);
-      return NextResponse.json(res, { status: res.ok ? 200 : 400 });
-    }
-
-    if (action === "PASEO_STOP") {
-      const agentId = String(body.agent_id || "").trim();
-      if (!agentId) return NextResponse.json({ ok: false, error: "Thiếu agent_id." }, { status: 400 });
-      const res = await stopPaseoAgent(agentId);
       return NextResponse.json(res, { status: res.ok ? 200 : 400 });
     }
 

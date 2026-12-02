@@ -8,7 +8,11 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "db:init": "node scripts/db-init.mjs",
-    "db:sync": "node scripts/db-sync.mjs"
+    "db:sync": "node scripts/db-sync.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "coordinator": "node scripts/runtime-coordinator.mjs",
+    "test:runtime": "node scripts/run-runtime-tests.mjs",
+    "test": "npm run test:runtime"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

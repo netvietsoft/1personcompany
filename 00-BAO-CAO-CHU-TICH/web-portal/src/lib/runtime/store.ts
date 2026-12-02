@@ -1,0 +1,2028 @@
+/**
+ * NextAI Runtime v2 ACID Transactional Store (RT-03)
+ * - Uses Node 24 built-in `node:sqlite` (WAL mode + BEGIN IMMEDIATE transactions) for 100% real local ACID guarantees
+ *   even when MySQL 8.4 is offline, keeping exact schema parity with `database/migrations/001_runtime_v2_core.sql`.
+ * - Enforces all Section 5.2 & 5.3 uniqueness, claim/lease/fencing_token, idempotency, cursor, and outbox invariants!
+ */
+
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { getGroupRoot } from "../corp-service";
+import {
+  RuntimeApiError,
+  type AcceptanceState,
+  type CommandState,
+  type DeliveryState,
+  type MessageMode,
+  type ObservationState,
+  type RunState,
+  type RuntimeAcceptanceRecord,
+  type RuntimeArtifactRecord,
+  type RuntimeBackendKind,
+  type RuntimeCommandRecord,
+  type RuntimeEventRecord,
+  type RuntimeHostRecord,
+  type RuntimeMessageRecord,
+  type RuntimePermissionRecord,
+  type RuntimeRunRecord,
+  type RuntimeWorkspaceRecord,
+  type TriggerRuleRecord,
+  type WorkspaceKind,
+} from "./contracts";
+import { assertRunTransition, canTransitionAcceptance } from "./state-machine";
+
+type SqliteDb = {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => {
+    run: (...params: any[]) => { changes: number; lastInsertRowid: number | bigint };
+    get: (...params: any[]) => any;
+    all: (...params: any[]) => any[];
+  };
+  close: () => void;
+};
+
+function openSqlite(dbPath: string): SqliteDb {
+  const builtin = (process as any).getBuiltinModule?.("node:sqlite");
+  if (!builtin?.DatabaseSync) {
+    throw new RuntimeApiError(503, "STORE_UNAVAILABLE", "Node runtime thiếu module node:sqlite (yêu cầu Node >= 22.5).");
+  }
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db: SqliteDb = new builtin.DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA synchronous = NORMAL;");
+  return db;
+}
+
+export function utcNowIso(): string {
+  return new Date().toISOString();
+}
+
+export function genId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+}
+
+function parseJsonCol<T>(raw: any, fallback: T): T {
+  if (raw === null || raw === undefined || raw === "") return fallback;
+  if (typeof raw === "object") return raw as T;
+  try {
+    return JSON.parse(String(raw)) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_hosts (
+  host_id TEXT PRIMARY KEY,
+  backend TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '',
+  capability_snapshot TEXT NOT NULL,
+  secret_ref TEXT NOT NULL DEFAULT '',
+  health_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+  last_seen TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_workspaces (
+  id TEXT PRIMARY KEY,
+  repo_id TEXT NOT NULL DEFAULT '',
+  backend_workspace_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL,
+  canonical_path TEXT NOT NULL,
+  base_commit TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT '',
+  task_id TEXT NOT NULL,
+  lifecycle TEXT NOT NULL DEFAULT 'ACTIVE',
+  version INTEGER NOT NULL DEFAULT 1,
+  retention_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_sessions (
+  id TEXT PRIMARY KEY,
+  host_id TEXT NOT NULL,
+  external_agent_id TEXT NOT NULL,
+  employee_id TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  workspace_id TEXT,
+  provider TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  parent_session_id TEXT,
+  depth INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(host_id, external_agent_id)
+);
+
+CREATE TABLE IF NOT EXISTS runtime_runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  task_revision INTEGER NOT NULL DEFAULT 1,
+  attempt_no INTEGER NOT NULL DEFAULT 1,
+  runtime TEXT NOT NULL,
+  host_id TEXT NOT NULL,
+  department_id TEXT NOT NULL DEFAULT '',
+  employee_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
+  external_turn_id TEXT,
+  workspace_id TEXT,
+  parent_run_id TEXT,
+  origin_run_id TEXT,
+  run_state TEXT NOT NULL DEFAULT 'QUEUED',
+  acceptance_state TEXT NOT NULL DEFAULT 'NOT_READY',
+  observation_state TEXT NOT NULL DEFAULT 'FRESH',
+  actor TEXT NOT NULL DEFAULT '',
+  policy_snapshot TEXT NOT NULL DEFAULT '{}',
+  deadline TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  last_event_seq INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE(task_id, attempt_no)
+);
+
+CREATE TABLE IF NOT EXISTS runtime_commands (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  run_id TEXT,
+  target_session_id TEXT,
+  target_turn_id TEXT,
+  successor_run_id TEXT,
+  dispatch_state TEXT NOT NULL DEFAULT 'ACCEPTED',
+  backend_receipt TEXT,
+  result_json TEXT,
+  error_code TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(company_id, actor_id, operation, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS runtime_claims (
+  task_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE,
+  owner_id TEXT NOT NULL,
+  lease_until TEXT NOT NULL,
+  fencing_token INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_session_claims (
+  session_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  lease_until TEXT NOT NULL,
+  fencing_token INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_events (
+  event_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  event_seq INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  source_event_key TEXT,
+  source_cursor TEXT,
+  payload TEXT NOT NULL DEFAULT '{}',
+  occurred_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  UNIQUE(run_id, event_seq),
+  UNIQUE(run_id, source_event_key)
+);
+
+CREATE TABLE IF NOT EXISTS runtime_messages (
+  message_id TEXT PRIMARY KEY,
+  command_id TEXT NOT NULL,
+  source_session_id TEXT,
+  target_session_id TEXT,
+  source_run_id TEXT,
+  target_run_id TEXT NOT NULL,
+  resulting_run_id TEXT,
+  handoff_id TEXT,
+  mode TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  delivery_state TEXT NOT NULL DEFAULT 'ACCEPTED',
+  receipt TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_observations (
+  session_id TEXT PRIMARY KEY,
+  observer_owner TEXT NOT NULL,
+  source_epoch INTEGER NOT NULL DEFAULT 1,
+  source_seq INTEGER NOT NULL DEFAULT 0,
+  projection_version INTEGER NOT NULL DEFAULT 1,
+  history_complete INTEGER NOT NULL DEFAULT 1,
+  last_observed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_permissions (
+  permission_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  turn_id TEXT NOT NULL DEFAULT '',
+  request_hash TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  expires_at TEXT NOT NULL,
+  decision_actor TEXT,
+  decision_receipt TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_finish_subscriptions (
+  subscription_id TEXT PRIMARY KEY,
+  parent_session_id TEXT,
+  parent_run_id TEXT NOT NULL,
+  child_session_id TEXT,
+  child_run_id TEXT NOT NULL,
+  ownership_policy TEXT NOT NULL DEFAULT 'PARENT_OBSERVES',
+  observed_outcome_version INTEGER NOT NULL DEFAULT 0,
+  notification_id TEXT,
+  delivery_state TEXT NOT NULL DEFAULT 'ACTIVE',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(parent_run_id, child_run_id)
+);
+
+CREATE TABLE IF NOT EXISTS runtime_artifacts (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  output_relative_path TEXT NOT NULL,
+  media_type TEXT NOT NULL DEFAULT 'text/markdown',
+  byte_size INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT NOT NULL,
+  validation_result TEXT NOT NULL DEFAULT '{}',
+  exporter_version TEXT NOT NULL DEFAULT '2.0.0',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_acceptance (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  criteria_version INTEGER NOT NULL DEFAULT 1,
+  artifact_hashes TEXT NOT NULL DEFAULT '[]',
+  checks TEXT NOT NULL DEFAULT '[]',
+  decision TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  successor_run_id TEXT,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_outbox (
+  operation_id TEXT PRIMARY KEY,
+  aggregate_id TEXT NOT NULL,
+  aggregate_version INTEGER NOT NULL DEFAULT 1,
+  target TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  delivery_state TEXT NOT NULL DEFAULT 'PENDING',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runtime_applied_operations (
+  operation_id TEXT PRIMARY KEY,
+  target TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS integration_events (
+  event_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  connector_id TEXT NOT NULL,
+  external_event_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  sanitized_payload TEXT NOT NULL,
+  correlation_id TEXT,
+  origin_run_id TEXT,
+  status TEXT NOT NULL DEFAULT 'RECEIVED',
+  occurred_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  UNIQUE(connector_id, external_event_id)
+);
+
+CREATE TABLE IF NOT EXISTS trigger_rules (
+  rule_id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  connector_id TEXT NOT NULL,
+  event_types TEXT NOT NULL DEFAULT '[]',
+  filter_spec TEXT NOT NULL DEFAULT '[]',
+  task_template_id TEXT NOT NULL,
+  allowed_scope TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  dedup_policy TEXT NOT NULL DEFAULT 'DELIVERY_ID',
+  expiry_seconds INTEGER NOT NULL DEFAULT 3600,
+  max_concurrency INTEGER NOT NULL DEFAULT 2,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trigger_runs (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  rule_version INTEGER NOT NULL,
+  match_result TEXT NOT NULL,
+  task_id TEXT,
+  run_id TEXT,
+  status TEXT NOT NULL,
+  receipt TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(event_id, rule_id, rule_version)
+);
+`;
+
+export class RuntimeStore {
+  readonly dbPath: string;
+  readonly root: string;
+  private db: SqliteDb;
+  private txDepth = 0;
+
+  constructor(root: string, dbFilePath?: string) {
+    this.root = path.resolve(root);
+    this.dbPath = dbFilePath || path.join(this.root, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite");
+    this.db = openSqlite(this.dbPath);
+    this.migrate();
+  }
+
+  private migrate(): void {
+    this.db.exec(SCHEMA_SQL);
+    const checksum = crypto.createHash("sha256").update(SCHEMA_SQL).digest("hex");
+    const row = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("001");
+    if (!row) {
+      this.db
+        .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
+        .run("001", "001_runtime_v2_core.sql", checksum, utcNowIso());
+    }
+  }
+
+  close(): void {
+    try {
+      this.db.close();
+    } catch {}
+  }
+
+  withTransaction<T>(fn: () => T): T {
+    const isOuter = this.txDepth === 0;
+    const spName = `sp_${this.txDepth}`;
+    if (isOuter) {
+      this.db.exec("BEGIN IMMEDIATE;");
+    } else {
+      this.db.exec(`SAVEPOINT ${spName};`);
+    }
+    this.txDepth += 1;
+    try {
+      const res = fn();
+      this.txDepth -= 1;
+      if (isOuter) {
+        this.db.exec("COMMIT;");
+      } else {
+        this.db.exec(`RELEASE SAVEPOINT ${spName};`);
+      }
+      return res;
+    } catch (err) {
+      this.txDepth -= 1;
+      try {
+        if (isOuter) {
+          this.db.exec("ROLLBACK;");
+        } else {
+          this.db.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
+          this.db.exec(`RELEASE SAVEPOINT ${spName};`);
+        }
+      } catch {}
+      throw err;
+    }
+  }
+
+  /* -------- HOSTS -------- */
+  upsertHost(host: Omit<RuntimeHostRecord, "last_seen"> & { secret_ref?: string }): RuntimeHostRecord {
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_hosts (host_id, backend, version, capability_snapshot, secret_ref, health_status, last_seen, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(host_id) DO UPDATE SET
+           backend=excluded.backend,
+           version=excluded.version,
+           capability_snapshot=excluded.capability_snapshot,
+           health_status=excluded.health_status,
+           last_seen=excluded.last_seen,
+           updated_at=excluded.updated_at`
+      )
+      .run(
+        host.host_id,
+        host.backend,
+        host.version,
+        JSON.stringify(host.capability_snapshot),
+        host.secret_ref || "",
+        host.health_status,
+        now,
+        now,
+        now
+      );
+    return { ...host, last_seen: now };
+  }
+
+  listHosts(): RuntimeHostRecord[] {
+    const rows = this.db.prepare("SELECT * FROM runtime_hosts ORDER BY host_id ASC").all();
+    return rows.map((r) => ({
+      host_id: r.host_id,
+      backend: r.backend,
+      version: r.version,
+      capability_snapshot: parseJsonCol(r.capability_snapshot, {} as any),
+      health_status: r.health_status,
+      last_seen: r.last_seen,
+    }));
+  }
+
+  /* -------- COMMANDS & IDEMPOTENCY (AC-02, AC-24) -------- */
+  findCommandByIdempotency(
+    companyId: string,
+    actorId: string,
+    operation: string,
+    idempotencyKey: string
+  ): RuntimeCommandRecord | null {
+    const r = this.db
+      .prepare(
+        "SELECT * FROM runtime_commands WHERE company_id = ? AND actor_id = ? AND operation = ? AND idempotency_key = ?"
+      )
+      .get(companyId, actorId, operation, idempotencyKey);
+    return r ? this.mapCommand(r) : null;
+  }
+
+  getCommand(commandId: string): RuntimeCommandRecord | null {
+    const r = this.db.prepare("SELECT * FROM runtime_commands WHERE id = ?").get(commandId);
+    return r ? this.mapCommand(r) : null;
+  }
+
+  private mapCommand(r: any): RuntimeCommandRecord {
+    return {
+      id: r.id,
+      company_id: r.company_id,
+      actor_id: r.actor_id,
+      operation: r.operation,
+      idempotency_key: r.idempotency_key,
+      request_hash: r.request_hash,
+      payload_json: parseJsonCol(r.payload_json, {}),
+      run_id: r.run_id ?? null,
+      target_session_id: r.target_session_id ?? null,
+      target_turn_id: r.target_turn_id ?? null,
+      successor_run_id: r.successor_run_id ?? null,
+      dispatch_state: r.dispatch_state,
+      backend_receipt: parseJsonCol(r.backend_receipt, null),
+      result_json: parseJsonCol(r.result_json, null),
+      error_code: r.error_code || "",
+      error_message: r.error_message || "",
+      version: Number(r.version || 1),
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  }
+
+  createCommand(input: {
+    company_id: string;
+    actor_id: string;
+    operation: string;
+    idempotency_key: string;
+    request_hash: string;
+    payload_json: Record<string, any>;
+    run_id?: string | null;
+    target_session_id?: string | null;
+    target_turn_id?: string | null;
+    dispatch_state?: CommandState;
+  }): { command: RuntimeCommandRecord; replayed: boolean } {
+    return this.withTransaction(() => {
+      const existing = this.findCommandByIdempotency(
+        input.company_id,
+        input.actor_id,
+        input.operation,
+        input.idempotency_key
+      );
+      if (existing) {
+        if (existing.request_hash !== input.request_hash) {
+          throw new RuntimeApiError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            `Idempotency-Key '${input.idempotency_key}' đã được sử dụng với nội dung request khác.`
+          );
+        }
+        return { command: existing, replayed: true };
+      }
+      const id = genId("CMD");
+      const now = utcNowIso();
+      this.db
+        .prepare(
+          `INSERT INTO runtime_commands (id, company_id, actor_id, operation, idempotency_key, request_hash, payload_json, run_id, target_session_id, target_turn_id, dispatch_state, version, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        )
+        .run(
+          id,
+          input.company_id,
+          input.actor_id,
+          input.operation,
+          input.idempotency_key,
+          input.request_hash,
+          JSON.stringify(input.payload_json),
+          input.run_id ?? null,
+          input.target_session_id ?? null,
+          input.target_turn_id ?? null,
+          input.dispatch_state || "ACCEPTED",
+          now,
+          now
+        );
+      return { command: this.getCommand(id)!, replayed: false };
+    });
+  }
+
+  updateCommand(
+    commandId: string,
+    patch: {
+      dispatch_state?: CommandState;
+      run_id?: string | null;
+      target_session_id?: string | null;
+      target_turn_id?: string | null;
+      successor_run_id?: string | null;
+      backend_receipt?: Record<string, any> | null;
+      result_json?: Record<string, any> | null;
+      error_code?: string;
+      error_message?: string;
+    }
+  ): RuntimeCommandRecord {
+    const cur = this.getCommand(commandId);
+    if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy command '${commandId}'.`);
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `UPDATE runtime_commands
+         SET dispatch_state = ?, run_id = ?, target_session_id = ?, target_turn_id = ?, successor_run_id = ?,
+             backend_receipt = ?, result_json = ?, error_code = ?, error_message = ?, version = version + 1, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        patch.dispatch_state ?? cur.dispatch_state,
+        patch.run_id !== undefined ? patch.run_id : cur.run_id,
+        patch.target_session_id !== undefined ? patch.target_session_id : cur.target_session_id,
+        patch.target_turn_id !== undefined ? patch.target_turn_id : cur.target_turn_id,
+        patch.successor_run_id !== undefined ? patch.successor_run_id : cur.successor_run_id,
+        patch.backend_receipt !== undefined ? JSON.stringify(patch.backend_receipt) : JSON.stringify(cur.backend_receipt),
+        patch.result_json !== undefined ? JSON.stringify(patch.result_json) : JSON.stringify(cur.result_json),
+        patch.error_code ?? cur.error_code,
+        patch.error_message ?? cur.error_message,
+        now,
+        commandId
+      );
+    return this.getCommand(commandId)!;
+  }
+
+  /* -------- RUNS + ATOMIC CLAIMS & FENCING TOKENS (AC-02, AC-04, AC-23) -------- */
+  private mapRun(r: any): RuntimeRunRecord {
+    return {
+      id: r.id,
+      task_id: r.task_id,
+      task_revision: Number(r.task_revision || 1),
+      attempt_no: Number(r.attempt_no || 1),
+      runtime: r.runtime as RuntimeBackendKind,
+      host_id: r.host_id,
+      department_id: r.department_id || "",
+      employee_id: r.employee_id || "",
+      session_id: r.session_id ?? null,
+      external_turn_id: r.external_turn_id ?? null,
+      workspace_id: r.workspace_id ?? null,
+      parent_run_id: r.parent_run_id ?? null,
+      origin_run_id: r.origin_run_id ?? null,
+      run_state: r.run_state as RunState,
+      acceptance_state: r.acceptance_state as AcceptanceState,
+      observation_state: r.observation_state as ObservationState,
+      actor: r.actor || "",
+      policy_snapshot: parseJsonCol(r.policy_snapshot, {}),
+      deadline: r.deadline ?? null,
+      version: Number(r.version || 1),
+      last_event_seq: Number(r.last_event_seq || 0),
+      error_code: r.error_code || "",
+      error_message: r.error_message || "",
+      created_at: r.created_at,
+      started_at: r.started_at ?? null,
+      finished_at: r.finished_at ?? null,
+      updated_at: r.updated_at,
+    };
+  }
+
+  getRun(runId: string): RuntimeRunRecord | null {
+    const r = this.db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(runId);
+    return r ? this.mapRun(r) : null;
+  }
+
+  listRuns(filters: {
+    task_id?: string;
+    state?: string;
+    department_id?: string;
+    parent_run_id?: string;
+    limit?: number;
+  } = {}): RuntimeRunRecord[] {
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filters.task_id) {
+      clauses.push("task_id = ?");
+      params.push(filters.task_id);
+    }
+    if (filters.state) {
+      clauses.push("run_state = ?");
+      params.push(filters.state);
+    }
+    if (filters.department_id) {
+      clauses.push("department_id = ?");
+      params.push(filters.department_id);
+    }
+    if (filters.parent_run_id) {
+      clauses.push("parent_run_id = ?");
+      params.push(filters.parent_run_id);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const lim = Math.min(200, Math.max(1, Number(filters.limit || 50)));
+    params.push(lim);
+    const rows = this.db
+      .prepare(`SELECT * FROM runtime_runs ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+      .all(...params);
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  countActiveRuns(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM runtime_runs WHERE run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED','RECONCILING')")
+      .get();
+    return Number(row?.cnt || 0);
+  }
+
+  /**
+   * Atomically checks idempotency -> active task claim -> creates run + command + initial claim in ONE transaction!
+   */
+  createRunWithIdempotentCommand(input: {
+    company_id: string;
+    actor_id: string;
+    idempotency_key: string;
+    request_hash: string;
+    task_id: string;
+    task_revision: number;
+    runtime: RuntimeBackendKind;
+    host_id: string;
+    department_id: string;
+    employee_id: string;
+    workspace_id?: string | null;
+    parent_run_id?: string | null;
+    origin_run_id?: string | null;
+    policy_snapshot: Record<string, any>;
+    deadline?: string | null;
+    payload_json: Record<string, any>;
+    owner_id?: string;
+    lease_ms?: number;
+    skip_claim?: boolean;
+  }): { run: RuntimeRunRecord; command: RuntimeCommandRecord; replayed: boolean; fencing_token: number } {
+    return this.withTransaction(() => {
+      const existingCmd = this.findCommandByIdempotency(
+        input.company_id,
+        input.actor_id,
+        "CREATE_RUN",
+        input.idempotency_key
+      );
+      if (existingCmd) {
+        if (existingCmd.request_hash !== input.request_hash) {
+          throw new RuntimeApiError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            `Idempotency-Key '${input.idempotency_key}' đã tồn tại với payload khác.`
+          );
+        }
+        const existingRun = existingCmd.run_id ? this.getRun(existingCmd.run_id) : null;
+        if (!existingRun) {
+          throw new RuntimeApiError(409, "IDEMPOTENCY_CONFLICT", "Command cũ không có run liên kết.");
+        }
+        const claim = this.getTaskClaim(existingRun.task_id);
+        return {
+          run: existingRun,
+          command: existingCmd,
+          replayed: true,
+          fencing_token: claim?.fencing_token || 1,
+        };
+      }
+
+      // Invariant 1: One active claim per task!
+      if (!input.skip_claim) {
+        const existingClaim = this.getTaskClaim(input.task_id);
+        if (existingClaim) {
+          throw new RuntimeApiError(
+            409,
+            "ACTIVE_RUN_EXISTS",
+            `Task '${input.task_id}' đang có run '${existingClaim.run_id}' chưa kết thúc/nghiệm thu.`,
+            { extra: { run_id: existingClaim.run_id } }
+          );
+        }
+      }
+
+      const maxRow = this.db
+        .prepare("SELECT COALESCE(MAX(attempt_no), 0) AS max_att FROM runtime_runs WHERE task_id = ?")
+        .get(input.task_id);
+      const attemptNo = Number(maxRow?.max_att || 0) + 1;
+      const runId = genId("RUN");
+      const cmdId = genId("CMD");
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + (input.lease_ms || 30_000)).toISOString();
+
+      this.db
+        .prepare(
+          `INSERT INTO runtime_runs (
+             id, task_id, task_revision, attempt_no, runtime, host_id, department_id, employee_id,
+             workspace_id, parent_run_id, origin_run_id, run_state, acceptance_state, observation_state,
+             actor, policy_snapshot, deadline, version, last_event_seq, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', 'NOT_READY', 'FRESH', ?, ?, ?, 1, 0, ?, ?)`
+        )
+        .run(
+          runId,
+          input.task_id,
+          input.task_revision,
+          attemptNo,
+          input.runtime,
+          input.host_id,
+          input.department_id,
+          input.employee_id,
+          input.workspace_id ?? null,
+          input.parent_run_id ?? null,
+          input.origin_run_id ?? runId,
+          input.actor_id,
+          JSON.stringify(input.policy_snapshot),
+          input.deadline ?? null,
+          now,
+          now
+        );
+
+      let fencingToken = 1;
+      if (!input.skip_claim) {
+        this.db
+          .prepare(
+            `INSERT INTO runtime_claims (task_id, run_id, owner_id, lease_until, fencing_token, updated_at)
+             VALUES (?, ?, ?, ?, 1, ?)`
+          )
+          .run(input.task_id, runId, input.owner_id || "coordinator:primary", leaseUntil, now);
+      } else {
+        fencingToken = 0;
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO runtime_commands (
+             id, company_id, actor_id, operation, idempotency_key, request_hash, payload_json,
+             run_id, dispatch_state, result_json, version, created_at, updated_at
+           ) VALUES (?, ?, ?, 'CREATE_RUN', ?, ?, ?, ?, 'ACCEPTED', ?, 1, ?, ?)`
+        )
+        .run(
+          cmdId,
+          input.company_id,
+          input.actor_id,
+          input.idempotency_key,
+          input.request_hash,
+          JSON.stringify(input.payload_json),
+          runId,
+          JSON.stringify({ run_id: runId, run_state: "QUEUED", attempt_no: attemptNo }),
+          now,
+          now
+        );
+
+      this.appendEventInternal(runId, "RUN_QUEUED", `init:${runId}`, null, {
+        task_id: input.task_id,
+        attempt_no: attemptNo,
+        runtime: input.runtime,
+        actor: input.actor_id,
+      });
+
+      return {
+        run: this.getRun(runId)!,
+        command: this.getCommand(cmdId)!,
+        replayed: false,
+        fencing_token: fencingToken,
+      };
+    });
+  }
+
+  getTaskClaim(taskId: string): { task_id: string; run_id: string; owner_id: string; lease_until: string; fencing_token: number } | null {
+    const r = this.db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(taskId);
+    if (!r) return null;
+    return {
+      task_id: r.task_id,
+      run_id: r.run_id,
+      owner_id: r.owner_id,
+      lease_until: r.lease_until,
+      fencing_token: Number(r.fencing_token),
+    };
+  }
+
+  /**
+   * Takeover expired lease (AC-04): increments fencing_token atomically so stale worker writes are rejected!
+   */
+  takeoverExpiredClaim(taskId: string, newOwnerId: string, leaseMs = 30_000): {
+    acquired: boolean;
+    fencing_token: number;
+    run_id?: string;
+  } {
+    return this.withTransaction(() => {
+      const claim = this.getTaskClaim(taskId);
+      if (!claim) return { acquired: false, fencing_token: 0 };
+      const nowIso = utcNowIso();
+      if (claim.owner_id !== newOwnerId && Date.parse(claim.lease_until) > Date.now()) {
+        return { acquired: false, fencing_token: claim.fencing_token, run_id: claim.run_id };
+      }
+      const nextToken = claim.fencing_token + 1;
+      const nextLease = new Date(Date.now() + leaseMs).toISOString();
+      this.db
+        .prepare("UPDATE runtime_claims SET owner_id = ?, lease_until = ?, fencing_token = ?, updated_at = ? WHERE task_id = ?")
+        .run(newOwnerId, nextLease, nextToken, nowIso, taskId);
+      return { acquired: true, fencing_token: nextToken, run_id: claim.run_id };
+    });
+  }
+
+  renewClaim(taskId: string, ownerId: string, fencingToken: number, leaseMs = 30_000): boolean {
+    const nextLease = new Date(Date.now() + leaseMs).toISOString();
+    const res = this.db
+      .prepare(
+        "UPDATE runtime_claims SET lease_until = ?, updated_at = ? WHERE task_id = ? AND owner_id = ? AND fencing_token = ?"
+      )
+      .run(nextLease, utcNowIso(), taskId, ownerId, fencingToken);
+    return res.changes === 1;
+  }
+
+  assertFencingToken(taskId: string, expectedToken: number): void {
+    const claim = this.getTaskClaim(taskId);
+    if (!claim || claim.fencing_token !== expectedToken) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Fencing token cũ (${expectedToken}) bị từ chối cho task '${taskId}' (token hiện tại: ${claim?.fencing_token ?? "none"}).`
+      );
+    }
+  }
+
+  releaseTaskClaim(taskId: string, runId?: string): void {
+    if (runId) {
+      this.db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(taskId, runId);
+    } else {
+      this.db.prepare("DELETE FROM runtime_claims WHERE task_id = ?").run(taskId);
+    }
+  }
+
+  transferTaskClaimToSuccessor(taskId: string, oldRunId: string, newRunId: string, ownerId: string, leaseMs = 30_000): number {
+    return this.withTransaction(() => {
+      const claim = this.getTaskClaim(taskId);
+      const nextToken = (claim?.fencing_token || 0) + 1;
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+      if (claim) {
+        if (claim.run_id !== oldRunId) {
+          throw new RuntimeApiError(409, "STALE_TARGET", `Claim của task '${taskId}' đã chuyển sang run '${claim.run_id}'.`);
+        }
+        this.db
+          .prepare("UPDATE runtime_claims SET run_id = ?, owner_id = ?, lease_until = ?, fencing_token = ?, updated_at = ? WHERE task_id = ?")
+          .run(newRunId, ownerId, leaseUntil, nextToken, now, taskId);
+      } else {
+        this.db
+          .prepare("INSERT INTO runtime_claims (task_id, run_id, owner_id, lease_until, fencing_token, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(taskId, newRunId, ownerId, leaseUntil, nextToken, now);
+      }
+      return nextToken;
+    });
+  }
+
+  /* -------- SESSION CLAIMS (Invariant 2: one active foreground turn per session) -------- */
+  acquireSessionClaim(sessionId: string, runId: string, ownerId: string, leaseMs = 30_000): boolean {
+    return this.withTransaction(() => {
+      const existing = this.db.prepare("SELECT * FROM runtime_session_claims WHERE session_id = ?").get(sessionId);
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+      if (!existing) {
+        this.db
+          .prepare(
+            "INSERT INTO runtime_session_claims (session_id, run_id, owner_id, lease_until, fencing_token, updated_at) VALUES (?, ?, ?, ?, 1, ?)"
+          )
+          .run(sessionId, runId, ownerId, leaseUntil, now);
+        return true;
+      }
+      if (existing.run_id === runId) {
+        this.db
+          .prepare("UPDATE runtime_session_claims SET lease_until = ?, updated_at = ? WHERE session_id = ?")
+          .run(leaseUntil, now, sessionId);
+        return true;
+      }
+      if (Date.parse(existing.lease_until) <= Date.now()) {
+        this.db
+          .prepare(
+            "UPDATE runtime_session_claims SET run_id = ?, owner_id = ?, lease_until = ?, fencing_token = fencing_token + 1, updated_at = ? WHERE session_id = ?"
+          )
+          .run(runId, ownerId, leaseUntil, now, sessionId);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  releaseSessionClaim(sessionId: string, runId?: string): void {
+    if (runId) {
+      this.db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(sessionId, runId);
+    } else {
+      this.db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ?").run(sessionId);
+    }
+  }
+
+  /* -------- TRANSITION RUN WITH CAS VERSION & OPTIONAL FENCING TOKEN -------- */
+  transitionRun(
+    runId: string,
+    patch: {
+      run_state?: RunState;
+      acceptance_state?: AcceptanceState;
+      observation_state?: ObservationState;
+      session_id?: string | null;
+      external_turn_id?: string | null;
+      workspace_id?: string | null;
+      error_code?: string;
+      error_message?: string;
+      expected_version?: number;
+      fencing_token?: number;
+      event_type?: string;
+      event_payload?: Record<string, any>;
+      source_event_key?: string | null;
+    }
+  ): RuntimeRunRecord {
+    return this.withTransaction(() => {
+      const cur = this.getRun(runId);
+      if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${runId}'.`);
+      if (patch.expected_version !== undefined && cur.version !== patch.expected_version) {
+        throw new RuntimeApiError(
+          409,
+          "VERSION_CONFLICT",
+          `Run '${runId}' đang ở version ${cur.version}, không khớp expected_version ${patch.expected_version}.`
+        );
+      }
+      if (patch.fencing_token !== undefined) {
+        this.assertFencingToken(cur.task_id, patch.fencing_token);
+      }
+
+      const nextState = patch.run_state ?? cur.run_state;
+      assertRunTransition(cur.run_state, nextState);
+
+      const nextAcc = patch.acceptance_state ?? cur.acceptance_state;
+      if (!canTransitionAcceptance(cur.acceptance_state, nextAcc)) {
+        throw new RuntimeApiError(409, "VERSION_CONFLICT", `Invalid acceptance transition ${cur.acceptance_state} -> ${nextAcc}`);
+      }
+
+      const now = utcNowIso();
+      const startedAt = cur.started_at || (nextState === "RUNNING" ? now : null);
+      const finishedAt =
+        cur.finished_at || (nextState === "SUCCEEDED" || nextState === "FAILED" || nextState === "CANCELLED" ? now : null);
+
+      this.db
+        .prepare(
+          `UPDATE runtime_runs
+           SET run_state = ?, acceptance_state = ?, observation_state = ?,
+               session_id = ?, external_turn_id = ?, workspace_id = ?,
+               error_code = ?, error_message = ?,
+               started_at = ?, finished_at = ?, version = version + 1, updated_at = ?
+           WHERE id = ? AND version = ?`
+        )
+        .run(
+          nextState,
+          nextAcc,
+          patch.observation_state ?? cur.observation_state,
+          patch.session_id !== undefined ? patch.session_id : cur.session_id,
+          patch.external_turn_id !== undefined ? patch.external_turn_id : cur.external_turn_id,
+          patch.workspace_id !== undefined ? patch.workspace_id : cur.workspace_id,
+          patch.error_code ?? cur.error_code,
+          patch.error_message ?? cur.error_message,
+          startedAt,
+          finishedAt,
+          now,
+          runId,
+          cur.version
+        );
+
+      if (patch.event_type) {
+        this.appendEventInternal(runId, patch.event_type, patch.source_event_key ?? null, null, patch.event_payload || {
+          from: cur.run_state,
+          to: nextState,
+          acceptance_state: nextAcc,
+        });
+      }
+
+      return this.getRun(runId)!;
+    });
+  }
+
+  /* -------- SESSIONS -------- */
+  upsertSession(input: {
+    id?: string;
+    host_id: string;
+    external_agent_id: string;
+    employee_id: string;
+    department_id: string;
+    workspace_id?: string | null;
+    provider: string;
+    model: string;
+    parent_session_id?: string | null;
+    depth?: number;
+  }): { id: string; external_agent_id: string; host_id: string } {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM runtime_sessions WHERE host_id = ? AND external_agent_id = ?")
+        .get(input.host_id, input.external_agent_id);
+      const now = utcNowIso();
+      if (existing) {
+        this.db.prepare("UPDATE runtime_sessions SET updated_at = ? WHERE id = ?").run(now, existing.id);
+        return { id: existing.id, external_agent_id: existing.external_agent_id, host_id: existing.host_id };
+      }
+      const id = input.id || genId("SES");
+      this.db
+        .prepare(
+          `INSERT INTO runtime_sessions (id, host_id, external_agent_id, employee_id, department_id, workspace_id, provider, model, parent_session_id, depth, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`
+        )
+        .run(
+          id,
+          input.host_id,
+          input.external_agent_id,
+          input.employee_id,
+          input.department_id,
+          input.workspace_id ?? null,
+          input.provider,
+          input.model,
+          input.parent_session_id ?? null,
+          input.depth || 0,
+          now,
+          now
+        );
+      return { id, external_agent_id: input.external_agent_id, host_id: input.host_id };
+    });
+  }
+
+  getSession(sessionId: string): any | null {
+    return this.db.prepare("SELECT * FROM runtime_sessions WHERE id = ?").get(sessionId) || null;
+  }
+
+  /* -------- EVENTS & CURSOR OBSERVATION (AC-09) -------- */
+  private appendEventInternal(
+    runId: string,
+    eventType: string,
+    sourceEventKey: string | null,
+    sourceCursor: string | null,
+    payload: Record<string, any>,
+    occurredAt?: string
+  ): RuntimeEventRecord {
+    if (sourceEventKey) {
+      const dup = this.db
+        .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND source_event_key = ?")
+        .get(runId, sourceEventKey);
+      if (dup) return this.mapEvent(dup);
+    }
+    const maxSeqRow = this.db
+      .prepare("SELECT COALESCE(MAX(event_seq), 0) AS s FROM runtime_events WHERE run_id = ?")
+      .get(runId);
+    const nextSeq = Number(maxSeqRow?.s || 0) + 1;
+    const now = utcNowIso();
+    const id = genId("EVT");
+    this.db
+      .prepare(
+        `INSERT INTO runtime_events (event_id, run_id, event_seq, event_type, source_event_key, source_cursor, payload, occurred_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, runId, nextSeq, eventType, sourceEventKey, sourceCursor, JSON.stringify(payload), occurredAt || now, now);
+    this.db.prepare("UPDATE runtime_runs SET last_event_seq = ?, updated_at = ? WHERE id = ?").run(nextSeq, now, runId);
+    return {
+      event_id: id,
+      run_id: runId,
+      event_seq: nextSeq,
+      event_type: eventType,
+      source_event_key: sourceEventKey,
+      source_cursor: sourceCursor,
+      payload,
+      occurred_at: occurredAt || now,
+      received_at: now,
+    };
+  }
+
+  appendEvent(
+    runId: string,
+    eventType: string,
+    payload: Record<string, any>,
+    opts: { sourceEventKey?: string | null; sourceCursor?: string | null; occurredAt?: string } = {}
+  ): RuntimeEventRecord {
+    return this.withTransaction(() =>
+      this.appendEventInternal(runId, eventType, opts.sourceEventKey ?? null, opts.sourceCursor ?? null, payload, opts.occurredAt)
+    );
+  }
+
+  private mapEvent(r: any): RuntimeEventRecord {
+    return {
+      event_id: r.event_id,
+      run_id: r.run_id,
+      event_seq: Number(r.event_seq),
+      event_type: r.event_type,
+      source_event_key: r.source_event_key ?? null,
+      source_cursor: r.source_cursor ?? null,
+      payload: parseJsonCol(r.payload, {}),
+      occurred_at: r.occurred_at,
+      received_at: r.received_at,
+    };
+  }
+
+  listEventsAfter(runId: string, afterSeq = 0, limit = 200): RuntimeEventRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_events WHERE run_id = ? AND event_seq > ? ORDER BY event_seq ASC LIMIT ?")
+      .all(runId, afterSeq, limit);
+    return rows.map((r) => this.mapEvent(r));
+  }
+
+  commitObservationEvents(params: {
+    session_id: string;
+    run_id: string;
+    observer_owner: string;
+    source_epoch: number;
+    source_seq: number;
+    history_complete: boolean;
+    events: Array<{
+      source_event_key: string;
+      source_cursor: string;
+      event_type: string;
+      payload: Record<string, any>;
+      occurred_at: string;
+    }>;
+  }): { inserted: number; epoch_replaced: boolean } {
+    return this.withTransaction(() => {
+      const prev = this.db.prepare("SELECT * FROM runtime_observations WHERE session_id = ?").get(params.session_id);
+      const now = utcNowIso();
+      let epochReplaced = false;
+      let projVer = prev ? Number(prev.projection_version || 1) : 1;
+
+      if (prev && params.source_epoch > Number(prev.source_epoch || 1)) {
+        epochReplaced = true;
+        projVer += 1;
+        this.appendEventInternal(params.run_id, "TIMELINE_EPOCH_REPLACED", `epoch:${params.source_epoch}`, null, {
+          previous_epoch: prev.source_epoch,
+          new_epoch: params.source_epoch,
+          projection_version: projVer,
+        });
+      }
+
+      let inserted = 0;
+      for (const ev of params.events) {
+        const dup = this.db
+          .prepare("SELECT 1 FROM runtime_events WHERE run_id = ? AND source_event_key = ?")
+          .get(params.run_id, ev.source_event_key);
+        if (!dup) {
+          this.appendEventInternal(params.run_id, ev.event_type, ev.source_event_key, ev.source_cursor, ev.payload, ev.occurred_at);
+          inserted++;
+        }
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO runtime_observations (session_id, observer_owner, source_epoch, source_seq, projection_version, history_complete, last_observed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET
+             observer_owner=excluded.observer_owner,
+             source_epoch=excluded.source_epoch,
+             source_seq=excluded.source_seq,
+             projection_version=excluded.projection_version,
+             history_complete=excluded.history_complete,
+             last_observed_at=excluded.last_observed_at`
+        )
+        .run(
+          params.session_id,
+          params.observer_owner,
+          params.source_epoch,
+          params.source_seq,
+          projVer,
+          params.history_complete ? 1 : 0,
+          now
+        );
+
+      return { inserted, epoch_replaced: epochReplaced };
+    });
+  }
+
+  /* -------- WORKSPACES -------- */
+  createWorkspace(input: {
+    repo_id: string;
+    backend_workspace_id?: string;
+    kind: WorkspaceKind;
+    canonical_path: string;
+    base_commit?: string;
+    branch?: string;
+    task_id: string;
+    retention_until?: string | null;
+  }): RuntimeWorkspaceRecord {
+    const id = genId("WS");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_workspaces (id, repo_id, backend_workspace_id, kind, canonical_path, base_commit, branch, task_id, lifecycle, version, retention_until, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.repo_id,
+        input.backend_workspace_id || id,
+        input.kind,
+        input.canonical_path,
+        input.base_commit || "",
+        input.branch || "",
+        input.task_id,
+        input.retention_until ?? null,
+        now,
+        now
+      );
+    return this.getWorkspace(id)!;
+  }
+
+  getWorkspace(id: string): RuntimeWorkspaceRecord | null {
+    const r = this.db.prepare("SELECT * FROM runtime_workspaces WHERE id = ?").get(id);
+    if (!r) return null;
+    return {
+      id: r.id,
+      repo_id: r.repo_id,
+      backend_workspace_id: r.backend_workspace_id,
+      kind: r.kind,
+      canonical_path: r.canonical_path,
+      base_commit: r.base_commit,
+      branch: r.branch,
+      task_id: r.task_id,
+      lifecycle: r.lifecycle,
+      version: Number(r.version),
+      retention_until: r.retention_until ?? null,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  }
+
+  listWorkspaces(taskId?: string): RuntimeWorkspaceRecord[] {
+    const rows = taskId
+      ? this.db.prepare("SELECT * FROM runtime_workspaces WHERE task_id = ? ORDER BY created_at DESC").all(taskId)
+      : this.db.prepare("SELECT * FROM runtime_workspaces ORDER BY created_at DESC LIMIT 100").all();
+    return rows.map((r) => this.getWorkspace(r.id)!);
+  }
+
+  updateWorkspaceLifecycle(id: string, lifecycle: "ACTIVE" | "ARCHIVED" | "CLEANED", expectedVersion?: number): RuntimeWorkspaceRecord {
+    return this.withTransaction(() => {
+      const cur = this.getWorkspace(id);
+      if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy workspace '${id}'.`);
+      if (expectedVersion !== undefined && cur.version !== expectedVersion) {
+        throw new RuntimeApiError(409, "VERSION_CONFLICT", `Workspace version ${cur.version} != ${expectedVersion}.`);
+      }
+      this.db
+        .prepare("UPDATE runtime_workspaces SET lifecycle = ?, version = version + 1, updated_at = ? WHERE id = ?")
+        .run(lifecycle, utcNowIso(), id);
+      return this.getWorkspace(id)!;
+    });
+  }
+
+  /* -------- ARTIFACTS & ACCEPTANCE (AC-10, AC-12) -------- */
+  recordArtifact(input: Omit<RuntimeArtifactRecord, "id" | "created_at">): RuntimeArtifactRecord {
+    const id = genId("ART");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_artifacts (id, run_id, output_relative_path, media_type, byte_size, sha256, validation_result, exporter_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.run_id,
+        input.output_relative_path,
+        input.media_type,
+        input.byte_size,
+        input.sha256,
+        JSON.stringify(input.validation_result),
+        input.exporter_version,
+        now
+      );
+    this.appendEvent(input.run_id, "ARTIFACT_EXPORTED", {
+      artifact_id: id,
+      path: input.output_relative_path,
+      sha256: input.sha256,
+      valid: input.validation_result.valid,
+    });
+    return { id, ...input, created_at: now };
+  }
+
+  listArtifactsForRun(runId: string): RuntimeArtifactRecord[] {
+    const rows = this.db.prepare("SELECT * FROM runtime_artifacts WHERE run_id = ? ORDER BY created_at ASC").all(runId);
+    return rows.map((r) => ({
+      id: r.id,
+      run_id: r.run_id,
+      output_relative_path: r.output_relative_path,
+      media_type: r.media_type,
+      byte_size: Number(r.byte_size),
+      sha256: r.sha256,
+      validation_result: parseJsonCol(r.validation_result, { valid: false, checks: [], errors: [] }),
+      exporter_version: r.exporter_version,
+      created_at: r.created_at,
+    }));
+  }
+
+  recordAcceptance(input: Omit<RuntimeAcceptanceRecord, "id" | "created_at"> & { expected_run_version?: number }): {
+    receipt: RuntimeAcceptanceRecord;
+    run: RuntimeRunRecord;
+    outbox_operation_id: string | null;
+  } {
+    return this.withTransaction(() => {
+      const run = this.getRun(input.run_id);
+      if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${input.run_id}'.`);
+      if (input.expected_run_version !== undefined && run.version !== input.expected_run_version) {
+        throw new RuntimeApiError(409, "VERSION_CONFLICT", `Run version ${run.version} != ${input.expected_run_version}.`);
+      }
+
+      const id = genId("ACC");
+      const now = utcNowIso();
+      this.db
+        .prepare(
+          `INSERT INTO runtime_acceptance (id, run_id, criteria_version, artifact_hashes, checks, decision, reason, successor_run_id, actor, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.run_id,
+          input.criteria_version,
+          JSON.stringify(input.artifact_hashes),
+          JSON.stringify(input.checks),
+          input.decision,
+          input.reason,
+          input.successor_run_id,
+          input.actor,
+          now
+        );
+
+      const nextRun = this.transitionRun(input.run_id, {
+        acceptance_state: input.decision,
+        event_type: `ACCEPTANCE_${input.decision}`,
+        event_payload: {
+          acceptance_id: id,
+          decision: input.decision,
+          actor: input.actor,
+          artifact_hashes: input.artifact_hashes,
+          successor_run_id: input.successor_run_id,
+        },
+      });
+
+      let outboxOpId: string | null = null;
+      if (input.decision === "PASSED" || input.decision === "FAILED") {
+        outboxOpId = this.enqueueOutboxInternal({
+          aggregate_id: run.task_id,
+          aggregate_version: nextRun.version,
+          target: "AGENT_TASK_PROJECTION",
+          payload: {
+            task_id: run.task_id,
+            department_id: run.department_id,
+            run_id: run.id,
+            acceptance_id: id,
+            decision: input.decision,
+            artifact_hashes: input.artifact_hashes,
+            actor: input.actor,
+          },
+        });
+        // Release active task claim once acceptance decision is committed + queued in outbox
+        this.releaseTaskClaim(run.task_id, run.id);
+      }
+
+      return {
+        receipt: { id, ...input, created_at: now },
+        run: nextRun,
+        outbox_operation_id: outboxOpId,
+      };
+    });
+  }
+
+  listAcceptancesForRun(runId: string): RuntimeAcceptanceRecord[] {
+    const rows = this.db.prepare("SELECT * FROM runtime_acceptance WHERE run_id = ? ORDER BY created_at DESC").all(runId);
+    return rows.map((r) => ({
+      id: r.id,
+      run_id: r.run_id,
+      criteria_version: Number(r.criteria_version),
+      artifact_hashes: parseJsonCol(r.artifact_hashes, []),
+      checks: parseJsonCol(r.checks, []),
+      decision: r.decision,
+      reason: r.reason || "",
+      successor_run_id: r.successor_run_id ?? null,
+      actor: r.actor,
+      created_at: r.created_at,
+    }));
+  }
+
+  /* -------- PERMISSIONS -------- */
+  createPermissionRequest(input: {
+    session_id: string;
+    run_id: string;
+    turn_id: string;
+    request_hash: string;
+    summary: string;
+    expires_in_ms?: number;
+  }): RuntimePermissionRecord {
+    const id = genId("PRM");
+    const now = utcNowIso();
+    const expiresAt = new Date(Date.now() + (input.expires_in_ms || 15 * 60 * 1000)).toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_permissions (permission_id, session_id, run_id, turn_id, request_hash, summary, status, expires_at, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, 1, ?, ?)`
+      )
+      .run(id, input.session_id, input.run_id, input.turn_id, input.request_hash, input.summary, expiresAt, now, now);
+    return this.getPermission(id)!;
+  }
+
+  getPermission(permissionId: string): RuntimePermissionRecord | null {
+    const r = this.db.prepare("SELECT * FROM runtime_permissions WHERE permission_id = ?").get(permissionId);
+    if (!r) return null;
+    return {
+      permission_id: r.permission_id,
+      session_id: r.session_id,
+      run_id: r.run_id,
+      turn_id: r.turn_id,
+      request_hash: r.request_hash,
+      summary: r.summary,
+      status: r.status,
+      expires_at: r.expires_at,
+      decision_actor: r.decision_actor ?? null,
+      decision_receipt: parseJsonCol(r.decision_receipt, null),
+      version: Number(r.version),
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  }
+
+  listPermissionsForRun(runId: string): RuntimePermissionRecord[] {
+    const rows = this.db.prepare("SELECT * FROM runtime_permissions WHERE run_id = ? ORDER BY created_at DESC").all(runId);
+    return rows.map((r) => this.getPermission(r.permission_id)!);
+  }
+
+  decidePermission(permissionId: string, decision: "allow" | "deny", actor: string, receipt: Record<string, any>, expectedVersion?: number): RuntimePermissionRecord {
+    return this.withTransaction(() => {
+      const cur = this.getPermission(permissionId);
+      if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy permission '${permissionId}'.`);
+      if (expectedVersion !== undefined && cur.version !== expectedVersion) {
+        throw new RuntimeApiError(409, "VERSION_CONFLICT", `Permission version ${cur.version} != ${expectedVersion}.`);
+      }
+      if (cur.status !== "PENDING") {
+        throw new RuntimeApiError(409, "STALE_TARGET", `Permission '${permissionId}' đã ở trạng thái ${cur.status}.`);
+      }
+      if (decision === "allow" && Date.parse(cur.expires_at) < Date.now()) {
+        this.db.prepare("UPDATE runtime_permissions SET status = 'EXPIRED', version = version + 1, updated_at = ? WHERE permission_id = ?").run(utcNowIso(), permissionId);
+        throw new RuntimeApiError(409, "STALE_TARGET", `Permission '${permissionId}' đã hết hạn, không thể áp cho lượt mới.`);
+      }
+      const nextStatus = decision === "allow" ? "ALLOWED" : "DENIED";
+      this.db
+        .prepare(
+          "UPDATE runtime_permissions SET status = ?, decision_actor = ?, decision_receipt = ?, version = version + 1, updated_at = ? WHERE permission_id = ?"
+        )
+        .run(nextStatus, actor, JSON.stringify(receipt), utcNowIso(), permissionId);
+      return this.getPermission(permissionId)!;
+    });
+  }
+
+  /* -------- MESSAGES & PARENT-CHILD SUBSCRIPTIONS (RT-08) -------- */
+  createMessage(input: {
+    command_id: string;
+    source_session_id?: string | null;
+    target_session_id?: string | null;
+    source_run_id?: string | null;
+    target_run_id: string;
+    resulting_run_id?: string | null;
+    handoff_id?: string | null;
+    mode: MessageMode;
+    payload_hash: string;
+    body_text: string;
+    delivery_state?: DeliveryState;
+    receipt?: Record<string, any> | null;
+    expires_at?: string | null;
+  }): RuntimeMessageRecord {
+    const id = genId("MSG");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_messages (
+          message_id, command_id, source_session_id, target_session_id, source_run_id, target_run_id,
+          resulting_run_id, handoff_id, mode, payload_hash, body_text, delivery_state, receipt, expires_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.command_id,
+        input.source_session_id ?? null,
+        input.target_session_id ?? null,
+        input.source_run_id ?? null,
+        input.target_run_id,
+        input.resulting_run_id ?? null,
+        input.handoff_id ?? null,
+        input.mode,
+        input.payload_hash,
+        input.body_text,
+        input.delivery_state || "ACCEPTED",
+        input.receipt ? JSON.stringify(input.receipt) : null,
+        input.expires_at ?? null,
+        now,
+        now
+      );
+    return this.getMessage(id)!;
+  }
+
+  getMessage(messageId: string): RuntimeMessageRecord | null {
+    const r = this.db.prepare("SELECT * FROM runtime_messages WHERE message_id = ?").get(messageId);
+    if (!r) return null;
+    return {
+      message_id: r.message_id,
+      command_id: r.command_id,
+      source_session_id: r.source_session_id ?? null,
+      target_session_id: r.target_session_id ?? null,
+      source_run_id: r.source_run_id ?? null,
+      target_run_id: r.target_run_id,
+      resulting_run_id: r.resulting_run_id ?? null,
+      handoff_id: r.handoff_id ?? null,
+      mode: r.mode as MessageMode,
+      payload_hash: r.payload_hash,
+      body_text: r.body_text,
+      delivery_state: r.delivery_state as DeliveryState,
+      receipt: parseJsonCol(r.receipt, null),
+      expires_at: r.expires_at ?? null,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  }
+
+  updateMessage(messageId: string, patch: { delivery_state?: DeliveryState; resulting_run_id?: string | null; receipt?: Record<string, any> | null }): RuntimeMessageRecord {
+    const cur = this.getMessage(messageId);
+    if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy message '${messageId}'.`);
+    this.db
+      .prepare("UPDATE runtime_messages SET delivery_state = ?, resulting_run_id = ?, receipt = ?, updated_at = ? WHERE message_id = ?")
+      .run(
+        patch.delivery_state ?? cur.delivery_state,
+        patch.resulting_run_id !== undefined ? patch.resulting_run_id : cur.resulting_run_id,
+        patch.receipt !== undefined ? JSON.stringify(patch.receipt) : JSON.stringify(cur.receipt),
+        utcNowIso(),
+        messageId
+      );
+    return this.getMessage(messageId)!;
+  }
+
+  listMessagesForRun(runId: string): RuntimeMessageRecord[] {
+    const rows = this.db.prepare("SELECT * FROM runtime_messages WHERE target_run_id = ? ORDER BY created_at ASC").all(runId);
+    return rows.map((r) => this.getMessage(r.message_id)!);
+  }
+
+  createFinishSubscription(input: {
+    parent_session_id?: string | null;
+    parent_run_id: string;
+    child_session_id?: string | null;
+    child_run_id: string;
+    ownership_policy?: string;
+  }): { subscription_id: string } {
+    const existing = this.db
+      .prepare("SELECT subscription_id FROM runtime_finish_subscriptions WHERE parent_run_id = ? AND child_run_id = ?")
+      .get(input.parent_run_id, input.child_run_id);
+    if (existing) return { subscription_id: existing.subscription_id };
+    const id = genId("SUB");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_finish_subscriptions (subscription_id, parent_session_id, parent_run_id, child_session_id, child_run_id, ownership_policy, delivery_state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`
+      )
+      .run(id, input.parent_session_id ?? null, input.parent_run_id, input.child_session_id ?? null, input.child_run_id, input.ownership_policy || "PARENT_OBSERVES", now, now);
+    return { subscription_id: id };
+  }
+
+  listActiveChildren(parentRunId: string): RuntimeRunRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_runs WHERE parent_run_id = ? AND run_state NOT IN ('SUCCEEDED','FAILED','CANCELLED')")
+      .all(parentRunId);
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  listChildren(parentRunId: string): RuntimeRunRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_runs WHERE parent_run_id = ? ORDER BY created_at ASC")
+      .all(parentRunId);
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  listRunsByWorkspace(workspaceId: string): RuntimeRunRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_runs WHERE workspace_id = ? ORDER BY created_at DESC")
+      .all(workspaceId);
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  listExpiredClaims(nowIso = utcNowIso()): Array<{ task_id: string; run_id: string; owner_id: string; lease_until: string; fencing_token: number }> {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_claims WHERE lease_until <= ?")
+      .all(nowIso);
+    return rows.map((r) => ({
+      task_id: r.task_id,
+      run_id: r.run_id,
+      owner_id: r.owner_id,
+      lease_until: r.lease_until,
+      fencing_token: Number(r.fencing_token),
+    }));
+  }
+
+  listAllActiveClaims(): Array<{ task_id: string; run_id: string; owner_id: string; lease_until: string; fencing_token: number }> {
+    const rows = this.db.prepare("SELECT * FROM runtime_claims").all();
+    return rows.map((r) => ({
+      task_id: r.task_id,
+      run_id: r.run_id,
+      owner_id: r.owner_id,
+      lease_until: r.lease_until,
+      fencing_token: Number(r.fencing_token),
+    }));
+  }
+
+  listFinishSubscriptionsForChild(childRunId: string): Array<{
+    subscription_id: string;
+    parent_run_id: string;
+    child_run_id: string;
+    delivery_state: string;
+  }> {
+    return this.db
+      .prepare("SELECT subscription_id, parent_run_id, child_run_id, delivery_state FROM runtime_finish_subscriptions WHERE child_run_id = ?")
+      .all(childRunId);
+  }
+
+  markFinishSubscriptionNotified(subscriptionId: string, outcomeVersion: number, notificationId: string): void {
+    this.db
+      .prepare(
+        "UPDATE runtime_finish_subscriptions SET observed_outcome_version = ?, notification_id = ?, delivery_state = 'NOTIFIED', updated_at = ? WHERE subscription_id = ?"
+      )
+      .run(outcomeVersion, notificationId, utcNowIso(), subscriptionId);
+  }
+
+  /* -------- OUTBOX & APPLIED OPERATIONS (AC-13) -------- */
+  private enqueueOutboxInternal(input: {
+    aggregate_id: string;
+    aggregate_version: number;
+    target: string;
+    payload: Record<string, any>;
+  }): string {
+    const opId = genId("OUT");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_outbox (operation_id, aggregate_id, aggregate_version, target, payload, delivery_state, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)`
+      )
+      .run(opId, input.aggregate_id, input.aggregate_version, input.target, JSON.stringify(input.payload), now, now);
+    return opId;
+  }
+
+  enqueueOutbox(input: { aggregate_id: string; aggregate_version: number; target: string; payload: Record<string, any> }): string {
+    return this.enqueueOutboxInternal(input);
+  }
+
+  listPendingOutbox(limit = 50): Array<{
+    operation_id: string;
+    aggregate_id: string;
+    aggregate_version: number;
+    target: string;
+    payload: Record<string, any>;
+    attempts: number;
+  }> {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_outbox WHERE delivery_state = 'PENDING' ORDER BY created_at ASC LIMIT ?")
+      .all(limit);
+    return rows.map((r) => ({
+      operation_id: r.operation_id,
+      aggregate_id: r.aggregate_id,
+      aggregate_version: Number(r.aggregate_version),
+      target: r.target,
+      payload: parseJsonCol(r.payload, {}),
+      attempts: Number(r.attempts),
+    }));
+  }
+
+  isOperationApplied(operationId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM runtime_applied_operations WHERE operation_id = ?").get(operationId));
+  }
+
+  markOutboxApplied(operationId: string, target: string): void {
+    this.withTransaction(() => {
+      const now = utcNowIso();
+      this.db
+        .prepare("INSERT OR IGNORE INTO runtime_applied_operations (operation_id, target, applied_at) VALUES (?, ?, ?)")
+        .run(operationId, target, now);
+      this.db
+        .prepare("UPDATE runtime_outbox SET delivery_state = 'APPLIED', attempts = attempts + 1, updated_at = ? WHERE operation_id = ?")
+        .run(now, operationId);
+    });
+  }
+
+  markOutboxRetryError(operationId: string, errorMsg: string): void {
+    this.db
+      .prepare("UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
+      .run(errorMsg.slice(0, 500), utcNowIso(), operationId);
+  }
+
+  /* -------- TRIGGERS & INTEGRATION EVENTS (RT-09, AC-17) -------- */
+  createTriggerRule(input: Omit<TriggerRuleRecord, "rule_id" | "version" | "created_at" | "updated_at">): TriggerRuleRecord {
+    const id = genId("TRG");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO trigger_rules (rule_id, version, name, source, connector_id, event_types, filter_spec, task_template_id, allowed_scope, enabled, dedup_policy, expiry_seconds, max_concurrency, created_at, updated_at)
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.name,
+        input.source,
+        input.connector_id,
+        JSON.stringify(input.event_types),
+        JSON.stringify(input.filter_spec),
+        input.task_template_id,
+        input.allowed_scope,
+        input.enabled ? 1 : 0,
+        input.dedup_policy || "DELIVERY_ID",
+        input.expiry_seconds || 3600,
+        input.max_concurrency || 2,
+        now,
+        now
+      );
+    return this.getTriggerRule(id)!;
+  }
+
+  private mapTriggerRule(r: any): TriggerRuleRecord {
+    return {
+      rule_id: r.rule_id,
+      version: Number(r.version),
+      name: r.name,
+      source: r.source,
+      connector_id: r.connector_id,
+      event_types: parseJsonCol(r.event_types, []),
+      filter_spec: parseJsonCol(r.filter_spec, []),
+      task_template_id: r.task_template_id,
+      allowed_scope: r.allowed_scope,
+      enabled: Boolean(r.enabled),
+      dedup_policy: r.dedup_policy,
+      expiry_seconds: Number(r.expiry_seconds),
+      max_concurrency: Number(r.max_concurrency),
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+  }
+
+  getTriggerRule(ruleId: string): TriggerRuleRecord | null {
+    const r = this.db.prepare("SELECT * FROM trigger_rules WHERE rule_id = ?").get(ruleId);
+    return r ? this.mapTriggerRule(r) : null;
+  }
+
+  listTriggerRules(enabledOnly?: boolean): TriggerRuleRecord[] {
+    const rows =
+      enabledOnly === undefined
+        ? this.db.prepare("SELECT * FROM trigger_rules ORDER BY created_at DESC").all()
+        : this.db.prepare("SELECT * FROM trigger_rules WHERE enabled = ? ORDER BY created_at DESC").all(enabledOnly ? 1 : 0);
+    return rows.map((r) => this.mapTriggerRule(r));
+  }
+
+  patchTriggerRule(ruleId: string, expectedVersion: number, patch: Partial<TriggerRuleRecord>): TriggerRuleRecord {
+    return this.withTransaction(() => {
+      const cur = this.getTriggerRule(ruleId);
+      if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy trigger rule '${ruleId}'.`);
+      if (cur.version !== expectedVersion) {
+        throw new RuntimeApiError(409, "VERSION_CONFLICT", `Trigger rule '${ruleId}' version ${cur.version} != If-Match ${expectedVersion}.`);
+      }
+      this.db
+        .prepare(
+          `UPDATE trigger_rules
+           SET name = ?, event_types = ?, filter_spec = ?, task_template_id = ?, allowed_scope = ?,
+               enabled = ?, dedup_policy = ?, expiry_seconds = ?, max_concurrency = ?, version = version + 1, updated_at = ?
+           WHERE rule_id = ?`
+        )
+        .run(
+          patch.name ?? cur.name,
+          JSON.stringify(patch.event_types ?? cur.event_types),
+          JSON.stringify(patch.filter_spec ?? cur.filter_spec),
+          patch.task_template_id ?? cur.task_template_id,
+          patch.allowed_scope ?? cur.allowed_scope,
+          patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : cur.enabled ? 1 : 0,
+          patch.dedup_policy ?? cur.dedup_policy,
+          patch.expiry_seconds ?? cur.expiry_seconds,
+          patch.max_concurrency ?? cur.max_concurrency,
+          utcNowIso(),
+          ruleId
+        );
+      return this.getTriggerRule(ruleId)!;
+    });
+  }
+
+  recordIntegrationEvent(input: {
+    source: string;
+    connector_id: string;
+    external_event_id: string;
+    event_type: string;
+    payload_hash: string;
+    sanitized_payload: Record<string, any>;
+    correlation_id?: string | null;
+    origin_run_id?: string | null;
+    status?: string;
+    occurred_at?: string;
+  }): { event_id: string; duplicate: boolean; status: string } {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM integration_events WHERE connector_id = ? AND external_event_id = ?")
+        .get(input.connector_id, input.external_event_id);
+      if (existing) {
+        if (existing.payload_hash !== input.payload_hash) {
+          throw new RuntimeApiError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            `External event '${input.external_event_id}' trên connector '${input.connector_id}' có payload hash khác bản gốc.`
+          );
+        }
+        return { event_id: existing.event_id, duplicate: true, status: existing.status };
+      }
+      const id = genId("IEVT");
+      const now = utcNowIso();
+      this.db
+        .prepare(
+          `INSERT INTO integration_events (event_id, source, connector_id, external_event_id, event_type, payload_hash, sanitized_payload, correlation_id, origin_run_id, status, occurred_at, received_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.source,
+          input.connector_id,
+          input.external_event_id,
+          input.event_type,
+          input.payload_hash,
+          JSON.stringify(input.sanitized_payload),
+          input.correlation_id ?? null,
+          input.origin_run_id ?? null,
+          input.status || "RECEIVED",
+          input.occurred_at || now,
+          now
+        );
+      return { event_id: id, duplicate: false, status: input.status || "RECEIVED" };
+    });
+  }
+
+  recordTriggerRun(input: {
+    event_id: string;
+    rule_id: string;
+    rule_version: number;
+    match_result: string;
+    task_id?: string | null;
+    run_id?: string | null;
+    status: string;
+    receipt?: Record<string, any> | null;
+  }): { id: string; duplicate: boolean } {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT id FROM trigger_runs WHERE event_id = ? AND rule_id = ? AND rule_version = ?")
+        .get(input.event_id, input.rule_id, input.rule_version);
+      if (existing) return { id: existing.id, duplicate: true };
+      const id = genId("TRUN");
+      this.db
+        .prepare(
+          `INSERT INTO trigger_runs (id, event_id, rule_id, rule_version, match_result, task_id, run_id, status, receipt, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.event_id,
+          input.rule_id,
+          input.rule_version,
+          input.match_result,
+          input.task_id ?? null,
+          input.run_id ?? null,
+          input.status,
+          input.receipt ? JSON.stringify(input.receipt) : null,
+          utcNowIso()
+        );
+      return { id, duplicate: false };
+    });
+  }
+
+  updateIntegrationEventStatus(eventId: string, status: string): void {
+    this.db.prepare("UPDATE integration_events SET status = ? WHERE event_id = ?").run(status, eventId);
+  }
+
+  listTriggerRuns(limit = 50): Array<{
+    id: string;
+    event_id: string;
+    rule_id: string;
+    rule_version: number;
+    match_result: string;
+    task_id: string | null;
+    run_id: string | null;
+    status: string;
+    receipt: Record<string, any> | null;
+    created_at: string;
+  }> {
+    const rows = this.db.prepare("SELECT * FROM trigger_runs ORDER BY created_at DESC LIMIT ?").all(limit);
+    return rows.map((r) => ({
+      id: r.id,
+      event_id: r.event_id,
+      rule_id: r.rule_id,
+      rule_version: Number(r.rule_version),
+      match_result: r.match_result,
+      task_id: r.task_id ?? null,
+      run_id: r.run_id ?? null,
+      status: r.status,
+      receipt: parseJsonCol(r.receipt, null),
+      created_at: r.created_at,
+    }));
+  }
+
+  countActiveRunsForTriggerRule(ruleId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM trigger_runs tr
+         JOIN runtime_runs rr ON tr.run_id = rr.id
+         WHERE tr.rule_id = ?
+           AND rr.run_state IN ('QUEUED','STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED','RECONCILING')`
+      )
+      .get(ruleId);
+    return Number(row?.cnt || 0);
+  }
+
+  listIntegrationEvents(limit = 50): Array<any> {
+    const rows = this.db.prepare("SELECT * FROM integration_events ORDER BY received_at DESC LIMIT ?").all(limit);
+    return rows.map((r) => ({
+      ...r,
+      sanitized_payload: parseJsonCol(r.sanitized_payload, {}),
+    }));
+  }
+
+  getDashboardMetrics() {
+    const counts = this.db
+      .prepare(
+        `SELECT
+          SUM(CASE WHEN run_state = 'QUEUED' THEN 1 ELSE 0 END) AS queued,
+          SUM(CASE WHEN run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED') THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN run_state = 'RECONCILING' OR observation_state != 'FRESH' THEN 1 ELSE 0 END) AS stale_or_reconciling,
+          SUM(CASE WHEN run_state = 'SUCCEEDED' AND acceptance_state = 'PENDING' THEN 1 ELSE 0 END) AS pending_acceptance,
+          SUM(CASE WHEN run_state = 'FAILED' THEN 1 ELSE 0 END) AS failed
+         FROM runtime_runs`
+      )
+      .get();
+    const outboxPending = this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_outbox WHERE delivery_state = 'PENDING'").get();
+    const unresolvedCmds = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM runtime_commands WHERE dispatch_state IN ('UNKNOWN','WAITING_EXTERNAL')")
+      .get();
+    const pendingPerms = this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_permissions WHERE status = 'PENDING'").get();
+    return {
+      queue_depth: Number(counts?.queued || 0),
+      active_runs: Number(counts?.active || 0),
+      stale_or_reconciling: Number(counts?.stale_or_reconciling || 0),
+      pending_acceptance: Number(counts?.pending_acceptance || 0),
+      error_count: Number(counts?.failed || 0),
+      projection_backlog: Number(outboxPending?.cnt || 0),
+      unresolved_commands: Number(unresolvedCmds?.cnt || 0),
+      pending_permissions: Number(pendingPerms?.cnt || 0),
+    };
+  }
+}
+
+const storeCache = new Map<string, RuntimeStore>();
+
+export function getRuntimeStore(root?: string): RuntimeStore {
+  const resolved = path.resolve(root || getGroupRoot());
+  let inst = storeCache.get(resolved);
+  if (!inst) {
+    inst = new RuntimeStore(resolved);
+    storeCache.set(resolved, inst);
+  }
+  return inst;
+}

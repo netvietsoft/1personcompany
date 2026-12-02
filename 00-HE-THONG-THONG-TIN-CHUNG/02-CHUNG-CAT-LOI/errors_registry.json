@@ -162,6 +162,42 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-02 09:11:33"
+    },
+    {
+      "id": "ERR-015",
+      "title": "Paseo adapter ghi STOPPED dù lệnh stop thất bại",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "STATIC_CODE_FINDING: stopPaseoAgent ghi STOPPED dù spawnCapture trả code khác 0; xác nhận từ agent-runtime-base.ts:563-576, chưa tái hiện runtime. Timeout launcher 240s ngắn hơn Python 300s/CLI 5m; nguy cơ trùng việc khi fallback là suy luận chưa kiểm thử. Không có lỗi công cụ chặn hoàn thành đánh giá.",
+      "root_cause": "Phân tích tĩnh agent-runtime-base.ts:567-576: vòng lặp cập nhật job và saveRuntimeJobsStore chạy vô điều kiện sau spawnCapture; res.code chỉ được kiểm tra ở giá trị trả về. Chưa kích hoạt tình huống lỗi thực tế trong lần đánh giá.",
+      "guardrail": "Chỉ xác nhận STOPPED khi backend xác nhận dừng. Nếu lệnh lỗi hoặc timeout, giữ trạng thái chưa xác nhận và đối soát agent ID; bổ sung ca kiểm thử stop thất bại trước khi nghiệm thu vận hành. Lỗi mới được ghi nhận, chưa sửa code trong tác vụ so sánh.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 09:55:29"
+    },
+    {
+      "id": "ERR-016",
+      "title": "Guard dừng khẩn ở runtime route đặt sai phía claim và stop",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "STATIC_CODE_FINDING: api/runtime/route.ts xử lý WORKER_CLAIM_NEXT trước guard emergency_stop nhưng PASEO_STOP sau guard; chưa test runtime. Đã đưa RT-02/AC-08 vào đặc tả. RECOVERED: đọc company.config.json ở root không tồn tại, đã tìm đúng dưới 01-DINH-HUONG-TAM-NHIN; một patch tài liệu sai thứ tự context đã được áp lại thành công. Không còn lỗi chặn bàn giao tài liệu.",
+      "root_cause": "Phân tích tĩnh portal/src/app/api/runtime/route.ts:57-74 xử lý WORKER_CLAIM_NEXT trước khi đọc emergency_stop; PASEO_STOP ở dòng 100 sau nhánh trả 423. Route có thể nhận claim khi stop bật và chặn yêu cầu dừng Paseo. Chưa tái hiện hành vi trên dịch vụ chạy.",
+      "guardrail": "Áp auth trước rồi phân loại action: chặn claim/launch/send khi emergency stop; cho inspect/cancel/deny-permission và receipt replay hợp lệ. Kiểm thử stop đang bật cho cả claim và cancel. Sửa theo RT-02 trong đặc tả; chưa sửa code ở tác vụ lập tài liệu.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 10:35:27"
+    },
+    {
+      "id": "ERR-017",
+      "title": "PowerShell Copy-Item -Path bo sot route dong [id] cua Next.js va SQLite nested transaction loi",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Phat hien va xu ly triet de 2 loi ky thuat trong qua trinh build/test: (1) SQLite nested BEGIN IMMEDIATE khi recordAcceptance goi transitionRun; (2) PowerShell Copy-Item -Path hieu nham dau ngoac vuong [id] cua Next.js dynamic routes la wildcard nen bo sot 11 dynamic route khi sync sang MINHCHAU.",
+      "root_cause": "PowerShell xem [id] trong -Path la wildcard pattern; SQLite khong cho BEGIN IMMEDIATE long nhau neu khong dung SAVEPOINT.",
+      "guardrail": "Bat buoc dung [System.IO.File]::Copy / -LiteralPath + kiem tra bang route sau next build; dung SAVEPOINT theo txDepth trong RuntimeStore.withTransaction.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 11:12:46"
     }
   ]
 }

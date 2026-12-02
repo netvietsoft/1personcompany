@@ -52,3 +52,16 @@ frames/
 00-TAI-NGUYEN-TAP-DOAN/TOOLS/BROWSER_SESSIONS/
 *.enc.json
 .vault.key
+
+# Runtime Coordinator v2 ephemeral local stores, worktrees & test build output
+.tmp-runtime-test/
+.nextai-worktrees/
+*.tsbuildinfo
+runtime_v2.sqlite
+runtime_v2.sqlite-wal
+runtime_v2.sqlite-shm
+00-BAO-CAO-CHU-TICH/RUNTIME_CLIENT_TOKENS.json
+00-BAO-CAO-CHU-TICH/RUNTIME_RECOVERY_CHECKPOINTS.json
+00-BAO-CAO-CHU-TICH/RUNTIME_EMERGENCY_LATCH.json
+00-BAO-CAO-CHU-TICH/RUNTIME_EMERGENCY_JOURNAL.jsonl
+00-BAO-CAO-CHU-TICH/NEXTAI_DAEMON_STATE.json

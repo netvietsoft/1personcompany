@@ -81,3 +81,18 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 09:11:33)
 - **Nguyên nhân gốc:** agent-runner-service.ts vẫn dùng runCliWithStdin cũ (shell:true, timeout 95s, thiếu agy CLI, giữ nguyên ANTHROPIC_API_KEY hết hạn trong env và cắt 220 ký tự đầu của stderr).
 - **Rào chắn phòng ngừa:** Thống nhất toàn bộ thực thi tác vụ qua executeViaSelectedCli + NextAI Local Daemon (timeout 240-300s, shell:false, ánh xạ slug CLI thật, lọc nhiễu stderr, gỡ ANTHROPIC_API_KEY khi gọi claude, hàng đợi tối đa 2 CLI đồng thời).
+
+### ERR-015 — Paseo adapter ghi STOPPED dù lệnh stop thất bại
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 09:55:29)
+- **Nguyên nhân gốc:** Phân tích tĩnh agent-runtime-base.ts:567-576: vòng lặp cập nhật job và saveRuntimeJobsStore chạy vô điều kiện sau spawnCapture; res.code chỉ được kiểm tra ở giá trị trả về. Chưa kích hoạt tình huống lỗi thực tế trong lần đánh giá.
+- **Rào chắn phòng ngừa:** Chỉ xác nhận STOPPED khi backend xác nhận dừng. Nếu lệnh lỗi hoặc timeout, giữ trạng thái chưa xác nhận và đối soát agent ID; bổ sung ca kiểm thử stop thất bại trước khi nghiệm thu vận hành. Lỗi mới được ghi nhận, chưa sửa code trong tác vụ so sánh.
+
+### ERR-016 — Guard dừng khẩn ở runtime route đặt sai phía claim và stop
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 10:35:27)
+- **Nguyên nhân gốc:** Phân tích tĩnh portal/src/app/api/runtime/route.ts:57-74 xử lý WORKER_CLAIM_NEXT trước khi đọc emergency_stop; PASEO_STOP ở dòng 100 sau nhánh trả 423. Route có thể nhận claim khi stop bật và chặn yêu cầu dừng Paseo. Chưa tái hiện hành vi trên dịch vụ chạy.
+- **Rào chắn phòng ngừa:** Áp auth trước rồi phân loại action: chặn claim/launch/send khi emergency stop; cho inspect/cancel/deny-permission và receipt replay hợp lệ. Kiểm thử stop đang bật cho cả claim và cancel. Sửa theo RT-02 trong đặc tả; chưa sửa code ở tác vụ lập tài liệu.
+
+### ERR-017 — PowerShell Copy-Item -Path bo sot route dong [id] cua Next.js va SQLite nested transaction loi
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 11:12:46)
+- **Nguyên nhân gốc:** PowerShell xem [id] trong -Path la wildcard pattern; SQLite khong cho BEGIN IMMEDIATE long nhau neu khong dung SAVEPOINT.
+- **Rào chắn phòng ngừa:** Bat buoc dung [System.IO.File]::Copy / -LiteralPath + kiem tra bang route sau next build; dung SAVEPOINT theo txDepth trong RuntimeStore.withTransaction.

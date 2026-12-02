@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
+import { getCorrelationId, handleRuntimeApiError } from "@/lib/runtime/http-helpers";
+import { authenticateRuntimeRequest, getEmergencyStopLatch, readEmergencyJournal } from "@/lib/runtime/policy";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  const correlationId = getCorrelationId(req);
+  try {
+    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const coordinator = getRuntimeCoordinator();
+    const refresh = req.nextUrl.searchParams.get("refresh") !== "0";
+    const hosts = refresh ? await coordinator.refreshHostsCatalog() : coordinator.store.listHosts();
+    const metrics = coordinator.store.getDashboardMetrics();
+    const latch = getEmergencyStopLatch(coordinator.store.root);
+    const emergencyJournalTail = readEmergencyJournal(coordinator.store.root).slice(-10);
+
+    return NextResponse.json(
+      {
+        ok: true,
+        correlation_id: correlationId,
+        coordinator_owner: coordinator.ownerId,
+        emergency_stop: latch,
+        metrics,
+        hosts,
+        emergency_journal_tail: emergencyJournalTail,
+      },
+      { headers: { "X-Correlation-Id": correlationId } }
+    );
+  } catch (err) {
+    return handleRuntimeApiError(err, correlationId);
+  }
+}

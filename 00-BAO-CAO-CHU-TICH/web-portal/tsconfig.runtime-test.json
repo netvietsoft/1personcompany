@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": ".tmp-runtime-test",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmit": false
+  },
+  "include": [
+    "src/lib/runtime/**/*.ts",
+    "src/lib/corp-service.ts",
+    "src/lib/agent-runtime-base.ts",
+    "src/lib/nextai-daemon-service.ts",
+    "src/lib/live-execution-state.ts",
+    "src/lib/types.ts",
+    "tests/runtime-v2.test.ts"
+  ]
+}

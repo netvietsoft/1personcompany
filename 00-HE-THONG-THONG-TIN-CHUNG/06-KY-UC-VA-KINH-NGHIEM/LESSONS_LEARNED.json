@@ -2,6 +2,28 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-020",
+      "timestamp": "2026-12-02 11:12:46",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "SPCN-RT-V2-001",
+      "lesson": "Luon dung SAVEPOINT/RELEASE SAVEPOINT theo txDepth trong SQLite withTransaction va bat buoc dung [System.IO.File]::Copy hoac -LiteralPath khi dong bo thu muc Next.js co [id]/[slug] tren Windows, dong thoi kiem tra bang route build output.",
+      "related_error": "Phat hien va xu ly triet de 2 loi ky thuat trong qua trinh build/test: (1) SQLite nested BEGIN IMMEDIATE khi recordAcceptance goi transitionRun; (2) PowerShell Copy-Item -Path hieu nham dau ngoac vuong [id] cua Next.js dynamic routes la wildcard nen bo sot 11 dynamic route khi sync sang MINHCHAU.",
+      "distilled_error_id": "ERR-017"
+    },
+    {
+      "lesson_id": "LSN-019",
+      "timestamp": "2026-12-02 10:35:27",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-DEV-SPEC-RUNTIME-20261202",
+      "lesson": "Đặc tả orchestration phải chốt quyền sở hữu dữ liệu, lease và idempotency, từng target turn, receipt đọc được và cách chuyển claim khi interrupt. Rà soát song song source mapping và contract consistency trước bàn giao; đặc tả/test plan không đồng nghĩa tính năng đã chạy PASS.",
+      "related_error": "STATIC_CODE_FINDING: api/runtime/route.ts xử lý WORKER_CLAIM_NEXT trước guard emergency_stop nhưng PASEO_STOP sau guard; chưa test runtime. Đã đưa RT-02/AC-08 vào đặc tả. RECOVERED: đọc company.config.json ở root không tồn tại, đã tìm đúng dưới 01-DINH-HUONG-TAM-NHIN; một patch tài liệu sai thứ tự context đã được áp lại thành công. Không còn lỗi chặn bàn giao tài liệu.",
+      "distilled_error_id": "ERR-016"
+    },
+    {
       "lesson_id": "LSN-018",
       "timestamp": "2026-12-02 10:03:34",
       "department_id": "orch-ban-giam-sat",

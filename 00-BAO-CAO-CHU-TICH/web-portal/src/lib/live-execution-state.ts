@@ -84,6 +84,35 @@ function observeLiveDaemonActiveJobs(): Array<Record<string, any>> {
   }
 }
 
+/**
+ * Observes genuinely active Runtime Coordinator v2 runs directly from durable SQLite store (read-only).
+ * Only counts runs with FRESH observation and active execution state (never QUEUED/SUCCEEDED/FAILED/CANCELLED).
+ */
+function observeLiveRuntimeV2ActiveRuns(): Array<{ task_id: string; employee_id: string; department_id: string; run_state: string }> {
+  try {
+    const dbPath = path.join(resolveGroupRootLight(), "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite");
+    if (!fs.existsSync(dbPath)) return [];
+    const sqliteMod = (process as any).getBuiltinModule?.("node:sqlite");
+    if (!sqliteMod?.DatabaseSync) return [];
+    const db = new sqliteMod.DatabaseSync(dbPath, { open: true, readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          `SELECT task_id, employee_id, department_id, run_state
+           FROM runtime_runs
+           WHERE run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED')
+             AND observation_state = 'FRESH'`
+        )
+        .all();
+      return Array.isArray(rows) ? rows : [];
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
+
 export function markLiveTaskRunning(entry: Omit<LiveRunningTaskEntry, "started_at">): void {
   const store = getStore();
   store.tasks.set(entry.task_id, { ...entry, started_at: Date.now() });
@@ -99,6 +128,9 @@ export function isLiveTaskRunning(taskId: string): boolean {
   if (store.tasks.has(taskId)) return true;
   for (const j of observeLiveDaemonActiveJobs()) {
     if (j?.meta?.task_id === taskId) return true;
+  }
+  for (const r of observeLiveRuntimeV2ActiveRuns()) {
+    if (r.task_id === taskId) return true;
   }
   return false;
 }
@@ -120,12 +152,15 @@ export function getLiveRunningTaskIds(): Set<string> {
     const tid = String(j?.meta?.task_id || "").trim();
     if (tid) ids.add(tid);
   }
+  for (const r of observeLiveRuntimeV2ActiveRuns()) {
+    if (r.task_id) ids.add(r.task_id);
+  }
   return ids;
 }
 
 /**
  * Returns ONLY agents genuinely executing a real task or background chat right now
- * (derived from live Next.js workers + live NextAI Daemon active processes).
+ * (derived from live Next.js workers + live NextAI Daemon active processes + Runtime Coordinator v2).
  * Map keys: agent_id, employee_code, and `director:<department_id>`.
  */
 export function getLiveWorkingAgentsMap(): Map<string, string> {
@@ -147,6 +182,11 @@ export function getLiveWorkingAgentsMap(): Map<string, string> {
     if (meta.employee_code) map.set(String(meta.employee_code), label);
     if (j.kind === "chat" && meta.department_id) {
       map.set(`director:${meta.department_id}`, label);
+    }
+  }
+  for (const r of observeLiveRuntimeV2ActiveRuns()) {
+    if (r.employee_id) {
+      map.set(r.employee_id, `Runtime v2 [${r.run_state}] · ${r.task_id}`);
     }
   }
   return map;

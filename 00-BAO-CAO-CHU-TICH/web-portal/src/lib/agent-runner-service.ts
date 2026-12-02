@@ -739,9 +739,10 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
           const rtTask = { ...runningLoc.store.tasks[runningLoc.index] };
           rtTask.status = "IN_PROGRESS";
           rtTask.execution_stage = "RUNNING";
-          rtTask.progress_pct = 65;
+          // RT-01: Do NOT fabricate fake 65% progress — keep real measured progress_pct (0 if unmeasured)
+          rtTask.progress_pct = Math.max(0, rtTask.progress_pct || 0);
           rtTask.executed_model = `${paseoRes.provider_used} (Paseo Full-Tool)`;
-          rtTask.output_summary = `Đang chạy trực tiếp trên Paseo Full-Tool Agent (${paseoRes.paseo_agent_id.slice(0, 8)}) — có quyền mở Chrome DevTools, Playwright, LDPlayer/ADB & MCP. Theo dõi tại tab Thực thi Runtime hoặc Paseo Desktop.`;
+          rtTask.output_summary = `Đang chạy trên Paseo Full-Tool Agent (${paseoRes.paseo_agent_id.slice(0, 8)}) — tiến độ thực sẽ cập nhật khi có bằng chứng hoàn thành/artifact.`;
           rtTask.updated_at = nowStr();
           runningLoc.store.tasks[runningLoc.index] = rtTask;
           writeJsonSafe(runningLoc.tasksPath, runningLoc.store);
