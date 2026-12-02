@@ -297,7 +297,7 @@ export function authorizeRunAccess(
 
 export function authorizeWorkspaceAccess(
   principal: AuthenticatedPrincipal,
-  workspace: { id: string; task_id: string },
+  workspace: { id: string; task_id: string; department_id?: string },
   runsForWorkspace: Array<{ department_id: string }>,
   actionLabel = "workspace_access",
   explicitDepartmentId?: string
@@ -305,14 +305,17 @@ export function authorizeWorkspaceAccess(
   if (principal.allowed_departments === "*") {
     return;
   }
+  const ownerDept = String(workspace.department_id || explicitDepartmentId || "").trim();
+  if (ownerDept) {
+    authorizeDepartmentAccess(principal, ownerDept, `${actionLabel}:${workspace.id}`);
+  }
   if (runsForWorkspace.length > 0) {
     for (const r of runsForWorkspace) {
       authorizeDepartmentAccess(principal, r.department_id, `${actionLabel}:${workspace.id}`);
     }
     return;
   }
-  if (explicitDepartmentId) {
-    authorizeDepartmentAccess(principal, explicitDepartmentId, `${actionLabel}:${workspace.id}`);
+  if (ownerDept) {
     return;
   }
   throw new RuntimeApiError(

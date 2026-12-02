@@ -6,6 +6,7 @@
  */
 
 import type { AgentRuntimeAdapter, RuntimeRunRecord, SessionRef } from "./contracts";
+import { drainRuntimeOutbox } from "./event-projector";
 import type { RuntimeStore } from "./store";
 
 export interface ReconcileResult {
@@ -23,13 +24,25 @@ export async function reconcileRunWithBackend(params: {
   observerOwner?: string;
   fencingToken?: number;
   sourceEpoch?: number;
+  checkEpochOnSucceeded?: boolean;
 }): Promise<ReconcileResult> {
-  const { store, adapter, runId, observerOwner = "coordinator:reconcile", fencingToken, sourceEpoch = 1 } = params;
+  const { store, adapter, runId, observerOwner = "coordinator:reconcile", fencingToken } = params;
   const run = store.getRun(runId);
   if (!run) {
     throw new Error(`Run '${runId}' not found for reconciliation.`);
   }
-  if (run.run_state === "SUCCEEDED" || run.run_state === "FAILED" || run.run_state === "CANCELLED") {
+  const existingSession = run.session_id ? store.getSession(run.session_id) : null;
+  const prevObsCheck = existingSession ? store.getObservation(existingSession.id) : null;
+  const epochAdvanceRequested =
+    params.sourceEpoch !== undefined &&
+    prevObsCheck !== null &&
+    params.sourceEpoch > prevObsCheck.source_epoch;
+
+  if (
+    run.run_state === "FAILED" ||
+    run.run_state === "CANCELLED" ||
+    (run.run_state === "SUCCEEDED" && !epochAdvanceRequested && !params.checkEpochOnSucceeded)
+  ) {
     return { run_id: runId, action: "NOOP", run, detail: `Run đã ở trạng thái cuối ${run.run_state}.` };
   }
 
@@ -121,8 +134,9 @@ export async function reconcileRunWithBackend(params: {
       : (prevObs?.source_seq ?? 0) + hist.events.length;
   const nextCursor = hist.next_cursor ?? prevObs?.last_cursor ?? null;
 
+  let epochInvalidated = false;
   if (hist.events.length > 0 || effectiveEpoch > (prevObs?.source_epoch ?? 1) || nextCursor !== (prevObs?.last_cursor ?? null)) {
-    store.commitObservationEvents({
+    const commitRes = store.commitObservationEvents({
       session_id: session.id,
       run_id: run.id,
       observer_owner: observerOwner,
@@ -132,6 +146,22 @@ export async function reconcileRunWithBackend(params: {
       history_complete: hist.history_complete,
       events: hist.events,
     });
+    if (commitRes.acceptance_invalidated) {
+      epochInvalidated = true;
+      drainRuntimeOutbox(store);
+    }
+  }
+
+  if (run.run_state === "SUCCEEDED") {
+    const latestRun = store.getRun(run.id) || run;
+    return {
+      run_id: runId,
+      action: epochInvalidated ? "UPDATED" : "NOOP",
+      run: latestRun,
+      detail: epochInvalidated
+        ? `Timeline epoch thay đổi (${effectiveEpoch}) — đã thu hồi nghiệm thu & chiếu hoàn tác về task nghiệp vụ.`
+        : "Đã kiểm tra lịch sử phiên SUCCEEDED — không có thay đổi epoch.",
+    };
   }
 
   if (snap.state === "UNKNOWN") {

@@ -13,14 +13,7 @@ export async function GET(req: NextRequest) {
     const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const coordinator = getRuntimeCoordinator();
     const taskId = req.nextUrl.searchParams.get("task_id") || undefined;
-    let workspaces = coordinator.store.listWorkspaces(taskId);
-    if (principal.allowed_departments !== "*") {
-      const allowed = new Set(principal.allowed_departments);
-      workspaces = workspaces.filter((ws) => {
-        const wsRuns = coordinator.store.listRunsByWorkspace(ws.id);
-        return wsRuns.length > 0 && wsRuns.every((r) => allowed.has(r.department_id));
-      });
-    }
+    const workspaces = coordinator.store.listWorkspaces(taskId, principal.allowed_departments);
     return NextResponse.json(
       {
         ok: true,
@@ -57,6 +50,7 @@ export async function POST(req: NextRequest) {
       repo_id: body.repo_id,
       kind,
       task_id: String(body.task_id || ""),
+      department_id: body.department_id ? String(body.department_id).trim() : "",
       repo_path: body.repo_path,
       base_ref: body.base_ref,
       branch_name: body.branch_name,

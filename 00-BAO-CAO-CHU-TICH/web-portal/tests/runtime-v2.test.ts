@@ -7,8 +7,10 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import Module from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -31,6 +33,7 @@ import {
   setEmergencyStopLatch,
   type AuthenticatedPrincipal,
 } from "../src/lib/runtime/policy";
+import { reconcileRunWithBackend } from "../src/lib/runtime/reconcile";
 import { projectRunToLegacyTaskView } from "../src/lib/runtime/state-machine";
 import { RuntimeStore } from "../src/lib/runtime/store";
 import {
@@ -1612,5 +1615,713 @@ describe("NextAI Runtime Coordinator v2 — AC & Codex Audit Hardening Suite", (
     const queuedCount = states.filter((s) => s === "QUEUED").length;
     assert.equal(runningCount, 2, `Expected strictly 2 RUNNING, got ${runningCount}`);
     assert.equal(queuedCount, 6, `Expected 6 backpressured QUEUED, got ${queuedCount}`);
+  });
+
+  function loadRouteInProcess(relativeUnderSrc: string): any {
+    const buildRoot = path.resolve(__dirname, "..");
+    const portalRoot = path.resolve(buildRoot, "..");
+    const filename = path.join(portalRoot, "src", relativeUnderSrc);
+    const ts = require(path.join(portalRoot, "node_modules", "typescript"));
+    const js = ts.transpileModule(fs.readFileSync(filename, "utf-8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText;
+    const mod: any = new (Module as any)(filename, module);
+    mod.filename = filename;
+    mod.paths = (Module as any)._nodeModulePaths(path.dirname(filename));
+    const baseReq = Module.createRequire(filename);
+    mod.require = (id: string) => (id.startsWith("@/") ? require(path.join(buildRoot, "src", id.slice(2))) : baseReq(id));
+    mod._compile(js, filename);
+    return mod.exports;
+  }
+
+  async function allocateFreePort(): Promise<number> {
+    return await new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        srv.close(() => resolve(port));
+      });
+      srv.on("error", reject);
+    });
+  }
+
+  async function waitForHttp(url: string, attempts = 25): Promise<{ status: number; json: any }> {
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(1500) });
+        const json = await res.json().catch(() => null);
+        return { status: res.status, json };
+      } catch {}
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    throw new Error(`Timeout waiting for ${url}`);
+  }
+
+  function startFakeDaemonServer(opts: { enqueueDelayMs?: number } = {}) {
+    const jobs = new Map<string, any>();
+    let enqueueCalls = 0;
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      if (req.method === "GET" && url.pathname === "/health") {
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, architecture: "fake-daemon-test" }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/jobs/enqueue") {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(Buffer.from(c));
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf-8") || "{}");
+        enqueueCalls++;
+        if (opts.enqueueDelayMs) {
+          await new Promise((r) => setTimeout(r, opts.enqueueDelayMs));
+        }
+        const jobId = body.job_id || `fake-job-${enqueueCalls}`;
+        const job = { job_id: jobId, status: "RUNNING", result_text: "", error: "", meta: body.meta || {}, received_body: body };
+        jobs.set(jobId, job);
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, job_id: jobId, status: "RUNNING" }));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/jobs") {
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, jobs: Array.from(jobs.values()) }));
+        return;
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/jobs/")) {
+        const id = decodeURIComponent(url.pathname.slice("/jobs/".length));
+        const job = jobs.get(id);
+        if (!job) {
+          res.writeHead(404);
+          res.end(JSON.stringify({ ok: false, error: "Not found" }));
+          return;
+        }
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, job }));
+        return;
+      }
+      res.writeHead(404);
+      res.end(JSON.stringify({ ok: false }));
+    });
+    return {
+      jobs,
+      getEnqueueCalls: () => enqueueCalls,
+      start: async () => {
+        const port = await allocateFreePort();
+        await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", () => resolve()));
+        return { port, url: `http://127.0.0.1:${port}` };
+      },
+      stop: async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    };
+  }
+
+  test("RE-AUDIT Priority 1: Strict task/workspace/output ownership, projector isolation & archive pending-outbox block", async () => {
+    const env = makeFixtureEnv("reaudit-p1");
+    cleanups.push(env.cleanup);
+
+    // 1. Submitting a Dept A run referencing Dept B's business task -> 403 SCOPE_DENIED!
+    assert.throws(
+      () =>
+        env.coordinator.submitRun(env.principal, {
+          task_id: "TASK-DEPT-B-01",
+          task_revision: 1,
+          runtime: "mock",
+          department_id: DEPT_A_ID,
+          employee_id: EMP_A_ID,
+          prompt: "Cross-dept task hijack attempt",
+          idempotency_key: "idem-p1-cross-task",
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 403 && err.code === "SCOPE_DENIED"
+    );
+
+    // 2. Submitting a run with mismatched task_revision -> 409 VERSION_CONFLICT!
+    const tasksA = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    tasksA.tasks.push({
+      task_id: "TASK-REV-CHECK",
+      department_id: DEPT_A_ID,
+      task_revision: 3,
+      status: "IN_PROGRESS",
+      title: "Revisioned Task",
+    });
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(tasksA, null, 2));
+    assert.throws(
+      () =>
+        env.coordinator.submitRun(env.principal, {
+          task_id: "TASK-REV-CHECK",
+          task_revision: 1,
+          runtime: "mock",
+          department_id: DEPT_A_ID,
+          employee_id: EMP_A_ID,
+          prompt: "Stale revision",
+          idempotency_key: "idem-p1-stale-rev",
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 409 && err.code === "VERSION_CONFLICT"
+    );
+
+    // 3. Submitting a Dept A run linked to a workspace owned by Dept B -> 403 SCOPE_DENIED!
+    const wsDeptB = createIsolatedWorkspace(env.store, {
+      kind: "ARTIFACT_DIR",
+      task_id: "TASK-DEPT-B-01",
+      department_id: DEPT_B_ID,
+    });
+    assert.equal(wsDeptB.department_id, DEPT_B_ID);
+    assert.throws(
+      () =>
+        env.coordinator.submitRun(env.principal, {
+          task_id: "TASK-ACC-10",
+          task_revision: 1,
+          runtime: "mock",
+          department_id: DEPT_A_ID,
+          employee_id: EMP_A_ID,
+          workspace_id: wsDeptB.id,
+          prompt: "Cross-dept workspace hijack",
+          idempotency_key: "idem-p1-cross-ws",
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 403 && err.code === "SCOPE_DENIED"
+    );
+
+    // 4. Artifact output targeting ANOTHER department's subfolder -> 403 SCOPE_DENIED!
+    const wsDeptA = createIsolatedWorkspace(env.store, {
+      kind: "ARTIFACT_DIR",
+      task_id: "TASK-ACC-10",
+      department_id: DEPT_A_ID,
+    });
+    const runACreated = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-ACC-10",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: wsDeptA.id,
+      prompt: "Dept A own task",
+      idempotency_key: "idem-p1-own-a",
+    });
+    const runA = await env.coordinator.dispatchRun(runACreated.run.id, runACreated.command.id, runACreated.fencing_token);
+    assert.throws(
+      () =>
+        exportAndValidateArtifact(env.store, runA.id, {
+          output_relative_path: `${DEPT_B_ID}/CrossOverwrite_BichTram_PHONG-SPCN_02_12_2026.md`,
+          content: "Should be blocked",
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 403 && err.code === "SCOPE_DENIED"
+    );
+
+    // 5. Cross-run overwrite of existing artifact path -> 409 VERSION_CONFLICT!
+    exportAndValidateArtifact(env.store, runA.id, {
+      output_relative_path: "OwnedReport_BichTram_PHONG-SPCN_02_12_2026.md",
+      content: "Original owner",
+    });
+    const runA2 = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-REV-CHECK",
+      task_revision: 3,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      prompt: "Second run",
+      idempotency_key: "idem-p1-own-a2",
+    }).run;
+    assert.throws(
+      () =>
+        exportAndValidateArtifact(env.store, runA2.id, {
+          output_relative_path: "OwnedReport_BichTram_PHONG-SPCN_02_12_2026.md",
+          content: "Overwrite attempt",
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 409 && err.code === "VERSION_CONFLICT"
+    );
+
+    // 6. Strict department-only projector: Dept A outbox referencing Dept B task MUST NOT touch Dept B's JSON!
+    const deptBBefore = fs.readFileSync(env.deptBTasksPath, "utf-8");
+    env.store.enqueueOutbox({
+      aggregate_id: "TASK-DEPT-B-01",
+      aggregate_version: 1,
+      target: "AGENT_TASK_PROJECTION",
+      payload: {
+        task_id: "TASK-DEPT-B-01",
+        department_id: DEPT_A_ID,
+        run_id: runA.id,
+        attempt_no: 1,
+        acceptance_id: "ACC-CROSS",
+        decision: "PASSED",
+        actor: env.principal.actor_id,
+      },
+    });
+    const crossDrain = env.coordinator.drainOutbox();
+    assert.equal(crossDrain.applied, 0);
+    assert.equal(crossDrain.failed, 1);
+    assert.equal(fs.readFileSync(env.deptBTasksPath, "utf-8"), deptBBefore, "Dept B agent_tasks.json MUST remain untouched!");
+
+    // 7. Workspace archival blocked while outbox for its task is still PENDING (F-03)!
+    env.store.transitionRun(runA.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+    env.store.recordAcceptance({
+      run_id: runA.id,
+      criteria_version: 1,
+      artifact_hashes: env.store.listArtifactsForRun(runA.id).map((a) => a.sha256),
+      checks: [{ name: "ok", passed: true }],
+      decision: "PASSED",
+      reason: "Approved before drain",
+      successor_run_id: null,
+      actor: env.principal.actor_id,
+    });
+    assert.throws(
+      () => archiveWorkspaceSafely(env.store, wsDeptA.id, { expected_version: wsDeptA.version }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 409 && err.code === "DEPENDENCY_ACTIVE"
+    );
+    env.coordinator.drainOutbox();
+    const archOk = archiveWorkspaceSafely(env.store, wsDeptA.id, { expected_version: wsDeptA.version });
+    assert.equal(archOk.lifecycle, "ARCHIVED");
+  });
+
+  test("RE-AUDIT Priority 2 & 5 + Real HTTP PROBE-04: Worker /ready 503->200, Paseo 422 when unserved & GET /runs isolation", async () => {
+    const env = makeFixtureEnv("reaudit-p2-http");
+    // Delete SQLite before launching worker to verify HTTP 503 readiness BEFORE DB exists!
+    env.store.close();
+    const dbFile = path.join(env.root, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite");
+    for (const sfx of ["", "-wal", "-shm"]) {
+      if (fs.existsSync(dbFile + sfx)) fs.unlinkSync(dbFile + sfx);
+    }
+
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const coordPort = await allocateFreePort();
+    const child: ChildProcess = spawn(process.execPath, [path.join(portalRoot, "scripts", "runtime-coordinator.mjs")], {
+      cwd: portalRoot,
+      env: {
+        ...process.env,
+        NEXTAI_COORDINATOR_PORT: String(coordPort),
+        NEXTAI_GROUP_ROOT: env.root,
+        NEXTAI_COORDINATOR_BACKENDS: "native",
+        NEXTAI_COORDINATOR_LOOP_MS: "60000",
+      },
+      stdio: "ignore",
+    });
+
+    const origCoordUrl = process.env.NEXTAI_COORDINATOR_URL;
+    const origGroupRootSave = process.env.NEXTAI_GROUP_ROOT;
+    try {
+      // 1. Priority 5: Before DB exists -> /live is 200, /ready & /health MUST return HTTP 503!
+      const liveRes = await waitForHttp(`http://127.0.0.1:${coordPort}/live`);
+      assert.equal(liveRes.status, 200);
+      assert.equal(liveRes.json?.alive, true);
+
+      const readyBefore = await waitForHttp(`http://127.0.0.1:${coordPort}/ready`);
+      assert.equal(readyBefore.status, 503);
+      assert.equal(readyBefore.json?.ready, false);
+      assert.equal(readyBefore.json?.db_present, false);
+
+      const healthBefore = await waitForHttp(`http://127.0.0.1:${coordPort}/health`);
+      assert.equal(healthBefore.status, 503);
+      assert.deepEqual(healthBefore.json?.supported_backends, ["native"]);
+
+      // 2. Initialize SQLite DB -> /ready & /health IMMEDIATELY flip to HTTP 200!
+      const freshStore = new RuntimeStore(env.root);
+      const readyAfter = await waitForHttp(`http://127.0.0.1:${coordPort}/ready`);
+      assert.equal(readyAfter.status, 200);
+      assert.equal(readyAfter.json?.ready, true);
+      assert.equal(readyAfter.json?.db_writable, true);
+
+      // 3. Priority 2: Real POST /api/runtime/v1/runs route with runtime="paseo" against native-only worker -> 422 BEFORE accepting!
+      process.env.NEXTAI_GROUP_ROOT = env.root;
+      process.env.NEXTAI_COORDINATOR_URL = `http://127.0.0.1:${coordPort}`;
+      const { NextRequest } = require(path.join(portalRoot, "node_modules", "next", "server"));
+      const runsRoute = loadRouteInProcess("app/api/runtime/v1/runs/route.ts");
+
+      const paseoReq = new NextRequest("http://127.0.0.1/api/runtime/v1/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "http-paseo-unserved-1" },
+        body: JSON.stringify({
+          task_id: "TASK-PASEO-UNSERVED",
+          task_revision: 1,
+          runtime: "paseo",
+          department_id: DEPT_A_ID,
+          employee_id: EMP_A_ID,
+          prompt: "Should fail fast 422",
+        }),
+      });
+      const paseoRes = await runsRoute.POST(paseoReq);
+      const paseoJson = await paseoRes.json();
+      assert.equal(paseoRes.status, 422, "Unserved Paseo backend MUST fail fast with 422 instead of 202 QUEUED!");
+      assert.equal(paseoJson.error?.code, "UNSUPPORTED_CAPABILITY");
+      assert.equal(freshStore.listRuns({ task_id: "TASK-PASEO-UNSERVED" }).length, 0, "Zero orphaned QUEUED rows!");
+
+      // 4. Real HTTP PROBE-04: Dept A Bearer token calling real GET /api/runtime/v1/runs sees ONLY Dept A runs (ZERO Dept B leak!)
+      const coord = new RuntimeCoordinator({ store: freshStore, adapters: { mock: new MockRuntimeAdapter() } });
+      coord.submitRun(env.principal, {
+        task_id: "TASK-ACC-10",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "Dept A visible",
+        idempotency_key: "http-probe04-a",
+      });
+      coord.submitRun(env.principal, {
+        task_id: "TASK-DEPT-B-01",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_B_ID,
+        employee_id: EMP_B_ID,
+        prompt: "Dept B hidden",
+        idempotency_key: "http-probe04-b",
+      });
+      const tokA = issueScopedClientToken({
+        root: env.root,
+        actor_id: "dept-a-http-reader",
+        actor_name: "Dept A HTTP Reader",
+        scopes: ["runtime:read"],
+        allowed_departments: [DEPT_A_ID],
+      });
+      const listRes = await runsRoute.GET(
+        new NextRequest("http://127.0.0.1/api/runtime/v1/runs", {
+          headers: { authorization: `Bearer ${tokA.raw_token}` },
+        })
+      );
+      const listJson = await listRes.json();
+      assert.equal(listRes.status, 200);
+      assert.equal(listJson.runs.length, 1);
+      assert.equal(listJson.runs[0].department_id, DEPT_A_ID);
+      assert.equal(listJson.runs.some((r: any) => r.department_id === DEPT_B_ID), false);
+      freshStore.close();
+    } finally {
+      child.kill();
+      if (origCoordUrl !== undefined) process.env.NEXTAI_COORDINATOR_URL = origCoordUrl;
+      else delete process.env.NEXTAI_COORDINATOR_URL;
+      if (origGroupRootSave !== undefined) process.env.NEXTAI_GROUP_ROOT = origGroupRootSave;
+      else delete process.env.NEXTAI_GROUP_ROOT;
+      env.cleanup();
+    }
+  });
+
+  test("RE-AUDIT Priority 2b & 3: Active Paseo consumer + 2-worker concurrent race + post-I/O stale write rejection", async () => {
+    const env = makeFixtureEnv("reaudit-p3-race");
+    cleanups.push(env.cleanup);
+
+    // Part A: 2 competing coordinators racing concurrently on SQLite WAL with cap=2 -> strictly <= 2 RUNNING!
+    process.env.NEXTAI_RUNTIME_MAX_CONCURRENT = "2";
+    const mock1 = new MockRuntimeAdapter();
+    const mock2 = new MockRuntimeAdapter();
+    const store2 = new RuntimeStore(env.root);
+    const coordW1 = new RuntimeCoordinator({ store: env.store, ownerId: "coord:W1", adapters: { mock: mock1 } });
+    const coordW2 = new RuntimeCoordinator({ store: store2, ownerId: "coord:W2", adapters: { mock: mock2 } });
+
+    const createdList = [];
+    for (let i = 0; i < 6; i++) {
+      const ownerCoord = i % 2 === 0 ? coordW1 : coordW2;
+      createdList.push({
+        coord: ownerCoord,
+        created: ownerCoord.submitRun(env.principal, {
+          task_id: `TASK-RACE-${i}`,
+          task_revision: 1,
+          runtime: "mock",
+          department_id: DEPT_A_ID,
+          employee_id: EMP_A_ID,
+          prompt: `Race ${i}`,
+          idempotency_key: `idem-race-${i}`,
+        }),
+      });
+    }
+    await Promise.all(
+      createdList.map(({ coord, created }) => coord.dispatchRun(created.run.id, created.command.id, created.fencing_token))
+    );
+    const allRaceStates = createdList.map(({ created }) => env.store.getRun(created.run.id)?.run_state);
+    assert.equal(allRaceStates.filter((s) => s === "RUNNING").length, 2, "Strictly 2 concurrent RUNNING under 2-worker race!");
+    assert.equal(allRaceStates.filter((s) => s === "QUEUED").length, 4);
+    store2.close();
+
+    // Part B: Real runtime-coordinator.mjs consuming Paseo + rejecting stale post-I/O write after cancel!
+    const fakeDaemon = startFakeDaemonServer({ enqueueDelayMs: 350 });
+    const startedFake = await fakeDaemon.start();
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const coordPort = await allocateFreePort();
+
+    // Separate clean fixture for worker process race + Paseo consumption
+    const envW = makeFixtureEnv("reaudit-worker-cas");
+    const child: ChildProcess = spawn(process.execPath, [path.join(portalRoot, "scripts", "runtime-coordinator.mjs")], {
+      cwd: portalRoot,
+      env: {
+        ...process.env,
+        NEXTAI_COORDINATOR_PORT: String(coordPort),
+        NEXTAI_GROUP_ROOT: envW.root,
+        NEXTAI_DAEMON_URL: startedFake.url,
+        NEXTAI_PASEO_URL: startedFake.url,
+        NEXTAI_ENABLE_PASEO_WORKER: "1",
+        NEXTAI_COORDINATOR_LOOP_MS: "60000",
+      },
+      stdio: "ignore",
+    });
+
+    try {
+      const h = await waitForHttp(`http://127.0.0.1:${coordPort}/ready`);
+      assert.equal(h.status, 200);
+      assert.ok(h.json.supported_backends.includes("paseo"));
+
+      // 1. Submit Paseo run -> worker consumes it -> complete in fake backend -> reconcile to SUCCEEDED/PENDING!
+      const pRun = envW.coordinator.submitRun(envW.principal, {
+        task_id: "TASK-PASEO-LIVE",
+        task_revision: 1,
+        runtime: "paseo",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "Paseo consumed by worker",
+        idempotency_key: "idem-paseo-consumed",
+      }).run;
+
+      const d1 = await fetch(`http://127.0.0.1:${coordPort}/dispatch-once`, { method: "POST" }).then((r) => r.json());
+      assert.equal(d1.cycle.dispatched, 1);
+      const afterDispatch = envW.store.getRun(pRun.id)!;
+      assert.equal(afterDispatch.run_state, "RUNNING");
+      assert.ok(afterDispatch.external_turn_id);
+
+      // Complete Paseo job on fake backend & trigger reconcile tick
+      const fakeJob = fakeDaemon.jobs.get(afterDispatch.external_turn_id!);
+      assert.ok(fakeJob);
+      assert.equal(fakeJob.received_body.department_id, DEPT_A_ID);
+      assert.equal(fakeJob.received_body.task_id, "TASK-PASEO-LIVE");
+      assert.equal(fakeJob.received_body.permission_mode, "read-only");
+      fakeJob.status = "COMPLETED";
+      fakeJob.result_text = "Done via Paseo worker";
+
+      await fetch(`http://127.0.0.1:${coordPort}/tick`, { method: "POST" });
+      const finishedPaseo = envW.store.getRun(pRun.id)!;
+      assert.equal(finishedPaseo.run_state, "SUCCEEDED");
+      assert.equal(finishedPaseo.acceptance_state, "PENDING");
+
+      // 2. Priority 3 Stale Post-I/O Race: submit a native run, fire /dispatch-once (fake daemon sleeps 350ms!),
+      //    cancel run in SQLite while worker is awaiting network I/O -> worker's delayed response MUST be rejected!
+      const raceRun = envW.coordinator.submitRun(envW.principal, {
+        task_id: "TASK-LATE-WRITE",
+        task_revision: 1,
+        runtime: "native",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "Cancelled mid-enqueue",
+        idempotency_key: "idem-late-write",
+      }).run;
+
+      const dispatchPromise = fetch(`http://127.0.0.1:${coordPort}/dispatch-once`, { method: "POST" });
+      // Wait 100ms so worker has reserved STARTING and is mid-await on fake daemon (350ms delay)
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(envW.store.getRun(raceRun.id)?.run_state, "STARTING");
+      // Cancel externally & release claim while worker is still blocked on network I/O!
+      envW.store.transitionRun(raceRun.id, { run_state: "CANCELLED", event_type: "EXTERNAL_CANCEL" });
+      envW.store.releaseTaskClaim("TASK-LATE-WRITE", raceRun.id);
+
+      const d2 = await (await dispatchPromise).json();
+      assert.equal(envW.store.getRun(raceRun.id)?.run_state, "CANCELLED", "Stale worker MUST NOT overwrite CANCELLED back to RUNNING!");
+      assert.ok(d2.stale_writes_rejected >= 1, `Expected stale_writes_rejected >= 1, got ${d2.stale_writes_rejected}`);
+    } finally {
+      child.kill();
+      await fakeDaemon.stop();
+      envW.cleanup();
+    }
+  });
+
+  test("RE-AUDIT Priority 4: Task-locked required_checks block PASSED when missing or false", async () => {
+    const env = makeFixtureEnv("reaudit-p4");
+    cleanups.push(env.cleanup);
+
+    const tasks = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    tasks.tasks.push({
+      task_id: "TASK-LOCKED-CRITERIA",
+      department_id: DEPT_A_ID,
+      task_revision: 1,
+      criteria_version: 2,
+      required_checks: ["unit_tests_pass", "security_scan_pass"],
+      status: "IN_PROGRESS",
+      title: "Strict Criteria Task",
+    });
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(tasks, null, 2));
+
+    const created = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-LOCKED-CRITERIA",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      prompt: "Locked criteria test",
+      idempotency_key: "idem-p4-locked",
+    });
+    assert.deepEqual(created.run.policy_snapshot.required_checks, ["security_scan_pass", "unit_tests_pass"]);
+    assert.equal(created.run.policy_snapshot.criteria_version, 2);
+
+    const running = await env.coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token);
+    env.store.transitionRun(running.id, { run_state: "SUCCEEDED", acceptance_state: "NOT_READY" });
+    exportAndValidateArtifact(env.store, running.id, {
+      output_relative_path: "LockedCriteria_BichTram_PHONG-SPCN_02_12_2026.md",
+      content: "Verified deliverable",
+    });
+
+    // Missing required checks -> 422 POLICY_BLOCKED!
+    assert.throws(
+      () => submitAcceptanceDecision(env.store, env.principal, running.id, { decision: "PASSED", criteria_version: 2 }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 422 && err.code === "POLICY_BLOCKED"
+    );
+
+    // Partial (only 1 of 2 checks) -> STILL 422 POLICY_BLOCKED!
+    assert.throws(
+      () =>
+        submitAcceptanceDecision(env.store, env.principal, running.id, {
+          decision: "PASSED",
+          criteria_version: 2,
+          checks: [{ name: "unit_tests_pass", passed: true }],
+        }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 422 && err.code === "POLICY_BLOCKED"
+    );
+
+    // ALL locked required checks passed -> PASSED cleanly!
+    const ok = submitAcceptanceDecision(env.store, env.principal, running.id, {
+      decision: "PASSED",
+      criteria_version: 2,
+      checks: [
+        { name: "unit_tests_pass", passed: true },
+        { name: "security_scan_pass", passed: true },
+      ],
+    });
+    assert.equal(ok.run.acceptance_state, "PASSED");
+    assert.equal(ok.projection.applied, 1);
+  });
+
+  test("RE-AUDIT Priority 5: Epoch invalidation reverts business task from COMPLETED & SSE drains >300 terminal events", async () => {
+    const env = makeFixtureEnv("reaudit-p5");
+    cleanups.push(env.cleanup);
+    const origRoot = process.env.NEXTAI_GROUP_ROOT;
+    process.env.NEXTAI_GROUP_ROOT = env.root;
+
+    try {
+      const created = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-EPOCH-INV",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "Epoch compensation & SSE test",
+        idempotency_key: "idem-p5-epoch",
+      });
+      const running = await env.coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token);
+      env.store.transitionRun(running.id, { run_state: "SUCCEEDED", acceptance_state: "NOT_READY" });
+      exportAndValidateArtifact(env.store, running.id, {
+        output_relative_path: "EpochComp_BichTram_PHONG-SPCN_02_12_2026.md",
+        content: "Epoch 1 output",
+      });
+
+      // Seed observation epoch 1 and approve PASSED -> YEU-CAU/agent_tasks.json becomes COMPLETED!
+      env.store.commitObservationEvents({
+        session_id: running.session_id!,
+        run_id: running.id,
+        observer_owner: "obs-p5",
+        source_epoch: 1,
+        source_seq: 1,
+        last_cursor: "c1",
+        history_complete: true,
+        events: [{ source_event_key: "ep1-1", source_cursor: "c1", event_type: "OUTPUT", payload: {}, occurred_at: new Date().toISOString() }],
+      });
+      const passed = submitAcceptanceDecision(env.store, env.principal, running.id, { decision: "PASSED" });
+      assert.equal(passed.projection.applied, 1);
+      const afterPassJson = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      assert.equal(afterPassJson.tasks.find((t: any) => t.task_id === "TASK-EPOCH-INV").status, "COMPLETED");
+
+      // Reconcile detects sourceEpoch=2 on SUCCEEDED run -> invalidates acceptance AND reverts business task to IN_PROGRESS!
+      const rec = await reconcileRunWithBackend({
+        store: env.store,
+        adapter: env.mock,
+        runId: running.id,
+        sourceEpoch: 2,
+      });
+      assert.equal(rec.action, "UPDATED");
+      assert.equal(env.store.getRun(running.id)?.acceptance_state, "PENDING");
+      assert.ok(env.store.getTaskClaim("TASK-EPOCH-INV"), "Claim re-held after epoch invalidation!");
+      const afterInvJson = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      const revertedTask = afterInvJson.tasks.find((t: any) => t.task_id === "TASK-EPOCH-INV");
+      assert.equal(revertedTask.status, "IN_PROGRESS", "Business task MUST revert from COMPLETED when epoch invalidates acceptance!");
+      assert.equal(revertedTask.execution_stage, "PENDING_ACCEPTANCE");
+
+      // SSE >300 events terminal drain via actual events route handler!
+      for (let i = 0; i < 310; i++) {
+        env.store.appendEvent(running.id, "BULK_STEP", { step: i });
+      }
+      const portalRoot = path.resolve(__dirname, "..", "..");
+      const { NextRequest } = require(path.join(portalRoot, "node_modules", "next", "server"));
+      const eventsRoute = loadRouteInProcess("app/api/runtime/v1/runs/[id]/events/route.ts");
+      const sseRes = await eventsRoute.GET(
+        new NextRequest(`http://127.0.0.1/api/runtime/v1/runs/${running.id}/events?after_seq=0`),
+        { params: Promise.resolve({ id: running.id }) }
+      );
+      assert.equal(sseRes.status, 200);
+      const sseBody = await sseRes.text();
+      const eventFrames = sseBody.split("\n\n").filter((f: string) => f.includes("event: runtime_event") || f.includes("event: reset_required"));
+      assert.ok(eventFrames.length >= 310, `Expected SSE to drain all >=310 events without truncation, got ${eventFrames.length}`);
+      assert.ok(sseBody.includes("event: snapshot"));
+    } finally {
+      if (origRoot !== undefined) process.env.NEXTAI_GROUP_ROOT = origRoot;
+      else delete process.env.NEXTAI_GROUP_ROOT;
+    }
+  });
+
+  test("RE-AUDIT AC-08 & F-11: Rescue cancel succeeds with corrupted/unreadable SQLite + SQLite backup/restore bundle integrity", async () => {
+    const env = makeFixtureEnv("reaudit-ac08-f11");
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const bakDir = path.join(os.tmpdir(), `nextai-test-rtbak-${Date.now()}`);
+    const restoreRoot = path.join(os.tmpdir(), `nextai-test-rtres-${Date.now()}`);
+
+    try {
+      const created = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-ACC-10",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "DB outage rescue & backup drill",
+        idempotency_key: "idem-ac08-corrupt-db",
+      });
+      const running = await env.coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token);
+
+      // 1. Online SQLite VACUUM INTO backup & restore into fresh root + tamper detection!
+      const bakOut = JSON.parse(
+        execFileSync(process.execPath, [path.join(portalRoot, "scripts", "runtime-backup-restore.mjs"), "backup", bakDir, "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(bakOut.ok, true);
+      assert.equal(bakOut.runs_count, 1);
+
+      const resOut = JSON.parse(
+        execFileSync(process.execPath, [path.join(portalRoot, "scripts", "runtime-backup-restore.mjs"), "restore", bakDir, "--root", restoreRoot], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(resOut.ok, true);
+      assert.equal(resOut.restored_runs, 1);
+
+      // Tamper backup -> restore MUST fail closed!
+      fs.appendFileSync(path.join(bakDir, "runtime_v2.sqlite"), "CORRUPTED");
+      assert.throws(() =>
+        execFileSync(process.execPath, [path.join(portalRoot, "scripts", "runtime-backup-restore.mjs"), "restore", bakDir, "--root", restoreRoot], {
+          cwd: portalRoot,
+          stdio: "pipe",
+        })
+      );
+
+      // 2. Real DB outage: close store and overwrite SQLite file with corrupt garbage!
+      env.store.close();
+      const dbPath = path.join(env.root, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite");
+      fs.writeFileSync(dbPath, "NOT-A-VALID-SQLITE-FILE-CORRUPTED-OUTAGE");
+
+      // Opening RuntimeStore now fails, YET emergencyRescueCancel succeeds using ONLY local recovery checkpoint!
+      const rescueCoord = new RuntimeCoordinator({
+        store: { root: env.root } as any,
+        adapters: { mock: env.mock },
+      });
+      const rescueRes = await rescueCoord.emergencyRescueCancel(env.principal, running.id, "Real SQLite outage rescue");
+      assert.equal(rescueRes.ok, true);
+      const journal = readEmergencyJournal(env.root);
+      assert.ok(journal.some((j) => j.run_id === running.id && j.receipt_state === "CONFIRMED"));
+    } finally {
+      fs.rmSync(bakDir, { recursive: true, force: true });
+      fs.rmSync(restoreRoot, { recursive: true, force: true });
+      env.cleanup();
+    }
   });
 });

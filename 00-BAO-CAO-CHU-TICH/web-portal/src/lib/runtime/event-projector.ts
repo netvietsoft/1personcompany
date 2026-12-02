@@ -85,29 +85,36 @@ function locateTaskJsonFile(root: string, taskId: string, departmentId?: string)
   if (cfgPath) {
     const cfg = readJsonSafe<any>(cfgPath, { departments_registry: [] });
     const depts: any[] = Array.isArray(cfg.departments_registry) ? cfg.departments_registry : [];
-    const ordered = departmentId
-      ? [
-          ...depts.filter((d) => d.id === departmentId || d.code === departmentId),
-          ...depts.filter((d) => d.id !== departmentId && d.code !== departmentId),
-        ]
-      : depts;
+    const deptKey = String(departmentId || "").trim();
 
-    let firstExistingDeptFile = "";
-    for (const d of ordered) {
+    // Priority 1 (F-01/F-04): NEVER fall through to another department's agent_tasks.json when run owns a department!
+    if (deptKey) {
+      const ownedDept = depts.find((d) => d.id === deptKey || d.code === deptKey);
+      if (!ownedDept || !ownedDept.path) {
+        return {
+          targetPath: "",
+          reason: `Phòng ban sở hữu '${deptKey}' không tồn tại trong company.config.json (chặn chiếu chéo phòng).`,
+        };
+      }
+      const candidate = path.join(root, ownedDept.path, "YEU-CAU", "agent_tasks.json");
+      if (!fs.existsSync(candidate)) {
+        return {
+          targetPath: "",
+          reason: `Không tìm thấy tệp YEU-CAU/agent_tasks.json trong đúng phòng '${ownedDept.id}' cho task '${taskId}'.`,
+        };
+      }
+      return { targetPath: candidate };
+    }
+
+    // Only when no department_id is attached at all (legacy outbox), scan departments
+    for (const d of depts) {
       if (!d?.path) continue;
       const candidate = path.join(root, d.path, "YEU-CAU", "agent_tasks.json");
       if (!fs.existsSync(candidate)) continue;
-      if (!firstExistingDeptFile) firstExistingDeptFile = candidate;
       const s = readJsonSafe<any>(candidate, { tasks: [] });
       if ((s.tasks || []).some((t: any) => t.task_id === taskId)) {
         return { targetPath: candidate };
       }
-    }
-    if (firstExistingDeptFile) {
-      return {
-        targetPath: firstExistingDeptFile,
-        reason: `TASK_NOT_FOUND_IN_EXISTING_DEPARTMENT_FILE`,
-      };
     }
     return {
       targetPath: "",
@@ -172,8 +179,15 @@ export function drainRuntimeOutbox(
 
         if (res.outcome === "APPLIED" || res.outcome === "ALREADY_APPLIED") {
           store.markOutboxApplied(op.operation_id, op.target);
-          // Release active task claim ONLY AFTER business task JSON write & read-back succeeded!
-          if (op.payload?.task_id && op.payload?.run_id && !store.hasPendingOutboxForAggregate(String(op.payload.task_id))) {
+          // Release active task claim ONLY AFTER business task JSON write & read-back succeeded
+          // AND only for terminal acceptance decisions (NOT for INVALIDATED_BY_EPOCH which reverts back to PENDING!).
+          const dec = String(op.payload?.decision || "");
+          if (
+            dec !== "INVALIDATED_BY_EPOCH" &&
+            op.payload?.task_id &&
+            op.payload?.run_id &&
+            !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
+          ) {
             store.releaseTaskClaim(String(op.payload.task_id), String(op.payload.run_id));
           }
           if (res.outcome === "APPLIED") applied++;
@@ -251,9 +265,34 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
     }
 
     const existingTask = s.tasks[idx];
+    // Priority 1 (F-01/F-04): Verify department ownership & task_revision identity BEFORE mutating!
+    const expectedDept = String(payload.department_id || "").trim();
+    const taskOwnerDept = String(existingTask.department_id || s.department_id || "").trim();
+    if (expectedDept && taskOwnerDept && expectedDept !== taskOwnerDept) {
+      return {
+        operation_id: operationId,
+        outcome: "CONFLICT",
+        target_path: targetPath,
+        reason: `Chặn chiếu chéo phòng: run thuộc '${expectedDept}' nhưng task '${taskId}' thuộc '${taskOwnerDept}'.`,
+      };
+    }
+    if (
+      payload.task_revision !== undefined &&
+      existingTask.task_revision !== undefined &&
+      Number(existingTask.task_revision) > Number(payload.task_revision)
+    ) {
+      return {
+        operation_id: operationId,
+        outcome: "CONFLICT",
+        target_path: targetPath,
+        reason: `Từ chối chiếu revision cũ (${payload.task_revision} < ${existingTask.task_revision}) cho task '${taskId}'.`,
+      };
+    }
+
     const incomingAttempt = Number(payload.attempt_no || 0);
     const prevAttempt = Number(existingTask.last_projected_attempt_no || 0);
-    if (incomingAttempt > 0 && prevAttempt > 0 && incomingAttempt < prevAttempt) {
+    const decision = String(payload.decision || "");
+    if (decision !== "INVALIDATED_BY_EPOCH" && incomingAttempt > 0 && prevAttempt > 0 && incomingAttempt < prevAttempt) {
       return {
         operation_id: operationId,
         outcome: "CONFLICT",
@@ -262,7 +301,6 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
       };
     }
 
-    const decision = String(payload.decision || "");
     const task = { ...existingTask };
     if (decision === "PASSED") {
       task.status = "COMPLETED";
@@ -274,9 +312,20 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
       task.status = "AGENT_ERROR";
       task.execution_stage = "FAILED";
       task.issue_reason = `Nghiệm thu không đạt (${payload.acceptance_id}): ${payload.reason || "kiểm tra artifact"}.`;
+    } else if (decision === "INVALIDATED_BY_EPOCH") {
+      // Priority 5 (F-10): Revert business task from COMPLETED back to IN_PROGRESS pending re-acceptance!
+      task.status = "IN_PROGRESS";
+      task.execution_stage = "PENDING_ACCEPTANCE";
+      task.progress_pct = 0;
+      task.issue_reason = `Timeline epoch đổi (${payload.previous_epoch} -> ${payload.new_epoch}) — nghiệm thu cũ bị thu hồi, cần xuất & duyệt lại.`;
+      task.output_summary = `Nghiệm thu trước đã bị thu hồi do lịch sử backend thay đổi (epoch ${payload.new_epoch}).`;
     }
     task.last_projected_run_id = String(payload.run_id || "");
-    task.last_acceptance_id = String(payload.acceptance_id || "");
+    if (payload.acceptance_id) {
+      task.last_acceptance_id = String(payload.acceptance_id);
+    } else if (decision === "INVALIDATED_BY_EPOCH") {
+      task.last_acceptance_id = "";
+    }
     if (incomingAttempt > 0) {
       task.last_projected_attempt_no = incomingAttempt;
     }

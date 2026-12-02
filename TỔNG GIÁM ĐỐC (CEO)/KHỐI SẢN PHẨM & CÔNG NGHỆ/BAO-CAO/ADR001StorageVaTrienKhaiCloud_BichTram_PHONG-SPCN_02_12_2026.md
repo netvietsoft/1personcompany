@@ -36,7 +36,7 @@
   - `database/migrations/002_nextai_crm_customers.sql` (tự khép kín 13 bảng CRM chuẩn MySQL 8.4, đã gỡ các FK ngoại lai trỏ sang bảng không clone).
   - Hỗ trợ đầy đủ cả `DATABASE_URL` (chuẩn Cloud: Railway, PlanetScale, AWS RDS, DigitalOcean, TiDB, Aiven, VPS) lẫn cặp biến `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` + `MYSQL_SSL=true`.
 
-### 3.2. Bộ lệnh Chuẩn hóa Clone · Backup · Restore
+### 3.2. Bộ lệnh Chuẩn hóa Clone · Backup · Restore (MySQL + SQLite Runtime)
 ```powershell
 # 1. Clone 1 lần từ customer_crm (local cũ) -> nextai_corp (DB riêng của NextAI) + đối soát số dòng 100%
 npm run crm:clone
@@ -44,16 +44,29 @@ npm run crm:clone
 # 2. Chạy migration schema chuẩn lên bất kỳ MySQL Local hoặc Cloud nào
 npm run db:migrate
 
-# 3. Sao lưu toàn bộ DB nextai_corp thành 1 file nén di động (không cần mysqldump.exe)
+# 3. Sao lưu toàn bộ DB nextai_corp dưới `START TRANSACTION WITH CONSISTENT SNAPSHOT` (kèm SHA-256 từng bảng)
 npm run db:backup
 # -> Sinh file: backups/nextai_nextai_corp_YYYY-MM-DD.json.gz (14,906 dòng / 32 bảng, ~4.75 MB)
 
-# 4. Khôi phục lên Cloud MySQL mới (tự động tắt/bật FOREIGN_KEY_CHECKS, nạp theo batch 200 dòng, đối soát 100%)
+# 4. Khôi phục lên Cloud MySQL mới (fail-closed nếu thiếu bảng đích, xác minh checksum + COUNT(*) từng bảng sau nạp)
 $env:DATABASE_URL = "mysql://user:pass@cloud-mysql-host:3306/nextai_corp"
 $env:MYSQL_SSL = "true"
 npm run db:migrate
 npm run db:restore -- backups/nextai_nextai_corp_2026-12-02.json.gz
+
+# 5. Sao lưu & Khôi phục gói SQLite Runtime v2 + Recovery Checkpoints + Emergency Latch (`VACUUM INTO` + SHA-256 manifest)
+npm run runtime:backup
+npm run runtime:restore -- backups/runtime_snapshot_<timestamp> --root "<TARGET_GROUP_ROOT>"
 ```
+
+### 3.3. Kết quả Diễn tập Khôi phục Thực địa (`02/12/2026` — Đích trống cô lập)
+- **Diễn tập MySQL (`nextai_corp` -> DB trống `nextai_restore_drill` -> dọn sạch sau đối soát):**
+  - `db:backup` (`START TRANSACTION WITH CONSISTENT SNAPSHOT`): **`1,423 ms`** (`4,754,519 bytes`, `14,906` dòng).
+  - `db:migrate` lên DB trống: **`18,049 ms`**.
+  - `db:restore` toàn bộ 32 bảng + kiểm tra `COUNT(*)`: **`30,784 ms`** (`0` sai lệch).
+  - So sánh **SHA-256 toàn bộ giá trị từng dòng/cột** giữa `nextai_corp` và `nextai_restore_drill` trên 10 bảng CRM lõi (`users` 4,602 · `orders` 4,856 · `order_items` 5,039 · `viettel_customers` 23 · `msg_pages` 3 · `msg_contacts` 182 · `msg_conversations` 182 · `store_integrations` 4 · `rank_configs` 5 · `order_sources` 7): **`10/10 sha256_match: true`, `content_sha256_mismatches: 0`**.
+  - Tổng thời gian đo thực tế trên MySQL 8.4.3 local: **`59.7 giây`** (lưu ý: thời gian trên Cloud thực tế phụ thuộc băng thông mạng tới Cloud MySQL).
+- **Diễn tập SQLite Runtime (`runtime_v2.sqlite` + checkpoints):** `VACUUM INTO` + khôi phục sang thư mục đích trống + đối soát `runs_count` và chặn file backup bị sửa đổi (tamper detection) -> **PASS** (được đưa vào test tự động `RE-AUDIT AC-08 & F-11` trong `tests/runtime-v2.test.ts`).
 
 ---
 
@@ -76,5 +89,5 @@ npm run db:restore -- backups/nextai_nextai_corp_2026-12-02.json.gz
 ---
 
 ## 5. Hậu quả & Ràng buộc đã chấp nhận
-- **Ưu điểm:** NextAI hoàn toàn tự chủ 100% dữ liệu CRM & doanh nghiệp trong `nextai_corp`, có thể di trú sang bất kỳ Cloud MySQL nào trong < 2 phút bằng `db:backup` + `db:migrate` + `db:restore`.
+- **Ưu điểm:** NextAI hoàn toàn tự chủ 100% dữ liệu CRM & doanh nghiệp trong `nextai_corp`, đã diễn tập thực tế `db:backup` (`START TRANSACTION WITH CONSISTENT SNAPSHOT`) -> `db:migrate` -> `db:restore` sang DB trống với `0` sai lệch SHA-256 (`59.7 giây` đo local), kèm công cụ `runtime:backup`/`runtime:restore` (`VACUUM INTO`) cho SQLite.
 - **Ràng buộc:** Ở kiến trúc Single-Host hiện tại, `runtime_v2.sqlite` (WAL) yêu cầu Portal và `runtime-coordinator.mjs` nằm trên cùng một máy/volume cục bộ (không đặt SQLite trên NFS/SMB). Nếu cần chạy nhiều host điều phối song song, bắt buộc thực hiện bước chuyển `RuntimeStore` sang MySQL ở Phương án B.

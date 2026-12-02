@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
- * Portable Cloud-Ready MySQL Backup & Restore Tool (Zero dependency on mysqldump.exe!)
- * Exports/Restores all NextAI + CRM tables as gzipped JSON snapshot (`backups/nextai_db_<date>.json.gz`)
- * Works identically on Windows, Linux, Docker, AWS RDS, Aiven, PlanetScale, DigitalOcean Managed MySQL.
+ * Portable Cloud-Ready MySQL Backup & Restore Tool v2 (F-11 Hardened)
+ * - Uses `START TRANSACTION WITH CONSISTENT SNAPSHOT` (REPEATABLE READ) for point-in-time table consistency!
+ * - Records exact per-table row counts & SHA-256 content hashes in backup metadata.
+ * - Restore FAILS CLOSED if any non-empty backup table is missing in target schema (unless `--allow-missing-tables`),
+ *   and verifies post-restore `COUNT(*)` parity on every restored table!
  *
  * Usage:
  *   node scripts/db-backup-restore.mjs backup [output-file.json.gz]
- *   node scripts/db-backup-restore.mjs restore <backup-file.json.gz>
+ *   node scripts/db-backup-restore.mjs restore <backup-file.json.gz> [--allow-missing-tables]
  */
-import fs from "fs";
-import path from "path";
-import zlib from "zlib";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
 import mysql from "mysql2/promise";
 
 function loadEnv() {
@@ -57,6 +60,8 @@ loadEnv();
 
 async function main() {
   const mode = process.argv[2] || "backup";
+  const allowMissingTables = process.argv.includes("--allow-missing-tables");
+  const startedMs = Date.now();
   const cfg = resolveCfg();
   const conn = await mysql.createConnection(cfg);
 
@@ -69,24 +74,54 @@ async function main() {
 
       const [tRows] = await conn.query("SHOW TABLES");
       const tableNames = tRows.map((r) => Object.values(r)[0]).filter((t) => t !== "schema_migrations");
+
+      // Consistent point-in-time snapshot across all tables!
+      await conn.query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;");
+      await conn.query("START TRANSACTION WITH CONSISTENT SNAPSHOT;");
+
       const dump = {
-        format: "nextai-mysql-portable-v1",
+        format: "nextai-mysql-portable-v2",
         database: cfg.database,
         exported_at: new Date().toISOString(),
+        consistent_snapshot: true,
+        table_meta: {},
         tables: {},
       };
 
       let totalRows = 0;
-      for (const t of tableNames) {
-        const [rows] = await conn.query(`SELECT * FROM \`${t}\``);
-        dump.tables[t] = rows;
-        totalRows += rows.length;
+      try {
+        for (const t of tableNames) {
+          const [rows] = await conn.query(`SELECT * FROM \`${t}\``);
+          dump.tables[t] = rows;
+          dump.table_meta[t] = {
+            rows: rows.length,
+            sha256: crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
+          };
+          totalRows += rows.length;
+        }
+      } finally {
+        await conn.query("COMMIT;");
       }
 
       const gz = zlib.gzipSync(Buffer.from(JSON.stringify(dump), "utf-8"));
       fs.writeFileSync(outPath, gz);
       console.log(
-        JSON.stringify({ ok: true, mode: "backup", database: cfg.database, file: outPath, tables: tableNames.length, total_rows: totalRows, bytes: gz.length }, null, 2)
+        JSON.stringify(
+          {
+            ok: true,
+            mode: "backup",
+            format: dump.format,
+            consistent_snapshot: true,
+            database: cfg.database,
+            file: outPath,
+            tables: tableNames.length,
+            total_rows: totalRows,
+            bytes: gz.length,
+            elapsed_ms: Date.now() - startedMs,
+          },
+          null,
+          2
+        )
       );
       return;
     }
@@ -101,43 +136,106 @@ async function main() {
         : fs.readFileSync(inPath, "utf-8");
       const dump = JSON.parse(raw);
 
+      // Fail-closed schema verification BEFORE restoring any rows!
+      const [existingTablesRows] = await conn.query("SHOW TABLES");
+      const existingTables = new Set(existingTablesRows.map((r) => Object.values(r)[0]));
+      const missingNonEmpty = [];
+      for (const [table, rows] of Object.entries(dump.tables || {})) {
+        if (!existingTables.has(table)) {
+          if (Array.isArray(rows) && rows.length > 0) {
+            missingNonEmpty.push(`${table} (${rows.length} rows)`);
+          }
+        }
+      }
+      if (missingNonEmpty.length > 0 && !allowMissingTables) {
+        throw new Error(
+          `Target DB '${cfg.database}' is missing required tables from backup (run 'npm run db:migrate' first): ${missingNonEmpty.join(", ")}`
+        );
+      }
+
+      // Verify backup payload checksums if present (v2 format)
+      if (dump.table_meta) {
+        for (const [table, meta] of Object.entries(dump.table_meta)) {
+          const rows = dump.tables?.[table] || [];
+          if (meta.rows !== rows.length) {
+            throw new Error(`Backup integrity mismatch on '${table}': expected ${meta.rows} rows, got ${rows.length}`);
+          }
+          const actualHash = crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+          if (meta.sha256 && actualHash !== meta.sha256) {
+            throw new Error(`Backup checksum mismatch on '${table}' (corrupted snapshot)`);
+          }
+        }
+      }
+
       await conn.query("SET FOREIGN_KEY_CHECKS = 0;");
       await conn.query("SET sql_mode = '';");
       let restoredRows = 0;
       const summary = {};
+      const mismatches = [];
 
-      for (const [table, rows] of Object.entries(dump.tables || {})) {
-        if (!Array.isArray(rows) || rows.length === 0) {
-          summary[table] = 0;
-          continue;
-        }
-        const [colRows] = await conn.query(`SHOW COLUMNS FROM \`${table}\``).catch(() => [[]]);
-        const validCols = new Set(colRows.map((c) => c.Field));
-        if (validCols.size === 0) continue;
-        const cols = Object.keys(rows[0]).filter((c) => validCols.has(c));
-        const colSql = cols.map((c) => `\`${c}\``).join(", ");
-        const batchSize = 200;
-
-        for (let i = 0; i < rows.length; i += batchSize) {
-          const chunk = rows.slice(i, i + batchSize);
-          const ph = chunk.map(() => `(${cols.map(() => "?").join(",")})`).join(",");
-          const vals = [];
-          for (const r of chunk) {
-            for (const c of cols) {
-              const v = r[c];
-              if (v !== null && typeof v === "object") vals.push(JSON.stringify(v));
-              else if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(v)) vals.push(new Date(v));
-              else vals.push(v);
-            }
+      try {
+        for (const [table, rows] of Object.entries(dump.tables || {})) {
+          if (!existingTables.has(table)) continue;
+          if (!Array.isArray(rows) || rows.length === 0) {
+            summary[table] = { expected: 0, actual: 0, status: "MATCHED" };
+            continue;
           }
-          await conn.query(`REPLACE INTO \`${table}\` (${colSql}) VALUES ${ph}`, vals);
+          const [colRows] = await conn.query(`SHOW COLUMNS FROM \`${table}\``);
+          const validCols = new Set(colRows.map((c) => c.Field));
+          const cols = Object.keys(rows[0]).filter((c) => validCols.has(c));
+          if (cols.length === 0) {
+            throw new Error(`No matching columns for table '${table}' in target DB '${cfg.database}'`);
+          }
+          const colSql = cols.map((c) => `\`${c}\``).join(", ");
+          const batchSize = 200;
+
+          for (let i = 0; i < rows.length; i += batchSize) {
+            const chunk = rows.slice(i, i + batchSize);
+            const ph = chunk.map(() => `(${cols.map(() => "?").join(",")})`).join(",");
+            const vals = [];
+            for (const r of chunk) {
+              for (const c of cols) {
+                const v = r[c];
+                if (v !== null && typeof v === "object") vals.push(JSON.stringify(v));
+                else if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(v)) vals.push(new Date(v));
+                else vals.push(v);
+              }
+            }
+            await conn.query(`REPLACE INTO \`${table}\` (${colSql}) VALUES ${ph}`, vals);
+          }
+
+          // Post-restore row count verification!
+          const [[cntRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM \`${table}\``);
+          const actualCount = Number(cntRow?.cnt || 0);
+          const matched = actualCount >= rows.length;
+          summary[table] = { expected: rows.length, actual: actualCount, status: matched ? "MATCHED" : "MISMATCH" };
+          if (!matched) mismatches.push({ table, expected: rows.length, actual: actualCount });
+          restoredRows += rows.length;
         }
-        summary[table] = rows.length;
-        restoredRows += rows.length;
+      } finally {
+        await conn.query("SET FOREIGN_KEY_CHECKS = 1;");
       }
 
-      await conn.query("SET FOREIGN_KEY_CHECKS = 1;");
-      console.log(JSON.stringify({ ok: true, mode: "restore", database: cfg.database, restored_rows: restoredRows, tables: summary }, null, 2));
+      if (mismatches.length > 0) {
+        throw new Error(`Post-restore count verification failed: ${JSON.stringify(mismatches)}`);
+      }
+
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            mode: "restore",
+            database: cfg.database,
+            restored_rows: restoredRows,
+            verified_tables: Object.keys(summary).length,
+            mismatches: 0,
+            elapsed_ms: Date.now() - startedMs,
+            tables: summary,
+          },
+          null,
+          2
+        )
+      );
       return;
     }
 

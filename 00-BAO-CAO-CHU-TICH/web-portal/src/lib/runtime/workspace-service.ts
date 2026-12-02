@@ -119,6 +119,7 @@ export interface CreateWorkspaceInput {
   repo_id?: string;
   kind: WorkspaceKind;
   task_id: string;
+  department_id?: string;
   repo_path?: string;
   base_ref?: string;
   branch_name?: string;
@@ -215,6 +216,7 @@ export function createIsolatedWorkspace(
       base_commit: baseCommit,
       branch,
       task_id: input.task_id,
+      department_id: input.department_id || "",
       retention_until: retentionUntil,
     });
   }
@@ -237,6 +239,7 @@ export function createIsolatedWorkspace(
       base_commit: "",
       branch: "",
       task_id: input.task_id,
+      department_id: input.department_id || "",
       retention_until: retentionUntil,
     });
   }
@@ -258,6 +261,7 @@ export function createIsolatedWorkspace(
     base_commit: "",
     branch: "",
     task_id: input.task_id,
+    department_id: input.department_id || "",
     retention_until: retentionUntil,
   });
 }
@@ -331,6 +335,16 @@ export function archiveWorkspaceSafely(
           ? `Không thể lưu trữ workspace '${workspaceId}': run '${run.id}' đã SUCCEEDED nhưng chưa xuất artifact ra vùng bền vững.`
           : `Không thể lưu trữ workspace '${workspaceId}': run '${run.id}' đã SUCCEEDED nhưng nghiệm thu vẫn đang '${run.acceptance_state}'.`,
         { extra: { run_id: run.id, acceptance_state: run.acceptance_state } }
+      );
+    }
+
+    // F-03: Also wait for outbox business projection before allowing workspace archival!
+    if (store.hasPendingOutboxForAggregate(run.task_id)) {
+      throw new RuntimeApiError(
+        409,
+        "DEPENDENCY_ACTIVE",
+        `Không thể lưu trữ workspace '${workspaceId}': outbox chiếu kết quả cho task '${run.task_id}' vẫn đang PENDING.`,
+        { extra: { run_id: run.id, task_id: run.task_id } }
       );
     }
   }

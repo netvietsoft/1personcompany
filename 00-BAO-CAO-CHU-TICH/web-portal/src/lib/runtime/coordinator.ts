@@ -65,6 +65,8 @@ export interface SubmitRunInput {
   deadline?: string | null;
   idempotency_key: string;
   handoff_id?: string | null;
+  required_checks?: string[];
+  required_artifact_roles?: string[];
 }
 
 export class RuntimeCoordinator {
@@ -133,6 +135,13 @@ export class RuntimeCoordinator {
     }
     validatePromptAndPayload(input.prompt || "", 0);
 
+    const normalizedReqChecks = Array.isArray(input.required_checks)
+      ? Array.from(new Set(input.required_checks.map((s) => String(s || "").trim()).filter(Boolean))).sort()
+      : [];
+    const normalizedReqRoles = Array.isArray(input.required_artifact_roles)
+      ? Array.from(new Set(input.required_artifact_roles.map((s) => String(s || "").trim()).filter(Boolean))).sort()
+      : [];
+
     // F-09 / PROBE-07: Include ALL semantic execution fields with normalized defaults in canonical idempotency hash!
     const requestHash = computeCanonicalRequestHash("CREATE_RUN", input.task_id, {
       task_id: input.task_id,
@@ -151,6 +160,8 @@ export class RuntimeCoordinator {
       origin_run_id: input.origin_run_id || null,
       deadline: input.deadline || null,
       handoff_id: input.handoff_id || null,
+      required_checks: normalizedReqChecks,
+      required_artifact_roles: normalizedReqRoles,
       prompt: input.prompt || "",
     });
 
@@ -184,6 +195,37 @@ export class RuntimeCoordinator {
     // Step 3: Validate HR employee/department & parent-child depth/cap (AC-16, F-01, F-08)
     const { employeeId, departmentId, provider, model } = this.validateHrAndPolicy(input);
     authorizeDepartmentAccess(principal, departmentId, "CREATE_RUN");
+
+    // Priority 1 (F-01/F-03/F-08): Resolve task & workspace ownership BEFORE creating run!
+    if (input.workspace_id) {
+      const ws = this.store.getWorkspace(input.workspace_id);
+      if (!ws) {
+        throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy workspace '${input.workspace_id}'.`);
+      }
+      if (ws.lifecycle !== "ACTIVE") {
+        throw new RuntimeApiError(409, "DEPENDENCY_ACTIVE", `Workspace '${ws.id}' không còn ACTIVE (${ws.lifecycle}).`);
+      }
+      if (ws.department_id && ws.department_id !== departmentId) {
+        throw new RuntimeApiError(
+          403,
+          "SCOPE_DENIED",
+          `Workspace '${ws.id}' thuộc phòng '${ws.department_id}', không khớp phòng '${departmentId}'.`
+        );
+      }
+      if (ws.task_id && ws.task_id !== input.task_id) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Workspace '${ws.id}' được gán cho đầu việc '${ws.task_id}', không khớp đầu việc '${input.task_id}'.`
+        );
+      }
+    }
+
+    const taskMeta = this.resolveBusinessTaskOwnershipAndCriteria(input.task_id, departmentId, input.task_revision || 1);
+    const lockedRequiredChecks = Array.from(
+      new Set([...(taskMeta.requiredChecks || []), ...normalizedReqChecks])
+    ).sort();
+    const lockedCriteriaVersion = taskMeta.criteriaVersion || 1;
 
     if (input.parent_run_id) {
       const parent = this.store.getRun(input.parent_run_id);
@@ -238,7 +280,9 @@ export class RuntimeCoordinator {
         permission_mode: input.permission_mode || "read-only",
         workspace_policy_id: input.workspace_policy_id || "department-report-readonly",
         handoff_id: input.handoff_id || null,
-        criteria_version: 1,
+        criteria_version: lockedCriteriaVersion,
+        required_checks: lockedRequiredChecks,
+        required_artifact_roles: normalizedReqRoles,
       },
       deadline: input.deadline ?? null,
       payload_json: {
@@ -259,6 +303,64 @@ export class RuntimeCoordinator {
     }
 
     return created;
+  }
+
+  private resolveBusinessTaskOwnershipAndCriteria(
+    taskId: string,
+    departmentId: string,
+    requestedRevision: number
+  ): { found: boolean; requiredChecks: string[]; criteriaVersion: number } {
+    const cfgPath = path.join(
+      this.store.root,
+      "00-HE-THONG-THONG-TIN-CHUNG",
+      "01-DINH-HUONG-TAM-NHIN",
+      "company.config.json"
+    );
+    if (!fs.existsSync(cfgPath)) {
+      return { found: false, requiredChecks: [], criteriaVersion: 1 };
+    }
+    let cfg: any;
+    try {
+      cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    } catch {
+      return { found: false, requiredChecks: [], criteriaVersion: 1 };
+    }
+    const depts: any[] = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
+    for (const d of depts) {
+      if (!d?.path) continue;
+      const tasksFile = path.join(this.store.root, d.path, "YEU-CAU", "agent_tasks.json");
+      if (!fs.existsSync(tasksFile)) continue;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(fs.readFileSync(tasksFile, "utf-8"));
+      } catch {
+        continue;
+      }
+      const match = Array.isArray(parsed?.tasks) ? parsed.tasks.find((t: any) => t.task_id === taskId) : null;
+      if (!match) continue;
+
+      const ownerDept = String(match.department_id || d.id || "").trim();
+      if (ownerDept && ownerDept !== departmentId) {
+        throw new RuntimeApiError(
+          403,
+          "SCOPE_DENIED",
+          `Đầu việc '${taskId}' thuộc phòng '${ownerDept}', không thể giao chạy dưới phòng '${departmentId}'.`
+        );
+      }
+      if (match.task_revision !== undefined && Number(match.task_revision) !== requestedRevision) {
+        throw new RuntimeApiError(
+          409,
+          "VERSION_CONFLICT",
+          `Đầu việc '${taskId}' hiện ở task_revision=${match.task_revision}, không khớp yêu cầu (${requestedRevision}).`
+        );
+      }
+      const reqChecks = Array.isArray(match.required_checks)
+        ? match.required_checks.map((s: any) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const critVer = Number(match.criteria_version || 1);
+      return { found: true, requiredChecks: reqChecks, criteriaVersion: Number.isFinite(critVer) && critVer >= 1 ? critVer : 1 };
+    }
+    return { found: false, requiredChecks: [], criteriaVersion: 1 };
   }
 
   private computeRunDepth(run: RuntimeRunRecord): number {
@@ -723,6 +825,8 @@ export class RuntimeCoordinator {
     const sendReceipt = await adapter.send({
       run_id: curRun.id,
       command_id: commandId,
+      task_id: curRun.task_id,
+      department_id: curRun.department_id,
       ref,
       mode: "queue",
       prompt: promptText,
@@ -745,7 +849,9 @@ export class RuntimeCoordinator {
         observation_state: "STALE",
         session_id: ses.id,
         external_turn_id: sendReceipt.external_turn_id || null,
+        expected_version: curRun.version,
         fencing_token: fencingToken,
+        owner_id: this.ownerId,
         event_type: "SEND_RESPONSE_LOST",
         event_payload: { error: sendReceipt.error || "" },
       });
@@ -764,7 +870,9 @@ export class RuntimeCoordinator {
         session_id: ses.id,
         error_code: sendReceipt.error_code || "BACKEND_UNAVAILABLE",
         error_message: sendReceipt.error || "Send thất bại",
+        expected_version: curRun.version,
         fencing_token: fencingToken,
+        owner_id: this.ownerId,
         event_type: "SEND_FAILED",
       });
       this.store.releaseSessionClaim(ses.id, curRun.id);
@@ -792,7 +900,9 @@ export class RuntimeCoordinator {
       observation_state: "FRESH",
       session_id: ses.id,
       external_turn_id: turnId,
+      expected_version: curRun.version,
       fencing_token: fencingToken,
+      owner_id: this.ownerId,
       event_type: "RUN_STARTED",
       event_payload: { session_id: ses.id, external_turn_id: turnId },
     });

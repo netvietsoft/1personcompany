@@ -206,16 +206,23 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
     }
 
     if (input.ref.external_agent_id.startsWith("paseo-pending:")) {
+      // F-06: Preserve real department_id, task_id, cwd, model, and STRICT permission_mode (never upgrade read-only!)
+      const effectiveMode =
+        input.permission_mode === "full-access"
+          ? "full-access"
+          : input.permission_mode === "standard"
+            ? "standard"
+            : "read-only";
       const res = await launchPaseoFullToolAgent({
         title: `[RUN ${input.run_id}]`,
         prompt: input.prompt,
-        department_id: input.ref.session_id,
-        task_id: input.run_id,
+        department_id: input.department_id || input.ref.session_id,
+        task_id: input.task_id || input.run_id,
         provider: input.provider || "antigravity",
         model: input.model,
         cwd: input.cwd,
         strict_provider: Boolean(input.provider),
-        mode: input.permission_mode === "full-access" ? "full-access" : "standard",
+        mode: effectiveMode,
         wait_for_completion: false,
       });
       if (!res.ok || !res.paseo_agent_id) {
@@ -306,12 +313,25 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
 
   async probeHostHealth() {
     const ver = await this.getVersion();
+    const consumerEnabled =
+      process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" ||
+      Boolean((process.env.NEXTAI_PASEO_URL || "").trim()) ||
+      String(process.env.NEXTAI_COORDINATOR_BACKENDS || "")
+        .toLowerCase()
+        .split(",")
+        .map((s) => s.trim())
+        .includes("paseo");
     return {
       host_id: "local-paseo",
       backend: "paseo" as const,
       version: ver,
       capability_snapshot: capabilitiesForPaseoVersion(ver),
-      health_status: ver === "not-installed" ? ("OFFLINE" as const) : ("ONLINE" as const),
+      health_status:
+        ver === "not-installed"
+          ? ("OFFLINE" as const)
+          : consumerEnabled
+            ? ("ONLINE" as const)
+            : ("DEGRADED" as const),
     };
   }
 }

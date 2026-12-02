@@ -165,6 +165,7 @@ export interface RuntimeWorkspaceRecord {
   base_commit: string;
   branch: string;
   task_id: string;
+  department_id: string;
   lifecycle: "ACTIVE" | "ARCHIVED" | "CLEANED";
   version: number;
   retention_until: string | null;
@@ -184,6 +185,7 @@ export interface RuntimeArtifactRecord {
     checks: string[];
     errors: string[];
     hidden_from_chairman?: boolean;
+    superseded_by_epoch?: number;
   };
   exporter_version: string;
   created_at: string;
@@ -343,6 +345,8 @@ export interface AuthorizedSessionInput {
 export interface AuthorizedPromptCommand {
   run_id: string;
   command_id: string;
+  task_id?: string;
+  department_id?: string;
   ref: SessionRef;
   mode: MessageMode;
   prompt: string;

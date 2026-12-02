@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import {
   getCorrelationId,
@@ -11,11 +12,42 @@ import { toLegacyCompatibleRunView } from "@/lib/runtime/state-machine";
 
 export const dynamic = "force-dynamic";
 
-const COORDINATOR_DAEMON_URL = process.env.NEXTAI_COORDINATOR_URL || "http://127.0.0.1:4790";
+function getCoordinatorDaemonUrl(): string {
+  return process.env.NEXTAI_COORDINATOR_URL || "http://127.0.0.1:4790";
+}
+
+function getConfiguredSupportedBackends(): string[] {
+  const raw = (process.env.NEXTAI_COORDINATOR_BACKENDS || "").trim();
+  if (raw) {
+    return raw
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  const list = ["native"];
+  if (process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" || (process.env.NEXTAI_PASEO_URL || "").trim()) {
+    list.push("paseo");
+  }
+  return list;
+}
+
+async function resolveActiveCoordinatorBackends(): Promise<{ daemonOnline: boolean; supported: string[] }> {
+  try {
+    const res = await fetch(`${getCoordinatorDaemonUrl()}/health?liveness=1`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(1200),
+    });
+    const data: any = await res.json().catch(() => null);
+    if (Array.isArray(data?.supported_backends) && data.supported_backends.length > 0) {
+      return { daemonOnline: true, supported: data.supported_backends.map((s: any) => String(s).toLowerCase()) };
+    }
+  } catch {}
+  return { daemonOnline: false, supported: getConfiguredSupportedBackends() };
+}
 
 async function pokeCoordinatorDaemon(): Promise<boolean> {
   try {
-    const res = await fetch(`${COORDINATOR_DAEMON_URL}/dispatch-once`, {
+    const res = await fetch(`${getCoordinatorDaemonUrl()}/dispatch-once`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(1200),
@@ -73,10 +105,23 @@ export async function POST(req: NextRequest) {
     const idempotencyKey = getIdempotencyKey(req, body);
     const coordinator = getRuntimeCoordinator();
 
+    const requestedRuntime = String(body.runtime || "native").trim().toLowerCase();
+    // Priority 2 (F-05/F-06): Fail fast BEFORE accepting 202 when requested backend has NO active queue consumer!
+    if (requestedRuntime !== "mock" && body.dispatch !== false && body.wait_dispatch !== true) {
+      const activeBackends = await resolveActiveCoordinatorBackends();
+      if (!activeBackends.supported.includes(requestedRuntime)) {
+        throw new RuntimeApiError(
+          422,
+          "UNSUPPORTED_CAPABILITY",
+          `Backend '${requestedRuntime}' chưa có worker consumer hoạt động trên coordinator (đang phục vụ: ${activeBackends.supported.join(", ")}).`
+        );
+      }
+    }
+
     const created = coordinator.submitRun(principal, {
       task_id: String(body.task_id || ""),
       task_revision: Number(body.task_revision || 1),
-      runtime: (body.runtime || "native") as any,
+      runtime: requestedRuntime as any,
       host_id: body.host_id,
       department_id: body.department_id,
       employee_id: body.employee_id,
@@ -91,6 +136,8 @@ export async function POST(req: NextRequest) {
       prompt: body.prompt,
       deadline: body.deadline ?? null,
       handoff_id: body.handoff_id ?? null,
+      required_checks: Array.isArray(body.required_checks) ? body.required_checks : undefined,
+      required_artifact_roles: Array.isArray(body.required_artifact_roles) ? body.required_artifact_roles : undefined,
       idempotency_key: idempotencyKey,
     });
 

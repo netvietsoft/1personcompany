@@ -143,6 +143,59 @@ export function exportAndValidateArtifact(
     );
   }
 
+  // Priority 1 (F-01/F-03): Enforce department ownership on output target & prevent cross-run artifact overwrite!
+  const targetRelFromOut = path.relative(outRoot, canonicalTarget).replace(/\\/g, "/");
+  const normalizedOutRel = `BUSINESS DATA/OUT/${targetRelFromOut}`;
+  const existingArt = store.findArtifactByOutputPath(normalizedOutRel);
+  if (existingArt && existingArt.run_id !== runId) {
+    const ownerRun = store.getRun(existingArt.run_id);
+    if (ownerRun && ownerRun.department_id && run.department_id && ownerRun.department_id !== run.department_id) {
+      throw new RuntimeApiError(
+        403,
+        "SCOPE_DENIED",
+        `Đường dẫn đầu ra '${normalizedOutRel}' đã thuộc sở hữu của phòng '${ownerRun.department_id}' (run '${ownerRun.id}').`
+      );
+    }
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      `Đường dẫn đầu ra '${normalizedOutRel}' đã được ghi bởi run khác ('${existingArt.run_id}') — cấm ghi đè artifact.`
+    );
+  }
+
+  // If writing into a department subfolder under BUSINESS DATA/OUT/<dept-id-or-code>/..., block targeting ANOTHER department!
+  const firstSegment = targetRelFromOut.split("/")[0]?.toLowerCase() || "";
+  if (firstSegment && targetRelFromOut.includes("/") && run.department_id) {
+    const cfgPath = path.join(
+      store.root,
+      "00-HE-THONG-THONG-TIN-CHUNG",
+      "01-DINH-HUONG-TAM-NHIN",
+      "company.config.json"
+    );
+    if (fs.existsSync(cfgPath)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+        const depts: any[] = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
+        const matchedOther = depts.find(
+          (d) =>
+            d.id !== run.department_id &&
+            (String(d.id || "").toLowerCase() === firstSegment ||
+              String(d.code || "").toLowerCase() === firstSegment ||
+              `phong-${String(d.code || "").toLowerCase()}` === firstSegment)
+        );
+        if (matchedOther) {
+          throw new RuntimeApiError(
+            403,
+            "SCOPE_DENIED",
+            `Run thuộc phòng '${run.department_id}' không được xuất tệp vào thư mục đầu ra của phòng khác ('${matchedOther.id}').`
+          );
+        }
+      } catch (e) {
+        if (e instanceof RuntimeApiError) throw e;
+      }
+    }
+  }
+
   if (input.content !== undefined) {
     fs.mkdirSync(path.dirname(canonicalTarget), { recursive: true });
     fs.writeFileSync(canonicalTarget, input.content);
@@ -363,6 +416,26 @@ export function submitAcceptanceDecision(
   const mergedChecks = [...serverChecks, ...callerChecks];
 
   if (input.decision === "PASSED") {
+    // Priority 4 (F-02): Enforce task-locked required checks from server policy_snapshot!
+    const lockedRequiredChecks: string[] = Array.isArray(run.policy_snapshot?.required_checks)
+      ? run.policy_snapshot.required_checks.map((s: any) => String(s || "").trim()).filter(Boolean)
+      : [];
+    if (lockedRequiredChecks.length > 0) {
+      const passedMap = new Map<string, boolean>();
+      for (const c of mergedChecks) {
+        if (c.passed === true) passedMap.set(c.name, true);
+        else if (!passedMap.has(c.name)) passedMap.set(c.name, false);
+      }
+      const missingOrUnpassed = lockedRequiredChecks.filter((reqName) => passedMap.get(reqName) !== true);
+      if (missingOrUnpassed.length > 0) {
+        throw new RuntimeApiError(
+          422,
+          "POLICY_BLOCKED",
+          `Thiếu kết quả đạt cho tiêu chí bắt buộc đã khóa của đầu việc: ${missingOrUnpassed.join(", ")}.`
+        );
+      }
+    }
+
     const failedChecks = mergedChecks.filter((c) => c.passed !== true);
     if (failedChecks.length > 0) {
       throw new RuntimeApiError(

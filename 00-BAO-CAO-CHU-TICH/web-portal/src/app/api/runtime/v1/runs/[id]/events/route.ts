@@ -142,19 +142,41 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
             controller.close();
             return;
           }
-          const delta = coordinator.store.listEventsAfter(id, cursorSeq, 100);
-          for (const ev of delta) {
-            safeEnqueue(
-              formatSseFrame({
-                id: ev.event_seq,
-                event: ev.event_type === "TIMELINE_EPOCH_REPLACED" ? "reset_required" : "runtime_event",
-                data: ev,
-              })
-            );
-            cursorSeq = Math.max(cursorSeq, ev.event_seq);
+          // Priority 5 (F-10): Paginated drain loop so >100 trailing events NEVER drop before terminal close!
+          const livePageSize = 250;
+          for (let page = 0; page < 40; page++) {
+            const delta = coordinator.store.listEventsAfter(id, cursorSeq, livePageSize);
+            if (delta.length === 0) break;
+            for (const ev of delta) {
+              safeEnqueue(
+                formatSseFrame({
+                  id: ev.event_seq,
+                  event: ev.event_type === "TIMELINE_EPOCH_REPLACED" ? "reset_required" : "runtime_event",
+                  data: ev,
+                })
+              );
+              cursorSeq = Math.max(cursorSeq, ev.event_seq);
+            }
+            if (delta.length < livePageSize) break;
           }
 
           if (["SUCCEEDED", "FAILED", "CANCELLED"].includes(latest.run_state)) {
+            // Final drain pass in case events arrived concurrently with terminal transition
+            while (true) {
+              const tail = coordinator.store.listEventsAfter(id, cursorSeq, livePageSize);
+              if (tail.length === 0) break;
+              for (const ev of tail) {
+                safeEnqueue(
+                  formatSseFrame({
+                    id: ev.event_seq,
+                    event: ev.event_type === "TIMELINE_EPOCH_REPLACED" ? "reset_required" : "runtime_event",
+                    data: ev,
+                  })
+                );
+                cursorSeq = Math.max(cursorSeq, ev.event_seq);
+              }
+              if (tail.length < livePageSize) break;
+            }
             safeEnqueue(
               formatSseFrame({
                 event: "snapshot",

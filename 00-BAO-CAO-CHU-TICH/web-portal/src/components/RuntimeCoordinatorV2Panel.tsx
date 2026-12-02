@@ -221,19 +221,40 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
     }
   };
 
+  const [checkedCriteria, setCheckedCriteria] = useState<Record<string, boolean>>({});
+  const [acceptanceReason, setAcceptanceReason] = useState("");
+
   const handleAcceptance = async (runId: string, decision: "PASSED" | "FAILED") => {
     setBusy(true);
     try {
+      const targetRun = runDetail?.run?.id === runId ? runDetail.run : runs.find((r) => r.id === runId);
+      const lockedChecks: string[] = Array.isArray(targetRun?.policy_snapshot?.required_checks)
+        ? targetRun.policy_snapshot.required_checks
+        : [];
+      const checksPayload = lockedChecks.map((name) => ({
+        name,
+        passed: Boolean(checkedCriteria[name]),
+        detail: checkedCriteria[name] ? "Người duyệt đã xác nhận đạt trên Portal." : "Chưa đạt / chưa xác nhận.",
+      }));
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (targetRun?.version !== undefined) {
+        headers["If-Match"] = `"${targetRun.version}"`;
+      }
       const res = await fetch(`/api/runtime/v1/runs/${encodeURIComponent(runId)}/acceptance`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           decision,
-          reason: decision === "PASSED" ? "Chủ tịch duyệt đạt nghiệm thu." : "Chủ tịch yêu cầu làm lại.",
-          require_artifacts: false,
+          reason:
+            acceptanceReason.trim() ||
+            (decision === "PASSED" ? "Người duyệt đã kiểm tra artifact & tiêu chí đạt nghiệm thu." : "Yêu cầu làm lại."),
+          checks: checksPayload.length > 0 ? checksPayload : undefined,
+          criteria_version: Number(targetRun?.policy_snapshot?.criteria_version || 1),
+          expected_run_version: targetRun?.version,
         }),
       }).then((x) => x.json());
       if (!res.ok) throw new Error(res.error?.message || "Lỗi ghi biên bản nghiệm thu");
+      setAcceptanceReason("");
       onNotify(`Đã ghi biên bản nghiệm thu ${decision} (${res.receipt?.id}).`);
       await loadAll();
       if (selectedRunId === runId) await openRunDetail(runId);
@@ -514,9 +535,9 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                           <button
                             className="btn btn-secondary btn-sm"
                             disabled={busy}
-                            onClick={() => handleAcceptance(r.id, "PASSED")}
+                            onClick={() => openRunDetail(r.id)}
                           >
-                            <CheckCircle2 size={11} /> Duyệt Đạt
+                            <CheckCircle2 size={11} /> Kiểm duyệt
                           </button>
                         )}
                       </div>
@@ -683,6 +704,81 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={handleSendMessage}>
                   <Send size={12} /> Gửi
                 </button>
+              </div>
+
+              {/* Priority 4 (F-02): Acceptance Evidence & Locked Criteria Review Panel */}
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid var(--border-hairline)",
+                  borderRadius: 10,
+                  padding: 10,
+                  fontSize: "0.78rem",
+                  display: "grid",
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontWeight: 700 }}>
+                  Bằng chứng Artifact & Tiêu chí Nghiệm thu (criteria v{runDetail.run.policy_snapshot?.criteria_version || 1})
+                </div>
+                {(runDetail.artifacts || []).length === 0 ? (
+                  <div className="muted">Chưa có artifact hợp lệ nào được xuất ra BUSINESS DATA/OUT cho run này.</div>
+                ) : (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    {(runDetail.artifacts || []).map((art: any) => (
+                      <div key={art.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <span>
+                          <code>{art.output_relative_path}</code> ({art.byte_size} bytes)
+                        </span>
+                        <span className="muted">
+                          sha256:{String(art.sha256 || "").slice(0, 12)} · {art.validation_result?.valid ? "Hợp lệ" : "Lỗi"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(runDetail.run.policy_snapshot?.required_checks) &&
+                  runDetail.run.policy_snapshot.required_checks.length > 0 && (
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <div style={{ fontWeight: 600 }}>Tiêu chí bắt buộc đã khóa:</div>
+                      {runDetail.run.policy_snapshot.required_checks.map((chk: string) => (
+                        <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(checkedCriteria[chk])}
+                            onChange={(e) => setCheckedCriteria((prev) => ({ ...prev, [chk]: e.target.checked }))}
+                          />
+                          <span>{chk}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                {runDetail.run.run_state === "SUCCEEDED" && runDetail.run.acceptance_state === "PENDING" && (
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      style={{ flex: 1, minWidth: 180 }}
+                      value={acceptanceReason}
+                      onChange={(e) => setAcceptanceReason(e.target.value)}
+                      placeholder="Nhận xét nghiệm thu của người duyệt..."
+                    />
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy || (runDetail.artifacts || []).length === 0}
+                      onClick={() => handleAcceptance(runDetail.run.id, "PASSED")}
+                    >
+                      <CheckCircle2 size={12} /> Xác nhận ĐẠT
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={() => handleAcceptance(runDetail.run.id, "FAILED")}
+                    >
+                      Yêu cầu làm lại (FAILED)
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div

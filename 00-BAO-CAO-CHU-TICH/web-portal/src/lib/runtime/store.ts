@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS runtime_workspaces (
   base_commit TEXT NOT NULL DEFAULT '',
   branch TEXT NOT NULL DEFAULT '',
   task_id TEXT NOT NULL,
+  department_id TEXT NOT NULL DEFAULT '',
   lifecycle TEXT NOT NULL DEFAULT 'ACTIVE',
   version INTEGER NOT NULL DEFAULT 1,
   retention_until TEXT,
@@ -400,6 +401,22 @@ export class RuntimeStore {
       this.db
         .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
         .run("002", "002_runtime_observation_cursor.sql", checksum002, utcNowIso());
+    }
+    // Incremental migration 003 (Priority 1 / F-01 / F-03): persist department_id on runtime_workspaces
+    const wsCols = this.db.prepare("PRAGMA table_info(runtime_workspaces)").all();
+    const hasWsDept = wsCols.some((c: any) => String(c.name) === "department_id");
+    if (!hasWsDept) {
+      this.db.exec("ALTER TABLE runtime_workspaces ADD COLUMN department_id TEXT NOT NULL DEFAULT '';");
+    }
+    const row003 = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("003");
+    if (!row003) {
+      const checksum003 = crypto
+        .createHash("sha256")
+        .update("ALTER TABLE runtime_workspaces ADD COLUMN department_id TEXT NOT NULL DEFAULT '';")
+        .digest("hex");
+      this.db
+        .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
+        .run("003", "003_runtime_workspace_department.sql", checksum003, utcNowIso());
     }
   }
 
@@ -1396,6 +1413,33 @@ export class RuntimeStore {
               reason: "Timeline epoch đã bị thay thế — nghiệm thu cũ hết hiệu lực, cần xuất & nghiệm thu lại.",
             }
           );
+          // Priority 5 (F-10): Enqueue compensating outbox projection so YEU-CAU/agent_tasks.json reverts from COMPLETED!
+          this.enqueueOutboxInternal({
+            aggregate_id: curRun.task_id,
+            aggregate_version: curRun.version + 1,
+            target: "AGENT_TASK_PROJECTION",
+            payload: {
+              task_id: curRun.task_id,
+              task_revision: curRun.task_revision,
+              attempt_no: curRun.attempt_no,
+              department_id: curRun.department_id,
+              run_id: curRun.id,
+              decision: "INVALIDATED_BY_EPOCH",
+              previous_epoch: Number(prev.source_epoch || 1),
+              new_epoch: params.source_epoch,
+              actor: params.observer_owner,
+            },
+          });
+          // Re-acquire task claim so no competing run starts while re-acceptance is pending!
+          const existingClaim = this.getTaskClaim(curRun.task_id);
+          if (!existingClaim) {
+            const nextLease = new Date(Date.now() + 30_000).toISOString();
+            this.db
+              .prepare(
+                "INSERT INTO runtime_claims (task_id, run_id, owner_id, lease_until, fencing_token, updated_at) VALUES (?, ?, ?, ?, 1, ?)"
+              )
+              .run(curRun.task_id, curRun.id, params.observer_owner, nextLease, now);
+          }
         }
       }
 
@@ -1449,14 +1493,15 @@ export class RuntimeStore {
     base_commit?: string;
     branch?: string;
     task_id: string;
+    department_id?: string;
     retention_until?: string | null;
   }): RuntimeWorkspaceRecord {
     const id = genId("WS");
     const now = utcNowIso();
     this.db
       .prepare(
-        `INSERT INTO runtime_workspaces (id, repo_id, backend_workspace_id, kind, canonical_path, base_commit, branch, task_id, lifecycle, version, retention_until, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?, ?, ?)`
+        `INSERT INTO runtime_workspaces (id, repo_id, backend_workspace_id, kind, canonical_path, base_commit, branch, task_id, department_id, lifecycle, version, retention_until, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?, ?, ?)`
       )
       .run(
         id,
@@ -1467,6 +1512,7 @@ export class RuntimeStore {
         input.base_commit || "",
         input.branch || "",
         input.task_id,
+        input.department_id || "",
         input.retention_until ?? null,
         now,
         now
@@ -1486,6 +1532,7 @@ export class RuntimeStore {
       base_commit: r.base_commit,
       branch: r.branch,
       task_id: r.task_id,
+      department_id: r.department_id || "",
       lifecycle: r.lifecycle,
       version: Number(r.version),
       retention_until: r.retention_until ?? null,
@@ -1494,11 +1541,18 @@ export class RuntimeStore {
     };
   }
 
-  listWorkspaces(taskId?: string): RuntimeWorkspaceRecord[] {
+  listWorkspaces(taskId?: string, allowedDepartments?: string[] | "*"): RuntimeWorkspaceRecord[] {
     const rows = taskId
       ? this.db.prepare("SELECT * FROM runtime_workspaces WHERE task_id = ? ORDER BY created_at DESC").all(taskId)
       : this.db.prepare("SELECT * FROM runtime_workspaces ORDER BY created_at DESC LIMIT 100").all();
-    return rows.map((r) => this.getWorkspace(r.id)!);
+    const list = rows.map((r) => this.getWorkspace(r.id)!);
+    if (!allowedDepartments || allowedDepartments === "*") return list;
+    const allowed = new Set(allowedDepartments);
+    return list.filter((ws) => {
+      if (ws.department_id) return allowed.has(ws.department_id);
+      const wsRuns = this.listRunsByWorkspace(ws.id);
+      return wsRuns.length > 0 && wsRuns.every((r) => allowed.has(r.department_id));
+    });
   }
 
   updateWorkspaceLifecycle(id: string, lifecycle: "ACTIVE" | "ARCHIVED" | "CLEANED", expectedVersion?: number): RuntimeWorkspaceRecord {
@@ -1557,6 +1611,24 @@ export class RuntimeStore {
       exporter_version: r.exporter_version,
       created_at: r.created_at,
     }));
+  }
+
+  findArtifactByOutputPath(outputRelativePath: string): RuntimeArtifactRecord | null {
+    const r = this.db
+      .prepare("SELECT * FROM runtime_artifacts WHERE LOWER(output_relative_path) = LOWER(?) ORDER BY created_at DESC LIMIT 1")
+      .get(outputRelativePath);
+    if (!r) return null;
+    return {
+      id: r.id,
+      run_id: r.run_id,
+      output_relative_path: r.output_relative_path,
+      media_type: r.media_type,
+      byte_size: Number(r.byte_size),
+      sha256: r.sha256,
+      validation_result: parseJsonCol(r.validation_result, { valid: false, checks: [], errors: [] }),
+      exporter_version: r.exporter_version,
+      created_at: r.created_at,
+    };
   }
 
   recordAcceptance(input: Omit<RuntimeAcceptanceRecord, "id" | "created_at"> & { expected_run_version?: number }): {

@@ -16,6 +16,7 @@ import type { AgentRecord } from "./types";
 import { getModelRoutingConfig } from "./autonomy-service";
 import { recordPostTaskCompliance } from "./rules-service";
 import { isLiveTaskRunning } from "./live-execution-state";
+import { withFileLock } from "./runtime/event-projector";
 
 export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
 export type AgentTaskStatus =
@@ -899,41 +900,44 @@ export async function createChairmanRequest(payload: {
     if (shouldCascade && deptAgents.length > 0) {
       const specialist = deptAgents[1] || deptAgents[0];
       const tPath = getDeptTasksPath(dept.path);
-      const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
-      const runId = `RUN-${Date.now().toString(36).toUpperCase()}-${dept.code}`;
-      const task: AgentTask = {
-        task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
-        ceo_assignment_id: asg.assignment_id,
-        department_id: dept.id,
-        department_name: dept.name,
-        agent_id: specialist.id,
-        employee_code: specialist.employee_code,
-        agent_display_name: specialist.display_name,
-        title: `[CEO phân công] ${reqObj.title}`,
-        description: `${reqObj.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
-        task_type: "ONE_TIME",
-        schedule_label: "Việc 1 lần · Hàng đợi CEO",
-        priority: reqObj.priority,
-        progress_pct: 0,
-        deadline: reqObj.deadline,
-        status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
-        execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
-        run_id: runId,
-        requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
-        planned_model: isBlockedCap ? "" : plannedModelStr,
-        executed_model: "",
-        output_artifact_path: "",
-        output_summary: "",
-        data_origin: "LIVE",
-        issue_reason: isBlockedCap ? res?.runtime_note || "" : "",
-        reported_to_director: isBlockedCap,
-        director_action_note: "",
-        escalated_level: isBlockedCap ? "DIRECTOR" : "NONE",
-        created_at: now,
-        updated_at: now,
-      };
-      store.tasks.unshift(task);
-      writeJsonSafe(tPath, store);
+      const task = withFileLock(tPath, () => {
+        const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+        const runId = `RUN-${Date.now().toString(36).toUpperCase()}-${dept.code}`;
+        const createdTask: AgentTask = {
+          task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
+          ceo_assignment_id: asg.assignment_id,
+          department_id: dept.id,
+          department_name: dept.name,
+          agent_id: specialist.id,
+          employee_code: specialist.employee_code,
+          agent_display_name: specialist.display_name,
+          title: `[CEO phân công] ${reqObj.title}`,
+          description: `${reqObj.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
+          task_type: "ONE_TIME",
+          schedule_label: "Việc 1 lần · Hàng đợi CEO",
+          priority: reqObj.priority,
+          progress_pct: 0,
+          deadline: reqObj.deadline,
+          status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
+          execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
+          run_id: runId,
+          requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
+          planned_model: isBlockedCap ? "" : plannedModelStr,
+          executed_model: "",
+          output_artifact_path: "",
+          output_summary: "",
+          data_origin: "LIVE",
+          issue_reason: isBlockedCap ? res?.runtime_note || "" : "",
+          reported_to_director: isBlockedCap,
+          director_action_note: "",
+          escalated_level: isBlockedCap ? "DIRECTOR" : "NONE",
+          created_at: now,
+          updated_at: now,
+        };
+        store.tasks.unshift(createdTask);
+        writeJsonSafe(tPath, store);
+        return createdTask;
+      });
       dispatchedTasks.push(task);
     }
   }
@@ -988,40 +992,41 @@ export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promis
     : `${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}`;
 
   const tPath = getDeptTasksPath(dept.path);
-  const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
   const now = nowStr();
   const picked = deptAgents.slice(0, Math.min(2, deptAgents.length));
-  const created: AgentTask[] = [];
-
-  picked.forEach((ag, idx) => {
-    const t: AgentTask = {
-      task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
-      ceo_assignment_id: asg.assignment_id,
-      department_id: dept.id,
-      department_name: dept.name,
-      agent_id: ag.id,
-      employee_code: ag.employee_code,
-      agent_display_name: ag.display_name,
-      title: idx === 0 ? `[CEO gọi phân công] Điều phối: ${asg.title}` : `[CEO gọi phân công] Thực thi & kiểm chứng: ${asg.title}`,
-      description: `Được CEO tự động phân công từ ${asg.assignment_id}. Model thực chạy: ${runtimeLabel}.`,
-      task_type: "ONE_TIME",
-      schedule_label: "CEO tự phân công",
-      priority: asg.priority,
-      progress_pct: 0,
-      deadline: asg.deadline,
-      status: "IN_PROGRESS",
-      issue_reason: "",
-      reported_to_director: false,
-      director_action_note: "",
-      escalated_level: "NONE",
-      created_at: now,
-      updated_at: now,
-    };
-    store.tasks.unshift(t);
-    created.push(t);
+  const created = withFileLock(tPath, () => {
+    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+    const list: AgentTask[] = [];
+    picked.forEach((ag, idx) => {
+      const t: AgentTask = {
+        task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
+        ceo_assignment_id: asg.assignment_id,
+        department_id: dept.id,
+        department_name: dept.name,
+        agent_id: ag.id,
+        employee_code: ag.employee_code,
+        agent_display_name: ag.display_name,
+        title: idx === 0 ? `[CEO gọi phân công] Điều phối: ${asg.title}` : `[CEO gọi phân công] Thực thi & kiểm chứng: ${asg.title}`,
+        description: `Được CEO tự động phân công từ ${asg.assignment_id}. Model thực chạy: ${runtimeLabel}.`,
+        task_type: "ONE_TIME",
+        schedule_label: "CEO tự phân công",
+        priority: asg.priority,
+        progress_pct: 0,
+        deadline: asg.deadline,
+        status: "IN_PROGRESS",
+        issue_reason: "",
+        reported_to_director: false,
+        director_action_note: "",
+        escalated_level: "NONE",
+        created_at: now,
+        updated_at: now,
+      };
+      store.tasks.unshift(t);
+      list.push(t);
+    });
+    writeJsonSafe(tPath, store);
+    return list;
   });
-
-  writeJsonSafe(tPath, store);
   await syncWorkTablesToMySql();
   return { assignment: asg, tasks_created: created, runtime_label: runtimeLabel };
 }
@@ -1324,36 +1329,38 @@ export async function createDepartmentAgentTask(payload: {
   if (!agent) throw new Error(`Không tìm thấy nhân sự '${payload.agent_id}' trong ${dept.name}`);
 
   const tPath = getDeptTasksPath(dept.path);
-  const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
   const now = nowStr();
   const tType: TaskFrequency = payload.task_type || "ONE_TIME";
 
-  const task: AgentTask = {
-    task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
-    ceo_assignment_id: payload.ceo_assignment_id || null,
-    department_id: dept.id,
-    department_name: dept.name,
-    agent_id: agent.id,
-    employee_code: agent.employee_code,
-    agent_display_name: agent.display_name,
-    title: payload.title.trim(),
-    description: (payload.description || "").trim(),
-    task_type: tType,
-    schedule_label: payload.schedule_label?.trim() || (tType === "DAILY_RECURRING" ? "Hằng ngày · 09:00" : "Việc 1 lần"),
-    priority: payload.priority || "MEDIUM",
-    progress_pct: 0,
-    deadline: payload.deadline || (tType === "DAILY_RECURRING" ? "Hằng ngày" : "2026-12-15"),
-    status: "IN_PROGRESS",
-    issue_reason: "",
-    reported_to_director: false,
-    director_action_note: "",
-    escalated_level: "NONE",
-    created_at: now,
-    updated_at: now,
-  };
-
-  store.tasks.unshift(task);
-  writeJsonSafe(tPath, store);
+  const task = withFileLock(tPath, () => {
+    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+    const created: AgentTask = {
+      task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
+      ceo_assignment_id: payload.ceo_assignment_id || null,
+      department_id: dept.id,
+      department_name: dept.name,
+      agent_id: agent.id,
+      employee_code: agent.employee_code,
+      agent_display_name: agent.display_name,
+      title: payload.title.trim(),
+      description: (payload.description || "").trim(),
+      task_type: tType,
+      schedule_label: payload.schedule_label?.trim() || (tType === "DAILY_RECURRING" ? "Hằng ngày · 09:00" : "Việc 1 lần"),
+      priority: payload.priority || "MEDIUM",
+      progress_pct: 0,
+      deadline: payload.deadline || (tType === "DAILY_RECURRING" ? "Hằng ngày" : "2026-12-15"),
+      status: "IN_PROGRESS",
+      issue_reason: "",
+      reported_to_director: false,
+      director_action_note: "",
+      escalated_level: "NONE",
+      created_at: now,
+      updated_at: now,
+    };
+    store.tasks.unshift(created);
+    writeJsonSafe(tPath, store);
+    return created;
+  });
   await syncWorkTablesToMySql();
   return task;
 }
@@ -1532,8 +1539,23 @@ export async function updateAgentTaskAction(
   }
 
   task.updated_at = now;
-  foundStore.tasks[idx] = task;
-  writeJsonSafe(foundPath, foundStore);
+  withFileLock(foundPath, () => {
+    const latest = readJsonSafe<DeptTasksStore>(foundPath, { schema_version: "1.0.0", department_id: foundDept.id, tasks: [] });
+    const latestIdx = (latest.tasks || []).findIndex((t) => t.task_id === taskId);
+    if (latestIdx !== -1) {
+      // Preserve runtime projection metadata if projector updated in parallel!
+      const cur = latest.tasks[latestIdx] as any;
+      latest.tasks[latestIdx] = {
+        ...task,
+        ...(cur.last_projected_run_id ? { last_projected_run_id: cur.last_projected_run_id } : {}),
+        ...(cur.last_projected_attempt_no ? { last_projected_attempt_no: cur.last_projected_attempt_no } : {}),
+      } as AgentTask;
+      writeJsonSafe(foundPath, latest);
+    } else {
+      foundStore.tasks[idx] = task;
+      writeJsonSafe(foundPath, foundStore);
+    }
+  });
 
   if (task.ceo_assignment_id && mode !== "ESCALATE_UP") {
     recalculateParentAssignmentFromTasks(task.ceo_assignment_id);
@@ -1601,11 +1623,15 @@ export async function deleteAgentTask(taskId: string): Promise<{
   const cfg = getCompanyConfig();
   for (const d of cfg.departments_registry || []) {
     const p = getDeptTasksPath(d.path);
-    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
-    const target = (s.tasks || []).find((t) => t.task_id === taskId);
-    if (target) {
+    const target = withFileLock(p, () => {
+      const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+      const found = (s.tasks || []).find((t) => t.task_id === taskId);
+      if (!found) return null;
       s.tasks = (s.tasks || []).filter((t) => t.task_id !== taskId);
       writeJsonSafe(p, s);
+      return found;
+    });
+    if (target) {
       if (target.ceo_assignment_id) {
         recalculateParentAssignmentFromTasks(target.ceo_assignment_id);
       }
