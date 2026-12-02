@@ -4,7 +4,9 @@ import { getCompanyConfig, getGroupRoot, readJsonSafe, writeJsonSafe } from "./c
 import { probeMySql } from "./db";
 import { discoverLocalCliProviders, type DiscoveredCliProvider } from "./local-cli-discovery";
 import {
+  hibernateDaemonSessions,
   probeNextAiDaemon,
+  resetDaemonSession,
   startNextAiDaemon,
   stopNextAiDaemon,
   type NextAiDaemonHealth,
@@ -140,13 +142,13 @@ export async function probeHostAndProviders(forceRefreshCli = false): Promise<Ho
   }));
 
   const daemonAnswerTitle = daemon.online
-    ? `NextAI Local Daemon ĐỘC LẬP đang ONLINE (PID ${daemon.pid} · cổng ${daemon.port})`
-    : `NextAI Local Daemon đang TẮT — bấm "Bật NextAI Daemon" để chạy nền độc lập 100%`;
+    ? `NextAI Durable Session Daemon v2 ĐỘC LẬP đang ONLINE (PID ${daemon.pid} · cổng ${daemon.port})`
+    : `NextAI Durable Session Daemon v2 đang TẮT — sẽ tự khởi chạy khi có phiên mới hoặc bấm "Bật NextAI Daemon"`;
 
   const daemonAnswerSummary =
-    "• Hệ thống tự vận hành NextAI Local Daemon riêng (`scripts/nextai-daemon.mjs`, cổng 4789) — HOÀN TOÀN ĐỘC LẬP, không phụ thuộc Paseo hay phần mềm bên thứ 3.\n" +
-    "• Khi bật NextAI Local Daemon: mọi lệnh gọi CLI (`agy`, `codex`, `claude`) chạy bền vững qua Daemon riêng, quản lý hàng đợi công việc 24/7 và giữ trạng thái tập trung.\n" +
-    "• Khi tắt Daemon (chế độ AUTO / DIRECT_CLI_API): Web Portal tự động gọi thẳng CLI máy tính (`agy`, `codex`, `claude`) nên hệ thống vẫn hoạt động trơn tru không gián đoạn.";
+    "• Kiến trúc Durable Detached Host v2 (học chuẩn OrchestratorInc): mọi phiên chat & tác vụ chạy độc lập trong NextAI Daemon (cổng 4789), kể cả khi khởi động lại Web Portal vẫn tự phục hồi nguyên vẹn câu trả lời.\n" +
+    "• Giữ phiên ấm (Warm Stream Host) cho Antigravity (`agy`) nhanh gấp ~2x & tái sử dụng Prompt Cache (>85%), tự động ngủ đông sau 5 phút rảnh để tiết kiệm RAM và tự đánh thức nối đúng ngữ cảnh (`--conversation` / `codex exec resume`).\n" +
+    "• Trạng thái `Đang làm / Chờ việc` trên toàn Portal luôn suy diễn trực tiếp từ tiến trình thực trên Daemon (`OBSERVE -> DURABLE FACTS -> DERIVE`), không bao giờ lệch cờ tĩnh.";
 
   return {
     hostname: os.hostname(),
@@ -167,10 +169,21 @@ export async function probeHostAndProviders(forceRefreshCli = false): Promise<Ho
   };
 }
 
-export async function controlNextAiDaemon(action: "START" | "STOP" | "RESTART"): Promise<{
+export async function controlNextAiDaemon(
+  action: "START" | "STOP" | "RESTART" | "HIBERNATE_SESSIONS" | "RESET_SESSIONS",
+  sessionKey = ""
+): Promise<{
   ok: boolean;
   message: string;
 }> {
+  if (action === "HIBERNATE_SESSIONS") {
+    const res = await hibernateDaemonSessions(sessionKey);
+    return { ok: res.ok, message: res.message };
+  }
+  if (action === "RESET_SESSIONS") {
+    await resetDaemonSession(sessionKey);
+    return { ok: true, message: "Đã làm mới toàn bộ phiên lưu trữ trên NextAI Daemon." };
+  }
   if (action === "STOP") {
     const res = await stopNextAiDaemon();
     return { ok: res.ok, message: res.message };

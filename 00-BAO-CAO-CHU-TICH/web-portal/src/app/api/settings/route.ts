@@ -46,6 +46,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
     }
 
+    if (action === "HIBERNATE_SESSIONS") {
+      const result = await controlNextAiDaemon("HIBERNATE_SESSIONS", String(body.session_key || ""));
+      const host = await probeHostAndProviders(false);
+      return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
+    }
+
+    if (action === "RESET_SESSIONS") {
+      const result = await controlNextAiDaemon("RESET_SESSIONS", String(body.session_key || ""));
+      const host = await probeHostAndProviders(false);
+      return NextResponse.json({ ok: result.ok, message: result.message, settings: getSystemSettings(), host });
+    }
+
     if (action === "CHECK_DAEMON" || action === "PROBE" || action === "REFRESH_CLI_MODELS") {
       const host = await probeHostAndProviders(true);
       return NextResponse.json({

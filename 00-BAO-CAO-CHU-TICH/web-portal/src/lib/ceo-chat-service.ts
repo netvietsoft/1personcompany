@@ -34,7 +34,12 @@ import {
 } from "./agent-runtime-base";
 import { buildDeptSeoSlug, buildWorkCeoAsgPath, buildWorkChairmanReqPath, buildWorkDeptPath } from "./seo-routes";
 import { getChairmanExecutiveReportsHub } from "./chairman-reports-service";
-import { cancelCliJob, executeViaSelectedCli } from "./nextai-daemon-service";
+import {
+  cancelCliJob,
+  executeViaSelectedCli,
+  readDurableDaemonJob,
+  resetDaemonSession,
+} from "./nextai-daemon-service";
 import { clearLiveChatRunning, markLiveChatRunning } from "./live-execution-state";
 
 const activeChatJobIds = new Set<string>();
@@ -854,9 +859,59 @@ export function getCeoChatHistory(scope = "chu-tich"): CeoChatStore {
   }
   let recoveredStale = false;
   const nowMs = Date.now();
+  const departments: Array<{ id: string; code: string; name: string }> = cfg.departments_registry || [];
+  const operable =
+    norm === "chu-tich"
+      ? departments.filter((d) => d.id !== "orch-vp-chu-tich" && d.id !== "orch-ceo")
+      : departments.filter((d) => d.id === norm);
+
   for (const m of store.messages) {
     if (m.status === "RUNNING") {
       const jid = m.job_id || "";
+      // DURABLE DAEMON RECONCILIATION (survives Next.js rebuilds & restarts!)
+      if (jid && !activeChatJobIds.has(jid)) {
+        const { job: dJob, daemonAlive } = readDurableDaemonJob(jid);
+        if (dJob) {
+          if (dJob.status === "RUNNING" || dJob.status === "QUEUED") {
+            if (daemonAlive) {
+              // Daemon is genuinely executing this turn right now — keep RUNNING smoothly!
+              const elapsedSec = dJob.started_ms ? Math.max(1, Math.round((nowMs - dJob.started_ms) / 1000)) : 0;
+              m.ceo_brain_used = `${dJob.cli_tool}/${dJob.model} (NextAI Daemon đang chạy · ${elapsedSec}s)`;
+              continue;
+            }
+          } else if (dJob.status === "COMPLETED" && dJob.result_text) {
+            // Daemon finished this answer while Next.js was restarting or offline — recover cleanly!
+            const parsed = parseLlmJsonPlan(
+              dJob.result_text,
+              "",
+              operable,
+              m.mode || "CHAT_ONLY",
+              speaker,
+              `${dJob.engine} · Phục hồi bền vững`
+            );
+            m.status = "COMPLETED";
+            m.content = parsed?.reply_markdown || dJob.result_text;
+            m.ceo_brain_used = `${dJob.engine} · Phục hồi bền vững`;
+            m.created_at = dJob.finished_at || nowStr();
+            recoveredStale = true;
+            continue;
+          } else if (dJob.status === "CANCELLED") {
+            m.status = "CANCELLED";
+            m.content = "⏹ Chủ tịch đã dừng phiên trả lời này.";
+            m.created_at = dJob.finished_at || nowStr();
+            recoveredStale = true;
+            continue;
+          } else if (dJob.status === "FAILED") {
+            m.status = "ERROR";
+            m.content = `**${speaker.chat_prefix}:** Dạ thưa Chủ tịch, phiên xử lý nền qua NextAI Daemon chưa hoàn tất: \`${dJob.error || "Lỗi thực thi CLI"}\`.`;
+            m.ceo_brain_used = `${dJob.engine || "NextAI Daemon"} (Lỗi CLI)`;
+            m.created_at = dJob.finished_at || nowStr();
+            recoveredStale = true;
+            continue;
+          }
+        }
+      }
+
       const createdMs = Date.parse(String(m.created_at || "").replace(" ", "T"));
       const ageMs = Number.isFinite(createdMs) ? nowMs - createdMs : 0;
       if (jid && !activeChatJobIds.has(jid) && ageMs > 7 * 60 * 1000) {
@@ -891,6 +946,7 @@ export function clearCeoChatHistory(scope = "chu-tich"): CeoChatStore {
     messages: [],
   };
   writeJsonSafe(getChatHistoryPath(norm), empty);
+  void resetDaemonSession(norm);
   return getCeoChatHistory(norm);
 }
 
@@ -1507,6 +1563,7 @@ function buildCliPromptWithAttachments(params: {
  */
 async function executeSelectedExecutiveModel(params: {
   jobId?: string;
+  scope?: string;
   pref: ChatModelRuntimeOverride;
   systemPrompt: string;
   userText: string;
@@ -1520,9 +1577,17 @@ async function executeSelectedExecutiveModel(params: {
   const rawModel = (params.pref.ai_model || "gemini-4-neon-xhigh").trim();
   const effort = (params.pref.reasoning_effort || "xhigh").toLowerCase();
   const perm = params.pref.permission_mode || "full-access";
+  const chatScope = params.scope || params.speaker.scope || "chu-tich";
+  const sessionKey = `chat:${chatScope}`;
+  const chatMeta = {
+    scope: chatScope,
+    department_id: params.speaker.department_id,
+    employee_code: params.speaker.employee_code,
+    title: `Chất vấn ${params.speaker.short_title}: ${(params.userText || "").slice(0, 70)}`,
+  };
   const { fullPrompt, imagePaths } = buildCliPromptWithAttachments(params);
 
-  // 1. ANTIGRAVITY (`agy` CLI) — Gemini 4 Neon/Carbon/Hydrogen, Orchestrator, Claude 5.5 on Antigravity
+  // 1. ANTIGRAVITY (`agy` CLI) — Persistent Warm Host (`stream-json`) + Auto-Resume (`--conversation`)
   const isAntigravityRoute =
     prov === "antigravity" ||
     /^(gemini-4-|gemini-pro-orchestrator|claude-opus-5-5|claude-sonnet-5-5)/i.test(rawModel) ||
@@ -1532,6 +1597,11 @@ async function executeSelectedExecutiveModel(params: {
     const exactSlug = resolveAgyExactSlug(rawModel, effort);
     const execRes = await executeViaSelectedCli({
       job_id: params.jobId,
+      scope: chatScope,
+      kind: "chat",
+      session_key: sessionKey,
+      persist_session: true,
+      meta: chatMeta,
       cli_tool: "agy",
       model: exactSlug,
       effort,
@@ -1567,10 +1637,15 @@ async function executeSelectedExecutiveModel(params: {
     return { plan: null, errorNote: `google_api/${rawModel}: thiếu GEMINI_API_KEY hoặc lỗi API` };
   }
 
-  // 3. OPENAI CODEX CLI (`codex exec -m <model> -c model_reasoning_effort="<effort>"`)
+  // 3. OPENAI CODEX CLI — Native Session Capture + Auto-Resume (`codex exec resume`)
   if (prov === "codex" || prov === "openai" || /^(gpt-|o3|o4|codex)/i.test(rawModel)) {
     const execRes = await executeViaSelectedCli({
       job_id: params.jobId,
+      scope: chatScope,
+      kind: "chat",
+      session_key: sessionKey,
+      persist_session: true,
+      meta: chatMeta,
       cli_tool: "codex",
       model: rawModel,
       effort,
@@ -1596,10 +1671,15 @@ async function executeSelectedExecutiveModel(params: {
     return { plan: null, errorNote: `codex/${rawModel}: ${execRes.error || "không nhận được phản hồi"}` };
   }
 
-  // 4. CLAUDE CODE CLI (`claude -p --model <model>`)
+  // 4. CLAUDE CODE CLI — Clean OAuth Env + Native Resume (`--resume`)
   if (prov === "claude" || prov === "anthropic" || /^claude-/i.test(rawModel)) {
     const execRes = await executeViaSelectedCli({
       job_id: params.jobId,
+      scope: chatScope,
+      kind: "chat",
+      session_key: sessionKey,
+      persist_session: true,
+      meta: chatMeta,
       cli_tool: "claude",
       model: rawModel,
       effort,
@@ -1729,6 +1809,7 @@ async function runExecutiveTurnWorker(params: {
   if (input.use_live_llm !== false) {
     const execResult = await executeSelectedExecutiveModel({
       jobId,
+      scope: normScope,
       pref: activePref,
       systemPrompt,
       userText: text,

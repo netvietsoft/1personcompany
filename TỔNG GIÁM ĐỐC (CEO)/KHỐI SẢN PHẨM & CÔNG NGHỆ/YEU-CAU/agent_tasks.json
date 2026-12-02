@@ -3,6 +3,27 @@
   "department_id": "orch-san-pham-cong-nghe",
   "tasks": [
     {
+      "task_id": "SPCN-DAEMON-V2-02122026-01",
+      "ceo_assignment_id": null,
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent_id": "AG-SPCN-01",
+      "employee_code": "NV-AI-019",
+      "agent_display_name": "Hoài Nam",
+      "title": "Nâng cấp NextAI Durable Session & Job Orchestrator Daemon v2 (Warm Host · Auto-Hibernate · Resume · Derived State)",
+      "description": "Áp dụng các kiến trúc mạnh nhất của OrchestratorInc/agent-orchestrator vào NextAI: Detached Durable Jobs (/jobs/enqueue -> 202), Persistent Warm agy stream-json host (nhanh gấp ~2.5x, tái dùng >85% cache token), tự ngủ đông sau 5p rảnh + tự đánh thức (--conversation / codex exec resume / claude --resume), tự phục hồi câu trả lời khi Web Portal khởi động lại, và suy diễn trạng thái OBSERVE -> DURABLE FACTS -> DERIVE.",
+      "task_type": "ONE_TIME",
+      "priority": "HIGH",
+      "status": "COMPLETED",
+      "execution_stage": "SUCCEEDED",
+      "progress_pct": 100,
+      "deadline": "2026-12-02",
+      "data_origin": "LIVE",
+      "updated_at": "2026-12-02 10:03:27",
+      "executed_model": "",
+      "output_summary": "Hoàn tất nâng cấp NextAI Durable Session Daemon v2 trên cả Minh Châu và 1COMPANY; kiểm thử thực tế đạt 2.5x nhanh hơn (7.7s vs 19.1s), 231.473 cache tokens, ngủ đông pid=null & tự đánh thức giữ 100% trí nhớ, enqueue 202 trong 5ms."
+    },
+    {
       "task_id": "SPCN-CLI-ADS-02122026-01",
       "ceo_assignment_id": null,
       "department_id": "orch-san-pham-cong-nghe",

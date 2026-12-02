@@ -8,16 +8,66 @@ import { findCliBinary } from "./local-cli-discovery";
 export const NEXTAI_DAEMON_PORT = Number(process.env.NEXTAI_DAEMON_PORT || 4789);
 export const NEXTAI_DAEMON_URL = `http://127.0.0.1:${NEXTAI_DAEMON_PORT}`;
 
+export interface DaemonSessionInfo {
+  session_key: string;
+  scope: string;
+  cli_tool: string;
+  model: string;
+  state: "WARM_IDLE" | "BUSY" | "HIBERNATED" | "EXITED" | string;
+  native_session_id: string;
+  turns_count: number;
+  warm_hits: number;
+  cache_read_tokens_total: number;
+  pid: number | null;
+  last_active_at: string;
+  hibernated_at: string;
+}
+
+export interface DurableDaemonJob {
+  job_id: string;
+  scope: string;
+  kind: string;
+  session_key: string;
+  cli_tool: string;
+  model: string;
+  effort: string;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+  activity_state: string;
+  engine: string;
+  native_session_id?: string;
+  warm_hit?: boolean;
+  resumed?: boolean;
+  usage?: Record<string, any> | null;
+  result_text?: string;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  started_ms?: number;
+  updated_at?: string;
+  finished_at?: string;
+  elapsed_ms?: number;
+  meta?: Record<string, any>;
+}
+
 export interface NextAiDaemonHealth {
   online: boolean;
+  architecture: string;
   pid: number | null;
   port: number;
   url: string;
   uptime_sec: number;
   active_jobs_count: number;
+  queued_jobs_count: number;
+  warm_sessions_count: number;
+  hibernated_sessions_count: number;
   total_executed: number;
+  total_warm_hits: number;
+  total_cache_read_tokens: number;
+  hibernate_idle_sec: number;
   started_at: string;
   script_path: string;
+  active_jobs: Array<Record<string, any>>;
+  sessions: DaemonSessionInfo[];
   detail: string;
 }
 
@@ -29,6 +79,22 @@ function getDaemonScriptPath(): string {
   return candidates.find((p) => fs.existsSync(p)) || candidates[0];
 }
 
+export function readDurableDaemonJob(jobId: string): {
+  job: DurableDaemonJob | null;
+  daemonAlive: boolean;
+} {
+  if (!jobId) return { job: null, daemonAlive: false };
+  const root = getGroupRoot();
+  const statePath = path.join(root, "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_STATE.json");
+  const jobsPath = path.join(root, "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_JOBS.json");
+  const state = readJsonSafe<any>(statePath, null);
+  const hbMs = Number(state?.heartbeat_ms || 0);
+  const daemonAlive = Boolean(state?.status === "ONLINE" && hbMs > 0 && Date.now() - hbMs < 55_000);
+  const store = readJsonSafe<{ jobs?: DurableDaemonJob[] }>(jobsPath, { jobs: [] });
+  const job = (store.jobs || []).find((j) => j.job_id === jobId) || null;
+  return { job, daemonAlive };
+}
+
 export async function probeNextAiDaemon(): Promise<NextAiDaemonHealth> {
   const scriptPath = getDaemonScriptPath();
   try {
@@ -38,35 +104,108 @@ export async function probeNextAiDaemon(): Promise<NextAiDaemonHealth> {
     });
     if (res.ok) {
       const data: any = await res.json();
+      const warmCnt = Number(data.warm_sessions_count || 0);
+      const hibCnt = Number(data.hibernated_sessions_count || 0);
+      const activeCnt = Array.isArray(data.active_jobs) ? data.active_jobs.length : Number(data.active_jobs_count || 0);
+      const queuedCnt = Number(data.queued_jobs_count || 0);
+      const totalExec = Number(data.total_executed || 0);
+      const warmHits = Number(data.total_warm_hits || 0);
+      const cacheTokens = Number(data.total_cache_read_tokens || 0);
       return {
         online: true,
+        architecture: String(data.architecture || "durable-session-host-v2"),
         pid: Number(data.pid || 0) || null,
         port: Number(data.port || NEXTAI_DAEMON_PORT),
         url: NEXTAI_DAEMON_URL,
         uptime_sec: Number(data.uptime_sec || 0),
-        active_jobs_count: Array.isArray(data.active_jobs) ? data.active_jobs.length : 0,
-        total_executed: Number(data.total_executed || 0),
+        active_jobs_count: activeCnt,
+        queued_jobs_count: queuedCnt,
+        warm_sessions_count: warmCnt,
+        hibernated_sessions_count: hibCnt,
+        total_executed: totalExec,
+        total_warm_hits: warmHits,
+        total_cache_read_tokens: cacheTokens,
+        hibernate_idle_sec: Number(data.hibernate_idle_sec || 300),
         started_at: String(data.started_at || ""),
         script_path: scriptPath,
-        detail: `NextAI Local Daemon đang ONLINE độc lập tại ${NEXTAI_DAEMON_URL} (PID ${data.pid}, uptime ${data.uptime_sec}s, đã thực thi ${data.total_executed} lượt CLI).`,
+        active_jobs: Array.isArray(data.active_jobs) ? data.active_jobs : [],
+        sessions: Array.isArray(data.sessions) ? data.sessions : [],
+        detail: `NextAI Durable Daemon v2 ONLINE tại ${NEXTAI_DAEMON_URL} (PID ${data.pid} · ${warmCnt} phiên ấm · ${hibCnt} ngủ đông · ${activeCnt} đang chạy / ${queuedCnt} chờ · ${warmHits} warm-hit · ${cacheTokens.toLocaleString("vi-VN")} cache tokens).`,
       };
     }
   } catch {}
 
   const statePath = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_STATE.json");
   const lastState = readJsonSafe<any>(statePath, null);
+  const sessionsStore = readJsonSafe<{ sessions?: DaemonSessionInfo[] }>(
+    path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_SESSIONS.json"),
+    { sessions: [] }
+  );
   return {
     online: false,
+    architecture: "durable-session-host-v2",
     pid: null,
     port: NEXTAI_DAEMON_PORT,
     url: NEXTAI_DAEMON_URL,
     uptime_sec: 0,
     active_jobs_count: 0,
+    queued_jobs_count: 0,
+    warm_sessions_count: 0,
+    hibernated_sessions_count: (sessionsStore.sessions || []).filter((s) => s.native_session_id).length,
     total_executed: Number(lastState?.total_executed || 0),
+    total_warm_hits: Number(lastState?.total_warm_hits || 0),
+    total_cache_read_tokens: Number(lastState?.total_cache_read_tokens || 0),
+    hibernate_idle_sec: 300,
     started_at: "",
     script_path: scriptPath,
-    detail: `NextAI Local Daemon (cổng ${NEXTAI_DAEMON_PORT}) đang tắt — bấm "Bật NextAI Daemon" để tự khởi chạy độc lập không phụ thuộc ứng dụng ngoài.`,
+    active_jobs: [],
+    sessions: sessionsStore.sessions || [],
+    detail: `NextAI Durable Daemon (cổng ${NEXTAI_DAEMON_PORT}) đang tắt — tự động bật khi có phiên chat/tác vụ mới hoặc bấm "Bật NextAI Daemon".`,
   };
+}
+
+export async function hibernateDaemonSessions(sessionKey = ""): Promise<{ ok: boolean; hibernated: number; message: string }> {
+  try {
+    const res = await fetch(`${NEXTAI_DAEMON_URL}/sessions/hibernate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_key: sessionKey }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) {
+      const d: any = await res.json();
+      return { ok: true, hibernated: Number(d.hibernated || 0), message: d.message || "Đã đưa các phiên rảnh vào ngủ đông." };
+    }
+  } catch {}
+  return { ok: false, hibernated: 0, message: "NextAI Daemon hiện đang tắt." };
+}
+
+export async function resetDaemonSession(scope: string): Promise<void> {
+  try {
+    await fetch(`${NEXTAI_DAEMON_URL}/sessions/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope, session_key: `chat:${scope}` }),
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch {}
+}
+
+let daemonAutoBootPromise: Promise<boolean> | null = null;
+export async function ensureNextAiDaemonOnline(): Promise<boolean> {
+  const h = await probeNextAiDaemon();
+  if (h.online) return true;
+  if (!daemonAutoBootPromise) {
+    daemonAutoBootPromise = startNextAiDaemon()
+      .then((r) => Boolean(r.ok && r.health.online))
+      .catch(() => false)
+      .finally(() => {
+        setTimeout(() => {
+          daemonAutoBootPromise = null;
+        }, 5000);
+      });
+  }
+  return daemonAutoBootPromise;
 }
 
 export async function startNextAiDaemon(): Promise<{ ok: boolean; message: string; health: NextAiDaemonHealth }> {
@@ -154,6 +293,11 @@ export async function stopNextAiDaemon(): Promise<{ ok: boolean; message: string
 
 export interface CliExecRequest {
   job_id?: string;
+  scope?: string;
+  kind?: "chat" | "task";
+  session_key?: string;
+  persist_session?: boolean;
+  meta?: Record<string, any>;
   cli_tool: "agy" | "codex" | "claude";
   model: string;
   effort?: string;
@@ -172,6 +316,10 @@ export interface CliExecResponse {
   error?: string;
   cancelled?: boolean;
   via_daemon: boolean;
+  native_session_id?: string;
+  warm_hit?: boolean;
+  resumed?: boolean;
+  usage?: Record<string, any> | null;
 }
 
 // Track live locally-spawned child processes & abort controllers so Stop/Cancel kills immediately!
@@ -271,11 +419,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
   const jobId = req.job_id || `JOB-${Date.now().toString(36).toUpperCase()}`;
   const timeoutMs = req.timeout_ms || 360000; // 6 minutes for deep reasoning models (e.g. gpt-6.2-astra / xhigh)
 
-  // 1. Try our own independent NextAI Local Daemon first if online
+  // 1. Auto-bootstrap & route through NextAI Durable Session Daemon v2 (survives Next.js rebuilds/restarts!)
   if (req.prefer_daemon !== false) {
     try {
-      const h = await probeNextAiDaemon();
-      if (h.online) {
+      const daemonReady = await ensureNextAiDaemonOnline();
+      if (daemonReady) {
         const ac = new AbortController();
         let wasCancelled = false;
         activeLocalJobs.set(jobId, {
@@ -304,6 +452,10 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
             error: data.error,
             cancelled: Boolean(data.cancelled || wasCancelled),
             via_daemon: true,
+            native_session_id: data.native_session_id || "",
+            warm_hit: Boolean(data.warm_hit),
+            resumed: Boolean(data.resumed),
+            usage: data.usage || null,
           };
         } catch (err: any) {
           clearTimeout(timer);

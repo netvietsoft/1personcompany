@@ -2,6 +2,50 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-018",
+      "timestamp": "2026-12-02 10:03:34",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-PASEO-GAPS-20261202",
+      "lesson": "Khi hỏi năng lực đối thủ mà dự án chưa có, rà lại working tree mới nhất và phân biệt thiếu hẳn, đã có một phần, cấu hình khai báo và luồng thực thi hoàn chỉnh. Không đánh đồng thiếu native app với thiếu remote access hoặc thiếu SDK event với không có polling.",
+      "related_error": "NONE: không phát sinh lỗi thực thi mới. Kết luận thiếu tính năng được giới hạn ở manifest, portal, .github và TOOLS đã kiểm tra; chưa chạy nghiệm thu runtime.",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-017",
+      "timestamp": "2026-12-02 10:03:27",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-019-HoaiNam",
+      "task_id": "SPCN-DAEMON-V2-02122026-01",
+      "lesson": "Dùng giao thức stream-json giữ tiến trình ấm + lưu bền vững sổ Job/Session trong Daemon tách rời khỏi Next.js giúp tăng tốc gấp ~2.5x, tiết kiệm hàng trăm nghìn cache token và triệt tiêu hoàn toàn rủi ro rớt câu trả lời khi rebuild/restart Web Portal.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-016",
+      "timestamp": "2026-12-02 09:55:29",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-COMPARE-PASEO-20261202",
+      "lesson": "So sánh orchestration phải tách lớp nghiệp vụ, runtime và UI, kiểm tra phiên bản cài thực tế và hợp đồng lifecycle. Exit 0, idle hoặc timeout không tự chứng minh nghiệm thu; xác nhận stop trước khi cập nhật STOPPED và đối soát session trước retry.",
+      "related_error": "STATIC_CODE_FINDING: stopPaseoAgent ghi STOPPED dù spawnCapture trả code khác 0; xác nhận từ agent-runtime-base.ts:563-576, chưa tái hiện runtime. Timeout launcher 240s ngắn hơn Python 300s/CLI 5m; nguy cơ trùng việc khi fallback là suy luận chưa kiểm thử. Không có lỗi công cụ chặn hoàn thành đánh giá.",
+      "distilled_error_id": "ERR-015"
+    },
+    {
+      "lesson_id": "LSN-015",
+      "timestamp": "2026-12-02 09:21:12",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-COMPARE-AO-20261202",
+      "lesson": "So sánh đúng lớp nghiệp vụ và runtime, pin phiên bản và đọc lại mã hiện tại; phân biệt main, stable và bản đang cài. Spawn thành công không đồng nghĩa task đã được nghiệm thu.",
+      "related_error": "Không phát sinh lỗi thực thi hệ thống cần mã ERR mới. Chưa chạy end-to-end hoặc benchmark. Một số kết quả đọc dài bị cắt hiển thị, đã đọc lại phần liên quan; rg không tìm thấy file test trong phạm vi chọn trả exit 1, không phải kết luận toàn repo không có test.",
+      "distilled_error_id": null
+    },
+    {
       "lesson_id": "LSN-014",
       "timestamp": "2026-12-02 09:11:33",
       "department_id": "orch-san-pham-cong-nghe",

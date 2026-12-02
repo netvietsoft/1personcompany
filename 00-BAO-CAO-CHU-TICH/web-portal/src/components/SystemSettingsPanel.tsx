@@ -117,7 +117,9 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
     }
   }
 
-  async function runServerAction(action: "CHECK_DAEMON" | "START_DAEMON" | "STOP_DAEMON" | "RESTART_DAEMON" | "REFRESH_CLI_MODELS") {
+  async function runServerAction(
+    action: "CHECK_DAEMON" | "START_DAEMON" | "STOP_DAEMON" | "RESTART_DAEMON" | "HIBERNATE_SESSIONS" | "REFRESH_CLI_MODELS"
+  ) {
     setBusy(true);
     try {
       const res = await fetch("/api/settings", {
@@ -486,11 +488,74 @@ export default function SystemSettingsPanel({ onNotify, onNavigatePath }: System
                         <span className="kv-label">Trạng thái thực thi</span>
                         <span className="kv-value">
                           {daemon.online
-                            ? `Uptime ${daemon.uptime_sec}s · Đang chạy ${daemon.active_jobs_count} job · Tổng ${daemon.total_executed} lượt CLI`
-                            : "Đang tắt (Web Portal tự chạy thẳng CLI máy nếu cần)"}
+                            ? `Uptime ${daemon.uptime_sec}s · Đang chạy ${daemon.active_jobs_count} / Chờ ${daemon.queued_jobs_count || 0} job · Tổng ${daemon.total_executed} lượt CLI`
+                            : "Đang tắt (tự động bật khi có phiên chat/tác vụ mới)"}
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-label">Phiên bền vững &amp; Cache</span>
+                        <span className="kv-value">
+                          {daemon.warm_sessions_count || 0} phiên ấm (Warm) · {daemon.hibernated_sessions_count || 0} ngủ đông (Resumable) ·{" "}
+                          {daemon.total_warm_hits || 0} warm-hit · {Number(daemon.total_cache_read_tokens || 0).toLocaleString("vi-VN")} cache tokens tái sử dụng
                         </span>
                       </div>
                     </div>
+
+                    {Array.isArray(daemon.sessions) && daemon.sessions.length > 0 && (
+                      <div style={{ marginTop: 8, borderTop: "1px solid #e2e8f0", paddingTop: 10, display: "grid", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                          <b style={{ fontSize: "0.82rem", color: "#09090b" }}>
+                            Danh sách Phiên Agent Bền Vững ({daemon.sessions.length} phiên)
+                          </b>
+                          {daemon.online && (daemon.warm_sessions_count || 0) > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={busy}
+                              onClick={() => runServerAction("HIBERNATE_SESSIONS")}
+                            >
+                              Ngủ đông phiên rảnh
+                            </button>
+                          )}
+                        </div>
+                        <div className="table-wrap">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Phạm vi (Session)</th>
+                                <th>CLI / Model</th>
+                                <th>Trạng thái</th>
+                                <th>Số lượt / Warm</th>
+                                <th>Cache Tokens</th>
+                                <th>ID Nối Phiên</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {daemon.sessions.slice(0, 12).map((s: any) => (
+                                <tr key={s.session_key}>
+                                  <td><code>{s.session_key}</code></td>
+                                  <td>{s.cli_tool}/{s.model}</td>
+                                  <td>
+                                    <span className={`pill ${s.state === "BUSY" || s.state === "WARM_IDLE" ? "pill-ok" : "pill-info"}`}>
+                                      {s.state === "BUSY"
+                                        ? "Đang xử lý"
+                                        : s.state === "WARM_IDLE"
+                                        ? "Phiên ấm (Sẵn sàng)"
+                                        : s.state === "HIBERNATED"
+                                        ? "Ngủ đông (Tự đánh thức)"
+                                        : s.state}
+                                    </span>
+                                  </td>
+                                  <td>{s.turns_count || 0} lượt · {s.warm_hits || 0} warm</td>
+                                  <td>{Number(s.cache_read_tokens_total || 0).toLocaleString("vi-VN")}</td>
+                                  <td><code style={{ fontSize: "0.72rem" }}>{s.native_session_id ? `${String(s.native_session_id).slice(0, 12)}…` : "—"}</code></td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* EXECUTION ENGINE MODE SELECTOR */}

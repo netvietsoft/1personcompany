@@ -1,13 +1,15 @@
 /**
- * Unified Live Execution State Registry (Single Source of Truth across ALL Next.js route chunks via globalThis).
- * Ensures 100% consistency between:
- *  - Sổ bộ nhân sự AI (/phong-nhan-su)
- *  - Hoạt động nhân sự Action (/hoat-dong-nhan-su-action)
- *  - Bảng phân công từng Agent (/giao-viec-tien-do)
- *
- * RULE (ERR-003): NEVER mark an agent as WORKING or a task as "Đang chạy" from stale JSON on disk
- * when no real worker process is executing right now!
+ * Unified Live Execution State Registry (OBSERVE -> DURABLE FACTS -> DERIVE STATUS).
+ * Inspired by OrchestratorInc/agent-orchestrator:
+ *   Display status ("WORKING", "Đang chạy thực tế") is NEVER trusted from static JSON flags.
+ *   It is ALWAYS derived at read-time by combining:
+ *     1. Live in-process workers inside Next.js (`globalThis`)
+ *     2. Live durable facts from NextAI Durable Session Daemon (`NEXTAI_DAEMON_STATE.json`)
+ *        verified via fresh heartbeat (< 55s) so status survives Next.js portal restarts!
  */
+
+import fs from "fs";
+import path from "path";
 
 export interface LiveRunningTaskEntry {
   task_id: string;
@@ -43,7 +45,8 @@ function getStore(): GlobalLiveExecStore {
   return g.__NEXTAI_LIVE_EXEC_STATE__;
 }
 
-const MAX_LIVE_AGE_MS = 10 * 60 * 1000; // Auto-expire orphaned entries after 10 minutes
+const MAX_LIVE_AGE_MS = 10 * 60 * 1000; // Auto-expire orphaned in-process entries after 10 minutes
+const DAEMON_HEARTBEAT_FRESH_MS = 55_000;
 
 function pruneExpired(store: GlobalLiveExecStore): void {
   const now = Date.now();
@@ -52,6 +55,32 @@ function pruneExpired(store: GlobalLiveExecStore): void {
   }
   for (const [k, v] of store.chats.entries()) {
     if (now - v.started_at > MAX_LIVE_AGE_MS) store.chats.delete(k);
+  }
+}
+
+function resolveGroupRootLight(): string {
+  if (process.env.NEXTAI_GROUP_ROOT && fs.existsSync(process.env.NEXTAI_GROUP_ROOT)) {
+    return path.resolve(process.env.NEXTAI_GROUP_ROOT);
+  }
+  return path.resolve(process.cwd(), "..", "..");
+}
+
+/**
+ * Reads live RUNNING jobs from NextAI Durable Daemon state file if heartbeat is fresh.
+ * Pure read-only observation — zero network wait, works synchronously across all SSR/API routes!
+ */
+function observeLiveDaemonActiveJobs(): Array<Record<string, any>> {
+  try {
+    const statePath = path.join(resolveGroupRootLight(), "00-BAO-CAO-CHU-TICH", "NEXTAI_DAEMON_STATE.json");
+    if (!fs.existsSync(statePath)) return [];
+    const data = JSON.parse(fs.readFileSync(statePath, "utf-8"));
+    const hbMs = Number(data?.heartbeat_ms || 0);
+    if (data?.status !== "ONLINE" || !hbMs || Date.now() - hbMs > DAEMON_HEARTBEAT_FRESH_MS) {
+      return [];
+    }
+    return Array.isArray(data.active_jobs) ? data.active_jobs : [];
+  } catch {
+    return [];
   }
 }
 
@@ -67,7 +96,11 @@ export function clearLiveTaskRunning(taskId: string): void {
 export function isLiveTaskRunning(taskId: string): boolean {
   const store = getStore();
   pruneExpired(store);
-  return store.tasks.has(taskId);
+  if (store.tasks.has(taskId)) return true;
+  for (const j of observeLiveDaemonActiveJobs()) {
+    if (j?.meta?.task_id === taskId) return true;
+  }
+  return false;
 }
 
 export function markLiveChatRunning(entry: Omit<LiveRunningChatEntry, "started_at">): void {
@@ -82,11 +115,17 @@ export function clearLiveChatRunning(jobId: string): void {
 export function getLiveRunningTaskIds(): Set<string> {
   const store = getStore();
   pruneExpired(store);
-  return new Set(store.tasks.keys());
+  const ids = new Set<string>(store.tasks.keys());
+  for (const j of observeLiveDaemonActiveJobs()) {
+    const tid = String(j?.meta?.task_id || "").trim();
+    if (tid) ids.add(tid);
+  }
+  return ids;
 }
 
 /**
- * Returns ONLY agents genuinely executing a real task or background chat right now.
+ * Returns ONLY agents genuinely executing a real task or background chat right now
+ * (derived from live Next.js workers + live NextAI Daemon active processes).
  * Map keys: agent_id, employee_code, and `director:<department_id>`.
  */
 export function getLiveWorkingAgentsMap(): Map<string, string> {
@@ -100,6 +139,15 @@ export function getLiveWorkingAgentsMap(): Map<string, string> {
   for (const c of store.chats.values()) {
     if (c.employee_code) map.set(c.employee_code, c.title);
     if (c.department_id) map.set(`director:${c.department_id}`, c.title);
+  }
+  for (const j of observeLiveDaemonActiveJobs()) {
+    const meta = j?.meta || {};
+    const label = String(meta.title || `Đang chạy ${j.cli_tool}/${j.model} (NextAI Daemon)`).slice(0, 90);
+    if (meta.agent_id) map.set(String(meta.agent_id), label);
+    if (meta.employee_code) map.set(String(meta.employee_code), label);
+    if (j.kind === "chat" && meta.department_id) {
+      map.set(`director:${meta.department_id}`, label);
+    }
   }
   return map;
 }

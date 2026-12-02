@@ -406,7 +406,14 @@ async function runLiveModelWithFailover(
   preferredModel: string,
   prompt: string,
   envMap: Record<string, string>,
-  opts: { departmentId?: string; taskId?: string; images?: string[] } = {}
+  opts: {
+    departmentId?: string;
+    taskId?: string;
+    agentId?: string;
+    employeeCode?: string;
+    title?: string;
+    images?: string[];
+  } = {}
 ): Promise<{ ok: boolean; content: string; executedModel: string; notes: string }> {
   const errors: string[] = [];
   const tried = new Set<string>();
@@ -420,6 +427,13 @@ async function runLiveModelWithFailover(
   const root = getGroupRoot();
   const images = Array.isArray(opts.images) ? opts.images : [];
   const isAuditDept = opts.departmentId === "orch-ban-giam-sat";
+  const taskMeta = {
+    task_id: opts.taskId || "",
+    agent_id: opts.agentId || "",
+    employee_code: opts.employeeCode || "",
+    department_id: opts.departmentId || "",
+    title: opts.title || "",
+  };
 
   const pushAgyAttempt = (id: string, model: string, effort: string) => {
     if (tried.has(id)) return;
@@ -430,6 +444,10 @@ async function runLiveModelWithFailover(
       run: async () => {
         const r = await executeViaSelectedCli({
           job_id: opts.taskId ? `TASK-${opts.taskId}-${id}` : undefined,
+          scope: opts.departmentId || "",
+          kind: "task",
+          persist_session: false,
+          meta: taskMeta,
           cli_tool: "agy",
           model,
           effort,
@@ -456,6 +474,10 @@ async function runLiveModelWithFailover(
       run: async () => {
         const r = await executeViaSelectedCli({
           job_id: opts.taskId ? `TASK-${opts.taskId}-codex` : undefined,
+          scope: opts.departmentId || "",
+          kind: "task",
+          persist_session: false,
+          meta: taskMeta,
           cli_tool: "codex",
           model: model || "codex-oauth",
           effort,
@@ -482,6 +504,10 @@ async function runLiveModelWithFailover(
       run: async () => {
         const r = await executeViaSelectedCli({
           job_id: opts.taskId ? `TASK-${opts.taskId}-claude` : undefined,
+          scope: opts.departmentId || "",
+          kind: "task",
+          persist_session: false,
+          meta: taskMeta,
           cli_tool: "claude",
           model,
           effort: "medium",
@@ -739,6 +765,9 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       aiRes = await runLiveModelWithFailover(prefProvider, prefModel, prompt, envMap, {
         departmentId: dept.id,
         taskId: task.task_id,
+        agentId: task.agent_id,
+        employeeCode: task.employee_code,
+        title: task.title,
         images: imgAbsPaths,
       });
     } finally {
