@@ -210,6 +210,30 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-02 12:26:32"
+    },
+    {
+      "id": "ERR-019",
+      "title": "Runtime v2 chưa cưỡng chế policy và điều kiện hoàn tất xuyên suốt API, store và worker",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "8 lỗi guard được tái hiện trong fixture: self-accept/missing artifact; failed check vẫn PASSED; acceptance xuyên phòng; GET list xuyên phòng; export nguồn ngoài run; outbox applied thiếu taskfile; idempotency bỏ model/permission; concurrency max2 có3RUNNING. Static findings bổ sung về worker/adapter/lease/HR/timeline. Node SQLite ExperimentalWarning. Lượt harness đầu bị transition NOT_READY->PASSED do setup; đã sửa fixture về PENDING rồi chạy thành công để tái hiện lỗi. Dọn build temp bị exec policy từ chối blocked by policy; không vượt chặn, giữ thư mục temp đã ghi trong report.",
+      "root_cause": "Policy rải ở helper nhưng route bỏ department; production giữ fixture bypass; caller tự nới acceptance và tự đưa check/hash; artifact fallback đọc company root. Projector return khi thiếu target nhưng caller đánh applied; daemon chỉ maintenance. Fingerprint thiếu semantic fields, capacity/lease thiếu reservation nguyên tử; capability theo version thay vì implementation. Test fixture khác cấu trúc nghiệp vụ, chủ yếu mock/counter nên không phát hiện. Chi tiết F-01..F-11 trong audit.",
+      "guardrail": "Authorize resource và HR fail closed ở service; criteria/hash/checks phía server; file scope theo run; chỉ applied sau xác minh target/task revision; worker dài hạn sở hữu dispatch/recovery; reserve capacity/fencing nguyên tử; fingerprint đủ semantic fields; capability có receipt/backend proof. Giữ 8 negative probes thành regression tests và chạy AC-05/08/13/18/22 qua process/API thực trước công bố tự chủ.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 12:34:54"
+    },
+    {
+      "id": "ERR-020",
+      "title": "Lo hong kiem soat Runtime v2 (ERR-019: caller bypass acceptance, thieu resource auth, outbox applied gia, concurrency race, HR magic prefix)",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Da khac phuc 8/8 loi kiem soat PROBE-01..PROBE-08 va F-01..F-11 tu bao cao Audit Ban Giam sat (ERR-019) cung su co mat khau root rong khi clone MySQL local.",
+      "root_cause": "Route chuyen tiep co require_artifacts/allow_self_approval tu caller, listRuns/detail/acceptance chua kiem tra department ownership, outbox return im lang khi thieu file dich, dispatch chua reserve slot trong BEGIN IMMEDIATE, va validateHrAndPolicy co nhanh FIXTURE-.",
+      "guardrail": "Bat buoc authorizeRunAccess/authorizeDepartmentAccess tai service va moi route, server tu tinh SHA-256 va kiem tra checks/criteria_version, outbox chi danh APPLIED va nha claim sau read-back verify, reserveDispatchSlot atomic theo RUNTIME_LIMITS.max_concurrent_runs, HR fail-closed khong magic prefix, kiem chung bang 18 test hoi quy.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 13:45:14"
     }
   ]
 }

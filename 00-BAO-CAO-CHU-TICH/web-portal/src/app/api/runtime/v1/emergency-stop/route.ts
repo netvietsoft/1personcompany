@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { setEmergencyStop } from "@/lib/corp-service";
+import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError, parseJsonBody } from "@/lib/runtime/http-helpers";
 import { authenticateRuntimeRequest, getEmergencyStopLatch, setEmergencyStopLatch } from "@/lib/runtime/policy";
@@ -29,6 +30,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = await parseJsonBody<Record<string, any>>(req);
     const principal = authenticateRuntimeRequest(req.headers, "runtime:cancel", { isMutation: true });
+    if (principal.allowed_departments !== "*") {
+      throw new RuntimeApiError(403, "SCOPE_DENIED", "Chỉ Chủ tịch hoặc token toàn cục (*) mới có quyền bật/tắt Dừng khẩn toàn Tập đoàn.");
+    }
     const coordinator = getRuntimeCoordinator();
     const active = Boolean(body.active);
     const reason = String(body.reason || (active ? "Chủ tịch bật Dừng khẩn Runtime v2." : "Chủ tịch tắt Dừng khẩn."));

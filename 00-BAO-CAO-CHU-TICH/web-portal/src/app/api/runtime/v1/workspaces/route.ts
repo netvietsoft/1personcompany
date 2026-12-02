@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { RuntimeApiError, type WorkspaceKind } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError, parseJsonBody } from "@/lib/runtime/http-helpers";
-import { assertNotEmergencyStopped, authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { assertNotEmergencyStopped, authenticateRuntimeRequest, authorizeDepartmentAccess } from "@/lib/runtime/policy";
 import { createIsolatedWorkspace } from "@/lib/runtime/workspace-service";
 
 export const dynamic = "force-dynamic";
@@ -10,10 +10,17 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const coordinator = getRuntimeCoordinator();
     const taskId = req.nextUrl.searchParams.get("task_id") || undefined;
-    const workspaces = coordinator.store.listWorkspaces(taskId);
+    let workspaces = coordinator.store.listWorkspaces(taskId);
+    if (principal.allowed_departments !== "*") {
+      const allowed = new Set(principal.allowed_departments);
+      workspaces = workspaces.filter((ws) => {
+        const wsRuns = coordinator.store.listRunsByWorkspace(ws.id);
+        return wsRuns.length > 0 && wsRuns.every((r) => allowed.has(r.department_id));
+      });
+    }
     return NextResponse.json(
       {
         ok: true,
@@ -31,7 +38,13 @@ export async function POST(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
     const body = await parseJsonBody<Record<string, any>>(req);
-    authenticateRuntimeRequest(req.headers, "runtime:run", { isMutation: true });
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:run", {
+      departmentId: body.department_id,
+      isMutation: true,
+    });
+    if (principal.allowed_departments !== "*") {
+      authorizeDepartmentAccess(principal, body.department_id, "create_workspace");
+    }
     const coordinator = getRuntimeCoordinator();
     assertNotEmergencyStopped("CREATE_WORKSPACE", coordinator.store.root);
 

@@ -235,7 +235,7 @@ export default function CustomerDataHubPanel({
               color: "var(--text-secondary)",
             }}
           >
-            Dùng chung CRM: {data?.crm_repo_link || "D:\\SetupC\\WWW\\crm"}
+            {data?.crm_repo_link || "NextAI Unified MySQL (Cloud-Ready)"}
           </span>
         </div>
 
@@ -857,9 +857,9 @@ export default function CustomerDataHubPanel({
           <div className="card">
             <div className="card-head">
               <div>
-                <h2 style={{ margin: 0 }}>Tích hợp Kênh trong MySQL <code>customer_crm</code></h2>
+                <h2 style={{ margin: 0 }}>Tích hợp Kênh trong NextAI Unified MySQL</h2>
                 <div className="muted" style={{ fontSize: "0.8rem" }}>
-                  Đọc trực tiếp từ <code>store_integrations</code> và <code>order_sources</code> dùng chung với <code>D:\SetupC\WWW\crm</code>.
+                  Đọc/ghi trực tiếp vào <code>store_integrations</code> và <code>order_sources</code> trong CSDL riêng của NextAI (sẵn sàng triển khai Local &amp; Cloud).
                 </div>
               </div>
               <button className="btn btn-secondary btn-sm" disabled={syncing} onClick={() => runSync("all", 7)}>

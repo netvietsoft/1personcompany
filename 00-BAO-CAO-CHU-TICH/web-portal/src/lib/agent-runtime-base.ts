@@ -302,6 +302,9 @@ export async function launchPaseoFullToolAgent(params: {
   department_id?: string;
   task_id?: string;
   provider?: string;
+  model?: string;
+  cwd?: string;
+  strict_provider?: boolean;
   mode?: string;
   image_relative_paths?: string[];
   wait_for_completion?: boolean;
@@ -343,12 +346,15 @@ export async function launchPaseoFullToolAgent(params: {
     .filter(Boolean)
     .join("\n");
 
-  const providersToTry = Array.from(
-    new Set([
-      params.provider || cfg.paseo.preferred_provider || "antigravity",
-      ...(cfg.paseo.fallback_providers || ["antigravity", "codex", "claude"]),
-    ])
-  ).filter(Boolean);
+  const effectiveCwd = params.cwd && fs.existsSync(params.cwd) ? path.resolve(params.cwd) : root;
+  const providersToTry = params.strict_provider && params.provider
+    ? [params.provider]
+    : Array.from(
+        new Set([
+          params.provider || cfg.paseo.preferred_provider || "antigravity",
+          ...(cfg.paseo.fallback_providers || ["antigravity", "codex", "claude"]),
+        ])
+      ).filter(Boolean);
 
   const imageAbsPaths = (params.image_relative_paths || [])
     .map((rel) => path.resolve(root, rel.replace(/\\/g, "/").replace(/^\/+/, "")))
@@ -391,6 +397,8 @@ else:
     cmd += ["--wait-timeout", sys.argv[7]]
 if sys.argv[8]:
     cmd += ["--host", sys.argv[8]]
+if len(sys.argv) > 10 and sys.argv[10]:
+    cmd += ["--model", sys.argv[10]]
 imgs = json.loads(sys.argv[9])
 for im in imgs:
     cmd += ["--image", im]
@@ -411,14 +419,15 @@ print(json.dumps({"rc": proc.returncode, "stdout": proc.stdout, "stderr": proc.s
           promptFile,
           prov,
           mode,
-          root,
+          effectiveCwd,
           params.title.slice(0, 90),
           bgFlag,
           cfg.paseo.wait_timeout || "5m",
           host,
           JSON.stringify(imageAbsPaths),
+          params.model || "",
         ],
-        { cwd: root, shell: false, windowsHide: true }
+        { cwd: effectiveCwd, shell: false, windowsHide: true }
       );
       let out = "";
       let err = "";

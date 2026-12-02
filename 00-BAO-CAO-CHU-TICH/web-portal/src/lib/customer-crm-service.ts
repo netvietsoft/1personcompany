@@ -8,7 +8,6 @@
  */
 
 import crypto from "crypto";
-import fs from "fs";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCrmMySqlConfig, getCrmPool, probeCrmMySql } from "./db";
 import type { DbStatus } from "./types";
@@ -174,18 +173,8 @@ export function normalizeVietnamPhone(phone?: string | null): string {
   return digits;
 }
 
-function readLegacyCrmEnvVar(key: string): string {
-  if (process.env[key]) return String(process.env[key]).trim();
-  const envPath = process.env.CRM_BACKEND_ENV_PATH || "D:\\SetupC\\WWW\\crm\\backend-nestjs\\.env";
-  try {
-    if (!fs.existsSync(envPath)) return "";
-    const raw = fs.readFileSync(envPath, "utf-8");
-    const rx = new RegExp(`^\\s*${key}\\s*=\\s*(.+)$`, "m");
-    const m = raw.match(rx);
-    return m?.[1] ? m[1].trim().replace(/^["']|["']$/g, "") : "";
-  } catch {
-    return "";
-  }
+function readEnvVar(key: string): string {
+  return String(process.env[key] || "").trim();
 }
 
 async function ensureSyncAuxSchema(): Promise<void> {
@@ -411,7 +400,7 @@ export async function getCustomerHubData(params: {
       ok: false,
       view,
       db_status: dbStatus,
-      crm_repo_link: "D:\\SetupC\\WWW\\crm",
+      crm_repo_link: `NextAI Unified MySQL (${cfg.database} · Cloud-Ready)`,
       summary: emptySummary,
       pagination: { page, page_size: pageSize, total: 0, total_pages: 0 },
       error: `Chưa kết nối được MySQL (${cfg.host}:${cfg.port}/${cfg.database}). Hãy bật MySQL Laragon/Docker rồi bấm Làm mới.`,
@@ -513,7 +502,7 @@ export async function getCustomerHubData(params: {
       orders: Math.max(Number(vtpStats.total || 0), srcMap.get("VIETTEL")?.orders || 0),
       revenue: Number(vtpStats.total_cod || 0) || srcMap.get("VIETTEL")?.revenue || 0,
       integration_active: Boolean(integMap.get("VIETTELPOST")?.active || process.env.VIETTELPOST_TOKEN),
-      shop_or_account: readLegacyCrmEnvVar("VIETTELPOST_USERNAME") || "VTP Partner",
+      shop_or_account: readEnvVar("VIETTELPOST_USERNAME") || "VTP Partner",
       last_synced_at: vtpStats.last_at ? new Date(vtpStats.last_at).toISOString() : integMap.get("VIETTELPOST")?.updated_at || null,
     },
     {
@@ -582,7 +571,7 @@ export async function getCustomerHubData(params: {
     ok: true,
     view,
     db_status: dbStatus,
-    crm_repo_link: "D:\\SetupC\\WWW\\crm",
+    crm_repo_link: `NextAI Unified MySQL (${cfg.database} · Cloud-Ready)`,
     summary,
     pagination: { page, page_size: pageSize, total: 0, total_pages: 0 },
     provinces: provinceRows.map((r) => String(r.prov)),
@@ -1206,8 +1195,8 @@ export async function syncChannelData(input: {
     let token = (process.env.VIETTELPOST_TOKEN || "").trim();
     const apiUrl = (process.env.VIETTELPOST_API_URL || "https://partner.viettelpost.vn/v2").replace(/\/$/, "");
     if (!token) {
-      const user = readLegacyCrmEnvVar("VIETTELPOST_USERNAME");
-      const pass = readLegacyCrmEnvVar("VIETTELPOST_PASSWORD");
+      const user = readEnvVar("VIETTELPOST_USERNAME");
+      const pass = readEnvVar("VIETTELPOST_PASSWORD");
       if (user && pass) {
         try {
           const loginRes = await fetch(`${apiUrl}/user/Login`, {

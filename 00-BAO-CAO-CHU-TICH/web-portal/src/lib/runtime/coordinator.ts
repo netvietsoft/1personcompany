@@ -4,7 +4,8 @@
  * emergency stop enforcement (with DB-outage rescue cancel), permission decisions, and reconciliation.
  */
 
-import { getAllAgentsMaster, getCompanyConfig } from "../corp-service";
+import fs from "fs";
+import path from "path";
 import {
   RuntimeApiError,
   type AgentRuntimeAdapter,
@@ -18,6 +19,8 @@ import { PaseoRuntimeAdapter } from "./adapters/paseo-adapter";
 import {
   appendEmergencyJournal,
   assertNotEmergencyStopped,
+  authorizeDepartmentAccess,
+  authorizeRunAccess,
   computeCanonicalRequestHash,
   getEmergencyStopLatch,
   getRecoveryCheckpoint,
@@ -29,6 +32,19 @@ import {
 import { reconcileRunWithBackend } from "./reconcile";
 import { drainRuntimeOutbox } from "./event-projector";
 import { getRuntimeStore, type RuntimeStore } from "./store";
+
+export interface HrPolicyResolver {
+  resolve(input: SubmitRunInput): {
+    employeeId: string;
+    departmentId: string;
+    provider: string;
+    model: string;
+  };
+  verifyHandoff(params: { handoffId: string; fromDepartment: string; toDepartment: string }): {
+    valid: boolean;
+    reason?: string;
+  };
+}
 
 export interface SubmitRunInput {
   task_id: string;
@@ -55,10 +71,19 @@ export class RuntimeCoordinator {
   readonly store: RuntimeStore;
   readonly ownerId: string;
   private adapters = new Map<RuntimeBackendKind, AgentRuntimeAdapter>();
+  private hrPolicyResolver?: HrPolicyResolver;
 
-  constructor(opts: { store?: RuntimeStore; ownerId?: string; adapters?: Partial<Record<RuntimeBackendKind, AgentRuntimeAdapter>> } = {}) {
+  constructor(
+    opts: {
+      store?: RuntimeStore;
+      ownerId?: string;
+      adapters?: Partial<Record<RuntimeBackendKind, AgentRuntimeAdapter>>;
+      hrPolicyResolver?: HrPolicyResolver;
+    } = {}
+  ) {
     this.store = opts.store || getRuntimeStore();
     this.ownerId = opts.ownerId || `coordinator:${process.pid}`;
+    this.hrPolicyResolver = opts.hrPolicyResolver;
     this.adapters.set("native", opts.adapters?.native || new NativeNextAiAdapter());
     this.adapters.set("paseo", opts.adapters?.paseo || new PaseoRuntimeAdapter());
     if (opts.adapters?.mock) {
@@ -108,16 +133,24 @@ export class RuntimeCoordinator {
     }
     validatePromptAndPayload(input.prompt || "", 0);
 
+    // F-09 / PROBE-07: Include ALL semantic execution fields with normalized defaults in canonical idempotency hash!
     const requestHash = computeCanonicalRequestHash("CREATE_RUN", input.task_id, {
       task_id: input.task_id,
-      task_revision: input.task_revision,
+      task_revision: input.task_revision || 1,
       runtime: input.runtime,
       host_id: input.host_id || `local-${input.runtime}`,
-      department_id: input.department_id || "",
-      employee_id: input.employee_id || "",
+      department_id: (input.department_id || "").trim(),
+      employee_id: (input.employee_id || "").trim(),
+      provider: (input.provider || "").trim(),
+      model: (input.model || "").trim(),
+      effort: (input.effort || "medium").trim(),
+      permission_mode: input.permission_mode || "read-only",
       workspace_id: input.workspace_id || null,
-      workspace_policy_id: input.workspace_policy_id || "",
+      workspace_policy_id: (input.workspace_policy_id || "department-report-readonly").trim(),
       parent_run_id: input.parent_run_id || null,
+      origin_run_id: input.origin_run_id || null,
+      deadline: input.deadline || null,
+      handoff_id: input.handoff_id || null,
       prompt: input.prompt || "",
     });
 
@@ -140,6 +173,7 @@ export class RuntimeCoordinator {
       if (!existingRun) {
         throw new RuntimeApiError(409, "IDEMPOTENCY_CONFLICT", "Command replay không có run tương ứng.");
       }
+      authorizeRunAccess(principal, existingRun, "CREATE_RUN_REPLAY");
       const claim = this.store.getTaskClaim(existingRun.task_id);
       return { run: existingRun, command: existingCmd, replayed: true, fencing_token: claim?.fencing_token || 1 };
     }
@@ -147,21 +181,22 @@ export class RuntimeCoordinator {
     // Step 2: Emergency Stop blocks ALL new run commands!
     assertNotEmergencyStopped("CREATE_RUN", this.store.root);
 
-    // Step 3: Validate HR employee/department & parent-child depth/cap (AC-16)
+    // Step 3: Validate HR employee/department & parent-child depth/cap (AC-16, F-01, F-08)
     const { employeeId, departmentId, provider, model } = this.validateHrAndPolicy(input);
+    authorizeDepartmentAccess(principal, departmentId, "CREATE_RUN");
 
     if (input.parent_run_id) {
       const parent = this.store.getRun(input.parent_run_id);
       if (!parent) {
         throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy parent_run_id '${input.parent_run_id}'.`);
       }
-      // Cross-department spawn requires explicit handoff_id (AC-16)
-      if (parent.department_id && departmentId && parent.department_id !== departmentId && !input.handoff_id) {
-        throw new RuntimeApiError(
-          403,
-          "POLICY_BLOCKED",
-          `Giao việc chéo phòng (${parent.department_id} -> ${departmentId}) bắt buộc phải có handoff_id hợp lệ.`
-        );
+      // Cross-department spawn requires a VERIFIED active handoff/contract record (AC-16 & F-08!)
+      if (parent.department_id && departmentId && parent.department_id !== departmentId) {
+        this.assertValidCrossDepartmentHandoff({
+          handoffId: input.handoff_id || "",
+          fromDepartment: parent.department_id,
+          toDepartment: departmentId,
+        });
       }
       const depth = this.computeRunDepth(parent);
       if (depth + 1 > RUNTIME_LIMITS.max_depth) {
@@ -179,11 +214,6 @@ export class RuntimeCoordinator {
           `Parent run '${parent.id}' đã đạt trần tối đa ${RUNTIME_LIMITS.max_children_active} child đang chạy.`
         );
       }
-    }
-
-    // Capacity limit check
-    if (this.store.countActiveRuns() >= RUNTIME_LIMITS.max_concurrent_runs) {
-      // Allow queuing; dispatchRun enforces active concurrency cap!
     }
 
     const hostId = input.host_id || `local-${input.runtime}`;
@@ -243,74 +273,296 @@ export class RuntimeCoordinator {
     return depth;
   }
 
+  assertValidCrossDepartmentHandoff(params: { handoffId: string; fromDepartment: string; toDepartment: string }): void {
+    const hId = String(params.handoffId || "").trim();
+    if (!hId) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        `Giao việc chéo phòng (${params.fromDepartment} -> ${params.toDepartment}) bắt buộc phải có handoff_id hợp lệ.`
+      );
+    }
+
+    if (this.hrPolicyResolver) {
+      const check = this.hrPolicyResolver.verifyHandoff({
+        handoffId: hId,
+        fromDepartment: params.fromDepartment,
+        toDepartment: params.toDepartment,
+      });
+      if (!check.valid) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          check.reason || `handoff_id '${hId}' không hợp lệ cho luồng ${params.fromDepartment} -> ${params.toDepartment}.`
+        );
+      }
+      return;
+    }
+
+    const interDir = path.join(this.store.root, "00-HE-THONG-THONG-TIN-CHUNG", "05-LIEN-THONG-LIEN-PHONG");
+    const safeId = path.basename(hId);
+    if (safeId === hId && !hId.includes("..") && !/[\\/]/.test(hId)) {
+      const handoffFile = path.join(interDir, "handoffs", `${safeId}.json`);
+      if (fs.existsSync(handoffFile)) {
+        let rec: any = null;
+        try {
+          rec = JSON.parse(fs.readFileSync(handoffFile, "utf-8"));
+        } catch {
+          throw new RuntimeApiError(403, "POLICY_BLOCKED", `Phiếu bàn giao '${hId}' bị lỗi định dạng JSON.`);
+        }
+        const status = String(rec?.status || "ACTIVE").toUpperCase();
+        if (["CANCELLED", "EXPIRED", "REVOKED", "REJECTED"].includes(status)) {
+          throw new RuntimeApiError(403, "POLICY_BLOCKED", `Phiếu bàn giao '${hId}' đã ở trạng thái '${status}', không còn hiệu lực.`);
+        }
+        if (rec?.expires_at && Date.parse(rec.expires_at) <= Date.now()) {
+          throw new RuntimeApiError(403, "POLICY_BLOCKED", `Phiếu bàn giao '${hId}' đã hết hạn (${rec.expires_at}).`);
+        }
+        const fromOk = rec?.from_department === params.fromDepartment || rec?.from_department === "ALL_DEPARTMENTS";
+        const toOk = rec?.to_department === params.toDepartment || rec?.to_department === "ALL_DEPARTMENTS";
+        if (!fromOk || !toOk) {
+          throw new RuntimeApiError(
+            403,
+            "POLICY_BLOCKED",
+            `Phiếu bàn giao '${hId}' (${rec?.from_department} -> ${rec?.to_department}) không khớp hai bên (${params.fromDepartment} -> ${params.toDepartment}).`
+          );
+        }
+        return;
+      }
+    }
+
+    // Check corporate INTER_DEPARTMENT_CONTRACTS.json (e.g. CT-01..CT-09)
+    const contractsPath = path.join(interDir, "INTER_DEPARTMENT_CONTRACTS.json");
+    if (fs.existsSync(contractsPath)) {
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(fs.readFileSync(contractsPath, "utf-8"));
+      } catch {
+        throw new RuntimeApiError(403, "POLICY_BLOCKED", "Không đọc được INTER_DEPARTMENT_CONTRACTS.json (fail-closed).");
+      }
+      const contracts: any[] = Array.isArray(parsed?.contracts) ? parsed.contracts : [];
+      const match = contracts.find((c) => c.contract_id === hId);
+      if (match) {
+        const fromOk = match.from_department === params.fromDepartment || match.from_department === "ALL_DEPARTMENTS";
+        const toOk = match.to_department === params.toDepartment || match.to_department === "ALL_DEPARTMENTS";
+        if (fromOk && toOk) {
+          return;
+        }
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Hợp đồng liên phòng '${hId}' (${match.from_department} -> ${match.to_department}) không cấp phép luồng ${params.fromDepartment} -> ${params.toDepartment}.`
+        );
+      }
+    }
+
+    throw new RuntimeApiError(
+      403,
+      "POLICY_BLOCKED",
+      `Không tìm thấy phiếu bàn giao hoặc hợp đồng liên phòng hợp lệ '${hId}' cho ${params.fromDepartment} -> ${params.toDepartment} (chặn handoff giả).`
+    );
+  }
+
   private validateHrAndPolicy(input: SubmitRunInput): {
     employeeId: string;
     departmentId: string;
     provider: string;
     model: string;
   } {
-    // Allow isolated fixture tests to pass explicit fixture employee/dept when company.config.json is absent
-    const agents = (() => {
-      try {
-        return getAllAgentsMaster();
-      } catch {
-        return [];
-      }
-    })();
-    const cfg = (() => {
-      try {
-        return getCompanyConfig();
-      } catch {
-        return { departments_registry: [] };
-      }
-    })();
+    if (this.hrPolicyResolver) {
+      return this.hrPolicyResolver.resolve(input);
+    }
 
     const empId = (input.employee_id || "").trim();
     const deptId = (input.department_id || "").trim();
-
-    // Strict Invariant 3: if company HR roster exists and an explicit employee_id is given, reject unregistered employees (AC-16)!
-    if (empId && agents.length > 0 && !empId.startsWith("FIXTURE-")) {
-      const found = agents.find(
-        (a: any) => a.employee_code === empId || a.id === empId || a.display_name === empId
-      );
-      if (!found) {
-        throw new RuntimeApiError(
-          403,
-          "POLICY_BLOCKED",
-          `Nhân sự '${empId}' không tồn tại trong sổ bộ HR chính thức (CT-08: cấm sinh nhân sự ngầm).`
-        );
-      }
-      return {
-        employeeId: found.employee_code || found.id,
-        departmentId: deptId || found.department_id,
-        provider: input.provider || found.ai_provider || "antigravity",
-        model: input.model || found.ai_model || "gemini-4-neon-medium",
-      };
-    }
-
-    if (deptId && (cfg.departments_registry || []).length > 0 && !deptId.startsWith("fixture-")) {
-      const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId || d.code === deptId);
-      if (!dept) {
-        throw new RuntimeApiError(403, "POLICY_BLOCKED", `Phòng ban '${deptId}' không tồn tại trong company.config.json.`);
-      }
-      const lead = agents.find((a: any) => a.department_id === dept.id);
-      return {
-        employeeId: empId || lead?.employee_code || `LEAD-${dept.code}`,
-        departmentId: dept.id,
-        provider: input.provider || lead?.ai_provider || "antigravity",
-        model: input.model || lead?.ai_model || "gemini-4-neon-medium",
-      };
-    }
-
     if (!empId && !deptId) {
       throw new RuntimeApiError(400, "INVALID_REQUEST", "Bắt buộc cung cấp employee_id hoặc department_id hợp lệ theo policy HR.");
     }
 
+    const cfgPath = path.join(
+      this.store.root,
+      "00-HE-THONG-THONG-TIN-CHUNG",
+      "01-DINH-HUONG-TAM-NHIN",
+      "company.config.json"
+    );
+    const hasCompanyConfig = fs.existsSync(cfgPath);
+
+    // Pure isolated mock harness without a company config tree (never available on native/paseo production runtimes!)
+    if (!hasCompanyConfig && input.runtime === "mock") {
+      if (!empId || !deptId) {
+        throw new RuntimeApiError(400, "INVALID_REQUEST", "Mock isolated run yêu cầu đủ employee_id và department_id.");
+      }
+      return {
+        employeeId: empId,
+        departmentId: deptId,
+        provider: input.provider || "antigravity",
+        model: input.model || "gemini-4-neon-medium",
+      };
+    }
+
+    // F-08 FAIL-CLOSED: Production runtimes & all corporate roots MUST load company.config.json + department manifests!
+    if (!hasCompanyConfig) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        `Không tìm thấy company.config.json tại '${this.store.root}' — chặn tạo run theo nguyên tắc fail-closed (CT-08).`
+      );
+    }
+
+    let cfg: any;
+    try {
+      cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    } catch (err: any) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        `Lỗi đọc company.config.json (fail-closed CT-08): ${String(err?.message || err).slice(0, 160)}`
+      );
+    }
+
+    const departments: any[] = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
+    if (departments.length === 0) {
+      throw new RuntimeApiError(403, "POLICY_BLOCKED", "Danh mục phòng ban rỗng trong company.config.json (fail-closed CT-08).");
+    }
+
+    const agents: Array<{
+      id: string;
+      employee_code: string;
+      display_name: string;
+      department_id: string;
+      ai_provider: string;
+      ai_model: string;
+    }> = [];
+
+    for (const d of departments) {
+      if (!d?.path) continue;
+      const manifestPath = path.join(this.store.root, d.path, "department.manifest.json");
+      if (!fs.existsSync(manifestPath)) continue;
+      let m: any;
+      try {
+        m = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+      } catch (err: any) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Lỗi đọc department.manifest.json của '${d.id}' (fail-closed CT-08): ${String(err?.message || err).slice(0, 140)}`
+        );
+      }
+      for (const ag of Array.isArray(m?.agents) ? m.agents : []) {
+        agents.push({
+          id: String(ag.id || ""),
+          employee_code: String(ag.employee_code || ag.id || ""),
+          display_name: String(ag.display_name || ""),
+          department_id: String(ag.department_id || d.id),
+          ai_provider: String(ag.ai_provider || ""),
+          ai_model: String(ag.ai_model || ""),
+        });
+      }
+    }
+
+    if (agents.length === 0) {
+      throw new RuntimeApiError(403, "POLICY_BLOCKED", "Sổ bộ nhân sự AI rỗng — chặn tạo run (fail-closed CT-08).");
+    }
+
+    let resolvedDept: any = null;
+    if (deptId) {
+      resolvedDept = departments.find((d) => d.id === deptId || d.code === deptId);
+      if (!resolvedDept) {
+        throw new RuntimeApiError(403, "POLICY_BLOCKED", `Phòng ban '${deptId}' không tồn tại trong company.config.json.`);
+      }
+    }
+
+    let foundAgent: (typeof agents)[number] | undefined;
+    if (empId) {
+      foundAgent = agents.find((a) => a.employee_code === empId || a.id === empId || a.display_name === empId);
+      if (!foundAgent) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Nhân sự '${empId}' không tồn tại trong sổ bộ HR chính thức (CT-08: cấm sinh nhân sự ngầm hoặc tiền tố giả).`
+        );
+      }
+      // F-08: Validate employee-department membership strictly!
+      if (resolvedDept && foundAgent.department_id !== resolvedDept.id) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Nhân sự '${foundAgent.employee_code}' thuộc phòng '${foundAgent.department_id}', không thuộc phòng '${resolvedDept.id}'.`
+        );
+      }
+    } else if (resolvedDept) {
+      foundAgent = agents.find((a) => a.department_id === resolvedDept.id);
+      if (!foundAgent) {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Phòng ban '${resolvedDept.id}' chưa có nhân sự AI nào trong sổ bộ HR (CT-08).`
+        );
+      }
+    }
+
+    if (!foundAgent) {
+      throw new RuntimeApiError(403, "POLICY_BLOCKED", "Không xác định được nhân sự AI hợp lệ trong sổ bộ HR.");
+    }
+
+    const finalDeptId = resolvedDept ? String(resolvedDept.id) : foundAgent.department_id;
+    const assignedProvider = foundAgent.ai_provider || "antigravity";
+    const assignedModel = foundAgent.ai_model || "gemini-4-neon-medium";
+    const reqProvider = (input.provider || "").trim();
+    const reqModel = (input.model || "").trim();
+
+    // F-08: Validate explicit provider/model override against corporate ai_providers_registry.json when present!
+    if ((reqProvider && reqProvider !== assignedProvider) || (reqModel && reqModel !== assignedModel)) {
+      const provRegPath = path.join(this.store.root, "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "ai_providers_registry.json");
+      if (fs.existsSync(provRegPath)) {
+        let reg: any;
+        try {
+          reg = JSON.parse(fs.readFileSync(provRegPath, "utf-8"));
+        } catch {
+          throw new RuntimeApiError(403, "POLICY_BLOCKED", "Lỗi đọc ai_providers_registry.json (fail-closed routing).");
+        }
+        const providers: any[] = Array.isArray(reg?.providers) ? reg.providers : [];
+        if (reqProvider) {
+          const provMatch = providers.find(
+            (p) =>
+              p.id === reqProvider ||
+              p.cli_command === reqProvider ||
+              (reqProvider === "antigravity" && p.id === "google")
+          );
+          if (!provMatch) {
+            throw new RuntimeApiError(
+              403,
+              "POLICY_BLOCKED",
+              `Provider '${reqProvider}' không tồn tại trong ai_providers_registry.json.`
+            );
+          }
+          if (reqModel) {
+            const models: any[] = Array.isArray(provMatch.models) ? provMatch.models : [];
+            if (models.length > 0 && !models.some((m) => m.id === reqModel)) {
+              throw new RuntimeApiError(
+                403,
+                "POLICY_BLOCKED",
+                `Model '${reqModel}' không nằm trong danh mục được cấp phép của provider '${reqProvider}'.`
+              );
+            }
+          }
+        } else if (reqModel) {
+          const allModels = providers.flatMap((p) => (Array.isArray(p.models) ? p.models : []));
+          if (allModels.length > 0 && !allModels.some((m) => m.id === reqModel)) {
+            throw new RuntimeApiError(
+              403,
+              "POLICY_BLOCKED",
+              `Model '${reqModel}' không nằm trong ai_providers_registry.json.`
+            );
+          }
+        }
+      }
+    }
+
     return {
-      employeeId: empId || "FIXTURE-EMP-01",
-      departmentId: deptId || "fixture-dept",
-      provider: input.provider || "antigravity",
-      model: input.model || "gemini-4-neon-medium",
+      employeeId: foundAgent.employee_code || foundAgent.id,
+      departmentId: finalDeptId,
+      provider: reqProvider || assignedProvider,
+      model: reqModel || assignedModel,
     };
   }
 
@@ -318,7 +570,12 @@ export class RuntimeCoordinator {
    * Executes a QUEUED run with fencing-token protection, emergency-stop pre-check,
    * capability check, recovery checkpointing, and zero-blind-retry semantics!
    */
-  async dispatchRun(runId: string, commandId: string, fencingToken: number): Promise<RuntimeRunRecord> {
+  async dispatchRun(
+    runId: string,
+    commandId: string,
+    fencingToken: number,
+    opts: { throwOnCapacity?: boolean } = {}
+  ): Promise<RuntimeRunRecord> {
     assertNotEmergencyStopped("DISPATCH_RUN", this.store.root);
     const run = this.store.getRun(runId);
     if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${runId}'.`);
@@ -340,19 +597,27 @@ export class RuntimeCoordinator {
         error_code: "UNSUPPORTED_CAPABILITY",
         error_message: `Backend '${run.runtime}' thiếu capability supports_worktree.`,
         fencing_token: fencingToken,
+        owner_id: this.ownerId,
         event_type: "CAPABILITY_REJECTED",
       });
       this.store.releaseTaskClaim(run.task_id, run.id);
       return failed;
     }
 
-    // Move QUEUED -> STARTING with fencing check
-    let curRun = this.store.transitionRun(runId, {
-      run_state: "STARTING",
+    // F-07 / PROBE-08: Atomically reserve a concurrency slot (QUEUED -> STARTING) inside BEGIN IMMEDIATE!
+    const slot = this.store.reserveDispatchSlot({
+      run_id: runId,
+      task_id: run.task_id,
+      owner_id: this.ownerId,
       fencing_token: fencingToken,
-      event_type: "RUN_STARTING",
-      event_payload: { owner_id: this.ownerId, fencing_token: fencingToken },
+      max_concurrent: RUNTIME_LIMITS.max_concurrent_runs,
+      throw_on_capacity: opts.throwOnCapacity,
     });
+    if (!slot.acquired) {
+      // Backpressure queue: keep run safely QUEUED until an active slot frees up!
+      return slot.run;
+    }
+    let curRun = slot.run;
     this.store.updateCommand(commandId, { dispatch_state: "DISPATCHING" });
 
     // Re-check emergency stop immediately before external side effect!
@@ -574,6 +839,10 @@ export class RuntimeCoordinator {
       idempotency_key: string;
     }
   ): Promise<{ run: RuntimeRunRecord; command: RuntimeCommandRecord; replayed: boolean }> {
+    let run = this.store.getRun(params.run_id);
+    if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${params.run_id}'.`);
+    authorizeRunAccess(principal, run, "CANCEL_RUN");
+
     const reqHash = computeCanonicalRequestHash("CANCEL_RUN", params.run_id, {
       run_id: params.run_id,
       reason: params.reason,
@@ -594,9 +863,6 @@ export class RuntimeCoordinator {
       if (!cur) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${params.run_id}'.`);
       return { run: cur, command, replayed: true };
     }
-
-    let run = this.store.getRun(params.run_id);
-    if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${params.run_id}'.`);
 
     if (params.expected_version !== undefined && run.version !== params.expected_version) {
       throw new RuntimeApiError(409, "VERSION_CONFLICT", `Run version ${run.version} != ${params.expected_version}.`);
@@ -800,6 +1066,7 @@ export class RuntimeCoordinator {
     }
     const run = this.store.getRun(params.run_id);
     if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${params.run_id}'.`);
+    authorizeRunAccess(principal, run, "DECIDE_PERMISSION");
     const perm = this.store.getPermission(params.permission_id);
     if (!perm || perm.run_id !== run.id) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy permission '${params.permission_id}' trên run '${run.id}'.`);
@@ -844,9 +1111,12 @@ export class RuntimeCoordinator {
     return { permission: updatedPerm, receipt };
   }
 
-  async reconcileRun(runId: string, fencingToken?: number) {
+  async reconcileRun(runId: string, fencingToken?: number, principal?: AuthenticatedPrincipal) {
     const run = this.store.getRun(runId);
     if (!run) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${runId}'.`);
+    if (principal) {
+      authorizeRunAccess(principal, run, "RECONCILE_RUN");
+    }
     return reconcileRunWithBackend({
       store: this.store,
       adapter: this.getAdapter(run.runtime),

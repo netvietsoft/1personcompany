@@ -56,7 +56,10 @@ export const RUNTIME_LIMITS = {
   max_prompt_chars: 40_000,
   max_attachments: 8,
   max_payload_bytes: 256_000,
-  max_concurrent_runs: Number(process.env.NEXTAI_RUNTIME_MAX_CONCURRENT || 2),
+  get max_concurrent_runs(): number {
+    const raw = Number(process.env.NEXTAI_RUNTIME_MAX_CONCURRENT || 2);
+    return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 2;
+  },
   max_depth: 2,
   max_children_active: 2,
   lease_ttl_ms: 30_000,
@@ -115,7 +118,13 @@ export function getClientTokensPath(root = getGroupRoot()): string {
  */
 export function getEmergencyStopLatch(root = getGroupRoot()): EmergencyLatchState {
   const latch = readJsonSafe<EmergencyLatchState | null>(getLatchPath(root), null);
-  const sysCtrl = getSystemControlState();
+  const sysCtrl =
+    path.resolve(root) === path.resolve(getGroupRoot())
+      ? getSystemControlState()
+      : readJsonSafe<{ emergency_stop?: boolean; reason?: string; updated_by?: string; updated_at?: string }>(
+          path.join(root, "00-BAO-CAO-CHU-TICH", "SYSTEM_CONTROL_STATE.json"),
+          {}
+        );
   if (latch?.active) return latch;
   if (sysCtrl.emergency_stop) {
     return {
@@ -238,6 +247,100 @@ export function revokeScopedClientToken(tokenId: string, root = getGroupRoot()):
   item.revoked = true;
   writeJsonSafe(p, store);
   return true;
+}
+
+/**
+ * Verifies whether an authenticated scoped token is still valid (not revoked & not expired).
+ * Used by long-lived SSE event streams to terminate revoked/expired clients promptly (F-01).
+ */
+export function isPrincipalTokenValid(principal: AuthenticatedPrincipal, root = getGroupRoot()): boolean {
+  if (principal.auth_kind !== "scoped_token" || !principal.token_id) {
+    return true;
+  }
+  const store = readJsonSafe<{ tokens: StoredClientToken[] }>(getClientTokensPath(root), { tokens: [] });
+  const tok = store.tokens.find((t) => t.token_id === principal.token_id);
+  if (!tok || tok.revoked) return false;
+  if (tok.expires_at && Date.parse(tok.expires_at) <= Date.now()) return false;
+  return true;
+}
+
+/**
+ * Centralized Resource-Level Authorization Helpers (F-01 / U-01):
+ * Enforces department ownership on every run, workspace, command, and trigger resource.
+ * Global principals (`allowed_departments === "*"`, e.g. Chairman) retain full access.
+ */
+export function authorizeDepartmentAccess(
+  principal: AuthenticatedPrincipal,
+  departmentId: string | null | undefined,
+  actionLabel = "resource_access"
+): void {
+  if (principal.allowed_departments === "*") {
+    return;
+  }
+  const dept = String(departmentId || "").trim();
+  if (!dept || !principal.allowed_departments.includes(dept)) {
+    throw new RuntimeApiError(
+      403,
+      "SCOPE_DENIED",
+      `Không có quyền truy cập phòng ban '${dept || "unknown"}' cho thao tác '${actionLabel}'.`
+    );
+  }
+}
+
+export function authorizeRunAccess(
+  principal: AuthenticatedPrincipal,
+  run: { id: string; department_id: string },
+  actionLabel = "run_access"
+): void {
+  authorizeDepartmentAccess(principal, run.department_id, `${actionLabel}:${run.id}`);
+}
+
+export function authorizeWorkspaceAccess(
+  principal: AuthenticatedPrincipal,
+  workspace: { id: string; task_id: string },
+  runsForWorkspace: Array<{ department_id: string }>,
+  actionLabel = "workspace_access",
+  explicitDepartmentId?: string
+): void {
+  if (principal.allowed_departments === "*") {
+    return;
+  }
+  if (runsForWorkspace.length > 0) {
+    for (const r of runsForWorkspace) {
+      authorizeDepartmentAccess(principal, r.department_id, `${actionLabel}:${workspace.id}`);
+    }
+    return;
+  }
+  if (explicitDepartmentId) {
+    authorizeDepartmentAccess(principal, explicitDepartmentId, `${actionLabel}:${workspace.id}`);
+    return;
+  }
+  throw new RuntimeApiError(
+    403,
+    "SCOPE_DENIED",
+    `Token giới hạn theo phòng ban không được phép thao tác workspace '${workspace.id}' chưa xác định chủ sở hữu phòng ban.`
+  );
+}
+
+export function authorizeCommandAccess(
+  principal: AuthenticatedPrincipal,
+  command: { id: string; actor_id: string; run_id: string | null },
+  linkedRun: { id: string; department_id: string } | null
+): void {
+  if (principal.allowed_departments === "*") {
+    return;
+  }
+  if (linkedRun) {
+    authorizeRunAccess(principal, linkedRun, `command:${command.id}`);
+    return;
+  }
+  if (command.actor_id !== principal.actor_id) {
+    throw new RuntimeApiError(
+      403,
+      "SCOPE_DENIED",
+      `Không có quyền đọc command '${command.id}' thuộc actor khác.`
+    );
+  }
 }
 
 export function authenticateRuntimeRequest(

@@ -7,7 +7,7 @@ import {
   handleRuntimeApiError,
   parseJsonBody,
 } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeDepartmentAccess } from "@/lib/runtime/policy";
 import { validateFilterSpec } from "@/lib/runtime/trigger-service";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
   try {
     const { id } = await context.params;
     const body = await parseJsonBody<Record<string, any>>(req);
-    authenticateRuntimeRequest(req.headers, "triggers:manage", { isMutation: true });
+    const principal = authenticateRuntimeRequest(req.headers, "triggers:manage", { isMutation: true });
 
     const expectedVersion = getExpectedVersion(req, body);
     if (expectedVersion === undefined) {
@@ -28,6 +28,14 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     }
 
     const coordinator = getRuntimeCoordinator();
+    const existingRule = coordinator.store.getTriggerRule(id);
+    if (!existingRule) {
+      throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy trigger rule '${id}'.`);
+    }
+    authorizeDepartmentAccess(principal, existingRule.allowed_scope, "patch_trigger_rule");
+    if (body.allowed_scope !== undefined) {
+      authorizeDepartmentAccess(principal, String(body.allowed_scope).trim(), "patch_trigger_rule_scope");
+    }
     const rule = coordinator.store.patchTriggerRule(id, expectedVersion, {
       name: body.name,
       event_types: body.event_types,

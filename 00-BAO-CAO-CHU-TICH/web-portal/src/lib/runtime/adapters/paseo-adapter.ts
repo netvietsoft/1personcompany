@@ -48,17 +48,49 @@ export function compareSemverMin(actual: string, minMajor: number, minMinor: num
   return min >= minMinor && !/-beta|-alpha/i.test(actual);
 }
 
+/**
+ * F-06: Capabilities actually implemented in this adapter right now!
+ * Upgrading the Paseo binary alone NEVER enables adapter methods that are unimplemented.
+ */
+export const PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES: RuntimeCapabilities = {
+  supports_worktree: false,
+  supports_labels_lookup: false,
+  supports_turn_identity: false,
+  supports_history_cursor: false,
+  send_modes: ["queue"],
+  supports_permission_decision: false,
+  supports_confirmed_cancel: true,
+  supports_parentage: false,
+};
+
 export function capabilitiesForPaseoVersion(version: string): RuntimeCapabilities {
+  const installed = Boolean(version && version !== "not-installed" && version !== "unknown");
   const isModernStable = compareSemverMin(version, 0, 18);
-  return {
+  const hostSupports: RuntimeCapabilities = {
     supports_worktree: isModernStable,
     supports_labels_lookup: isModernStable,
     supports_turn_identity: isModernStable,
     supports_history_cursor: isModernStable,
-    send_modes: isModernStable ? ["queue", "steer", "interrupt"] : ["queue"],
+    send_modes: installed ? (isModernStable ? ["queue", "steer", "interrupt"] : ["queue"]) : [],
     supports_permission_decision: isModernStable,
-    supports_confirmed_cancel: isModernStable,
+    supports_confirmed_cancel: installed,
     supports_parentage: isModernStable,
+  };
+  // Capability = intersection(probed host capabilities, actually implemented adapter methods)
+  return {
+    supports_worktree: hostSupports.supports_worktree && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_worktree,
+    supports_labels_lookup:
+      hostSupports.supports_labels_lookup && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_labels_lookup,
+    supports_turn_identity:
+      hostSupports.supports_turn_identity && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_turn_identity,
+    supports_history_cursor:
+      hostSupports.supports_history_cursor && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_history_cursor,
+    send_modes: hostSupports.send_modes.filter((m) => PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.send_modes.includes(m)),
+    supports_permission_decision:
+      hostSupports.supports_permission_decision && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_permission_decision,
+    supports_confirmed_cancel:
+      hostSupports.supports_confirmed_cancel && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_confirmed_cancel,
+    supports_parentage: hostSupports.supports_parentage && PASEO_ADAPTER_IMPLEMENTED_CAPABILITIES.supports_parentage,
   };
 }
 
@@ -180,7 +212,10 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
         department_id: input.ref.session_id,
         task_id: input.run_id,
         provider: input.provider || "antigravity",
-        mode: input.permission_mode === "full-access" ? "full-access" : undefined,
+        model: input.model,
+        cwd: input.cwd,
+        strict_provider: Boolean(input.provider),
+        mode: input.permission_mode === "full-access" ? "full-access" : "standard",
         wait_for_completion: false,
       });
       if (!res.ok || !res.paseo_agent_id) {
@@ -209,8 +244,13 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
   }
 
   async cancel(input: AuthorizedCancelCommand): Promise<CancelReceipt> {
+    // F-06: Placeholder external ID does NOT prove no backend process started -> return UNKNOWN, NEVER false CONFIRMED!
     if (!input.ref.external_agent_id || input.ref.external_agent_id.startsWith("paseo-pending:")) {
-      return { status: "CONFIRMED", observed_at: nowIso() };
+      return {
+        status: "UNKNOWN",
+        error: "Phiên Paseo đang ở trạng thái placeholder chưa có agent_id thật — không thể xác nhận dừng, cần đối soát.",
+        observed_at: nowIso(),
+      };
     }
     const res = await stopPaseoAgent(input.ref.external_agent_id);
     return {
@@ -226,7 +266,7 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
     const ver = await this.getVersion();
     return {
       status: "FAILED",
-      error: `UNSUPPORTED_CAPABILITY: Paseo ${ver} không hỗ trợ decidePermission qua CLI beta.`,
+      error: `UNSUPPORTED_CAPABILITY: Paseo ${ver} chưa hỗ trợ decidePermission qua adapter hiện tại.`,
       observed_at: nowIso(),
     };
   }
@@ -251,12 +291,17 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
               },
             ],
       next_cursor: key,
-      history_complete: false, // Beta CLI has no reliable cursor replay
+      history_complete: false, // Adapter only captures snapshot, never complete cursor history
     };
   }
 
   async archive(_input: AuthorizedArchiveCommand): Promise<ArchiveReceipt> {
-    return { status: "CONFIRMED", observed_at: nowIso() };
+    // F-06: Refuse fake CONFIRMED when backend archive API is not implemented!
+    return {
+      status: "FAILED",
+      error: "UNSUPPORTED_CAPABILITY: Paseo adapter chưa hỗ trợ archive phiên backend.",
+      observed_at: nowIso(),
+    };
   }
 
   async probeHostHealth() {

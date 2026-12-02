@@ -8,12 +8,13 @@ let crmPool: Pool | null = null;
 let lastProbe: { at: number; status: DbStatus } | null = null;
 let lastCrmProbe: { at: number; status: DbStatus } | null = null;
 
-function parseDatabaseUrl(rawUrl: string): {
+function parseMySqlUrl(rawUrl: string): {
   host: string;
   port: number;
   user: string;
   password: string;
   database: string;
+  ssl: boolean;
 } | null {
   try {
     const cleaned = rawUrl.trim().replace(/^["']|["']$/g, "");
@@ -24,70 +25,67 @@ function parseDatabaseUrl(rawUrl: string): {
       port: Number(u.port || 3306),
       user: decodeURIComponent(u.username || "root"),
       password: decodeURIComponent(u.password || ""),
-      database: (u.pathname || "/customer_crm").replace(/^\/+/, "") || "customer_crm",
+      database: (u.pathname || "/nextai_corp").replace(/^\/+/, "") || "nextai_corp",
+      ssl: /ssl-mode=REQUIRED|ssl=true/i.test(cleaned),
     };
   } catch {
     return null;
   }
 }
 
-function readLegacyCrmEnvDatabase(): ReturnType<typeof parseDatabaseUrl> {
-  const candidates = [
-    process.env.CRM_BACKEND_ENV_PATH || "",
-    "D:\\SetupC\\WWW\\crm\\backend-nestjs\\.env",
-  ].filter(Boolean);
-  for (const p of candidates) {
-    try {
-      if (!fs.existsSync(p)) continue;
-      const raw = fs.readFileSync(p, "utf-8");
-      const m = raw.match(/^\s*DATABASE_URL\s*=\s*(.+)$/m);
-      if (m?.[1]) {
-        const parsed = parseDatabaseUrl(m[1]);
-        if (parsed) return parsed;
-      }
-    } catch {}
-  }
-  return null;
+function buildSslOption(enabled: boolean) {
+  if (!enabled) return undefined;
+  return { rejectUnauthorized: process.env.MYSQL_SSL_REJECT_UNAUTHORIZED !== "false" };
 }
 
+/**
+ * Unified NextAI MySQL Config (100% Cloud-Portable: Local Laragon / Docker / VPS / AWS RDS / Aiven / TiDB).
+ * Zero dependency on local D:\SetupC\WWW\crm paths!
+ */
 export function getMySqlConfig() {
-  return {
-    host: process.env.MYSQL_HOST || "127.0.0.1",
-    port: Number(process.env.MYSQL_PORT || 3306),
-    user: process.env.MYSQL_USER || "nextai",
-    password: process.env.MYSQL_PASSWORD !== undefined ? process.env.MYSQL_PASSWORD : "nextai_pass_2026",
-    database: process.env.MYSQL_DATABASE || "nextai_corp",
-  };
-}
-
-export function getCrmMySqlConfig() {
-  if (process.env.CRM_MYSQL_URL) {
-    const parsed = parseDatabaseUrl(process.env.CRM_MYSQL_URL);
-    if (parsed) return parsed;
-  }
-  if (process.env.CRM_MYSQL_DATABASE || process.env.CRM_MYSQL_HOST) {
+  const url = (process.env.DATABASE_URL || process.env.MYSQL_URL || "").trim();
+  const parsed = url ? parseMySqlUrl(url) : null;
+  if (parsed) {
     return {
-      host: process.env.CRM_MYSQL_HOST || process.env.MYSQL_HOST || "127.0.0.1",
-      port: Number(process.env.CRM_MYSQL_PORT || process.env.MYSQL_PORT || 3306),
-      user: process.env.CRM_MYSQL_USER || process.env.MYSQL_USER || "root",
-      password:
-        process.env.CRM_MYSQL_PASSWORD !== undefined
-          ? process.env.CRM_MYSQL_PASSWORD
-          : process.env.MYSQL_PASSWORD !== undefined
-            ? process.env.MYSQL_PASSWORD
-            : "",
-      database: process.env.CRM_MYSQL_DATABASE || "customer_crm",
+      host: parsed.host,
+      port: parsed.port,
+      user: parsed.user,
+      password: parsed.password,
+      database: parsed.database,
+      ssl: parsed.ssl || process.env.MYSQL_SSL === "true" || process.env.MYSQL_SSL === "1",
     };
   }
-  const fromCrmEnv = readLegacyCrmEnvDatabase();
-  if (fromCrmEnv) return fromCrmEnv;
   return {
     host: process.env.MYSQL_HOST || "127.0.0.1",
     port: Number(process.env.MYSQL_PORT || 3306),
     user: process.env.MYSQL_USER || "root",
     password: process.env.MYSQL_PASSWORD !== undefined ? process.env.MYSQL_PASSWORD : "",
-    database: process.env.MYSQL_DATABASE || "customer_crm",
+    database: process.env.MYSQL_DATABASE || "nextai_corp",
+    ssl: process.env.MYSQL_SSL === "true" || process.env.MYSQL_SSL === "1",
   };
+}
+
+/**
+ * Customer Data Hub DB Config — uses NextAI's OWN unified MySQL DB (`nextai_corp`) by default
+ * (can optionally override with CRM_MYSQL_* if hosting CRM on a separate cloud shard).
+ */
+export function getCrmMySqlConfig() {
+  if (process.env.CRM_MYSQL_URL) {
+    const parsed = parseMySqlUrl(process.env.CRM_MYSQL_URL);
+    if (parsed) return parsed;
+  }
+  if (process.env.CRM_MYSQL_DATABASE || process.env.CRM_MYSQL_HOST) {
+    const base = getMySqlConfig();
+    return {
+      host: process.env.CRM_MYSQL_HOST || base.host,
+      port: Number(process.env.CRM_MYSQL_PORT || base.port),
+      user: process.env.CRM_MYSQL_USER || base.user,
+      password: process.env.CRM_MYSQL_PASSWORD !== undefined ? process.env.CRM_MYSQL_PASSWORD : base.password,
+      database: process.env.CRM_MYSQL_DATABASE || base.database,
+      ssl: process.env.CRM_MYSQL_SSL === "true" || base.ssl,
+    };
+  }
+  return getMySqlConfig();
 }
 
 export function getPool(): Pool {
@@ -99,9 +97,10 @@ export function getPool(): Pool {
       user: cfg.user,
       password: cfg.password,
       database: cfg.database,
+      ssl: buildSslOption(cfg.ssl),
       waitForConnections: true,
       connectionLimit: 10,
-      connectTimeout: 2500,
+      connectTimeout: 4000,
       charset: "utf8mb4",
       multipleStatements: true,
     });
@@ -118,9 +117,10 @@ export function getCrmPool(): Pool {
       user: cfg.user,
       password: cfg.password,
       database: cfg.database,
+      ssl: buildSslOption(cfg.ssl),
       waitForConnections: true,
       connectionLimit: 10,
-      connectTimeout: 3000,
+      connectTimeout: 4000,
       charset: "utf8mb4",
     });
   }
@@ -144,7 +144,7 @@ export async function probeMySql(force = false): Promise<DbStatus> {
       port: cfg.port,
       database: cfg.database,
       mode: "MYSQL_LIVE",
-      detail: `Đã kết nối MySQL ${ver} (${cfg.host}:${cfg.port}/${cfg.database})`,
+      detail: `Đã kết nối MySQL ${ver} (${cfg.host}:${cfg.port}/${cfg.database}${cfg.ssl ? " · SSL" : ""})`,
     };
     lastProbe = { at: now, status };
     return status;
@@ -157,7 +157,7 @@ export async function probeMySql(force = false): Promise<DbStatus> {
       port: cfg.port,
       database: cfg.database,
       mode: "JSON_FALLBACK",
-      detail: `MySQL chưa kết nối (${cfg.host}:${cfg.port}) — đang chạy JSON Sync Fallback. [${msg.slice(0, 80)}]`,
+      detail: `MySQL chưa kết nối (${cfg.host}:${cfg.port}/${cfg.database}) — JSON Fallback. [${msg.slice(0, 80)}]`,
     };
     lastProbe = { at: now, status };
     return status;
@@ -181,7 +181,7 @@ export async function probeCrmMySql(force = false): Promise<DbStatus> {
       port: cfg.port,
       database: cfg.database,
       mode: "MYSQL_LIVE",
-      detail: `Kết nối LIVE MySQL ${ver} (${cfg.host}:${cfg.port}/${cfg.database} · dùng chung CRM)`,
+      detail: `Kết nối LIVE MySQL ${ver} (${cfg.host}:${cfg.port}/${cfg.database}${cfg.ssl ? " · SSL" : ""} · NextAI Unified DB)`,
     };
     lastCrmProbe = { at: now, status };
     return status;
@@ -194,7 +194,7 @@ export async function probeCrmMySql(force = false): Promise<DbStatus> {
       port: cfg.port,
       database: cfg.database,
       mode: "JSON_FALLBACK",
-      detail: `Chưa kết nối được MySQL CRM (${cfg.host}:${cfg.port}/${cfg.database}): ${msg.slice(0, 100)}`,
+      detail: `Chưa kết nối được MySQL (${cfg.host}:${cfg.port}/${cfg.database}): ${msg.slice(0, 100)}`,
     };
     lastCrmProbe = { at: now, status };
     return status;
@@ -210,8 +210,9 @@ export async function initMySqlSchema(): Promise<{ ok: boolean; detail: string }
     port: cfg.port,
     user: cfg.user,
     password: cfg.password,
+    ssl: buildSslOption(cfg.ssl),
     multipleStatements: true,
-    connectTimeout: 4000,
+    connectTimeout: 5000,
   });
   try {
     await conn.query(sql);

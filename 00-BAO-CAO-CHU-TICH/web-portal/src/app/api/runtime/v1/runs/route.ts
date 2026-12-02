@@ -6,25 +6,45 @@ import {
   handleRuntimeApiError,
   parseJsonBody,
 } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeDepartmentAccess } from "@/lib/runtime/policy";
 import { toLegacyCompatibleRunView } from "@/lib/runtime/state-machine";
 
 export const dynamic = "force-dynamic";
 
+const COORDINATOR_DAEMON_URL = process.env.NEXTAI_COORDINATOR_URL || "http://127.0.0.1:4790";
+
+async function pokeCoordinatorDaemon(): Promise<boolean> {
+  try {
+    const res = await fetch(`${COORDINATOR_DAEMON_URL}/dispatch-once`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(1200),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const coordinator = getRuntimeCoordinator();
     const sp = req.nextUrl.searchParams;
+    const requestedDept = sp.get("department_id") || undefined;
+    if (requestedDept) {
+      authorizeDepartmentAccess(principal, requestedDept, "list_runs");
+    }
     const runs = coordinator.store.listRuns({
       task_id: sp.get("task_id") || undefined,
       state: sp.get("state") || undefined,
-      department_id: sp.get("department_id") || undefined,
+      department_id: requestedDept,
+      allowed_departments: principal.allowed_departments,
       parent_run_id: sp.get("parent_run_id") || undefined,
       limit: sp.get("limit") ? Number(sp.get("limit")) : 50,
     });
-    const metrics = coordinator.store.getDashboardMetrics();
+    const metrics = coordinator.store.getDashboardMetrics(principal.allowed_departments);
     return NextResponse.json(
       {
         ok: true,
@@ -74,12 +94,17 @@ export async function POST(req: NextRequest) {
       idempotency_key: idempotencyKey,
     });
 
-    // Optional async dispatch trigger (non-blocking 202 semantics; set dispatch=false to keep QUEUED)
+    // F-05: API commits durable receipt (202) and wakes standalone Coordinator Daemon (:4790);
+    // only falls back to in-process dispatch if daemon is offline or wait_dispatch=true is explicitly requested.
     if (!created.replayed && body.dispatch !== false) {
       if (body.wait_dispatch === true) {
         await coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token);
       } else {
-        void coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token).catch(() => {});
+        void pokeCoordinatorDaemon().then((poked) => {
+          if (!poked) {
+            return coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token).catch(() => {});
+          }
+        });
       }
     }
 

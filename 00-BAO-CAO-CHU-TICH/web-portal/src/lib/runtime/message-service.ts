@@ -17,6 +17,7 @@ import {
 import type { RuntimeCoordinator } from "./coordinator";
 import {
   assertNotEmergencyStopped,
+  authorizeRunAccess,
   computeCanonicalRequestHash,
   RUNTIME_LIMITS,
   sha256Hex,
@@ -87,9 +88,13 @@ export async function sendRuntimeMessage(
         `Idempotency-Key '${input.idempotency_key}' đã dùng cho payload tin nhắn khác.`
       );
     }
+    const tgtRun = store.getRun(targetRunId);
+    if (!tgtRun) {
+      throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy target run '${targetRunId}'.`);
+    }
+    authorizeRunAccess(principal, tgtRun, `MESSAGE_${input.mode.toUpperCase()}_REPLAY`);
     const msgs = store.listMessagesForRun(targetRunId);
     const existingMsg = msgs.find((m) => m.command_id === existingCmd.id) || msgs[msgs.length - 1];
-    const tgtRun = store.getRun(targetRunId)!;
     const succRun = existingCmd.successor_run_id ? store.getRun(existingCmd.successor_run_id) : null;
     return {
       command: existingCmd,
@@ -107,16 +112,17 @@ export async function sendRuntimeMessage(
   if (!targetRun) {
     throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy target run '${targetRunId}'.`);
   }
+  authorizeRunAccess(principal, targetRun, `MESSAGE_${input.mode.toUpperCase()}`);
 
-  // Cross-department messaging requires explicit handoff_id (AC-16)
+  // Cross-department messaging requires a VERIFIED active handoff/contract record (AC-16 & F-08!)
   if (input.source_run_id) {
     const srcRun = store.getRun(input.source_run_id);
-    if (srcRun && srcRun.department_id && targetRun.department_id && srcRun.department_id !== targetRun.department_id && !input.handoff_id) {
-      throw new RuntimeApiError(
-        403,
-        "POLICY_BLOCKED",
-        `Nhắn tin chéo phòng (${srcRun.department_id} -> ${targetRun.department_id}) bắt buộc phải có handoff_id.`
-      );
+    if (srcRun && srcRun.department_id && targetRun.department_id && srcRun.department_id !== targetRun.department_id) {
+      coordinator.assertValidCrossDepartmentHandoff({
+        handoffId: input.handoff_id || "",
+        fromDepartment: srcRun.department_id,
+        toDepartment: targetRun.department_id,
+      });
     }
   }
 

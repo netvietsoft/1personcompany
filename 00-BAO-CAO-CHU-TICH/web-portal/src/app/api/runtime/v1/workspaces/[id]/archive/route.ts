@@ -16,13 +16,15 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   try {
     const { id } = await context.params;
     const body = await parseJsonBody<Record<string, any>>(req);
-    authenticateRuntimeRequest(req.headers, "runtime:run", { isMutation: true });
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:run", { isMutation: true });
     const expectedVersion = getExpectedVersion(req, body);
     const coordinator = getRuntimeCoordinator();
 
     const workspace = archiveWorkspaceSafely(coordinator.store, id, {
       expected_version: expectedVersion,
       remove_worktree_dir: body.remove_worktree_dir !== false,
+      force_discard_dirty: body.force_discard_dirty === true,
+      principal,
     });
 
     return NextResponse.json(

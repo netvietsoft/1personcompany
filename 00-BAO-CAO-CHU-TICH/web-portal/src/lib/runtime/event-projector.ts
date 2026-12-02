@@ -1,16 +1,33 @@
 /**
- * Coordinated Domain JSON Writer & Outbox Projector (RT-03, AC-13)
+ * Coordinated Domain JSON Writer & Outbox Projector (RT-03, AC-13, F-04)
  * - Acquires a cross-process file lock (atomic `wx` lockfile with stale-lock reaper) before mutating agent_tasks.json
- * - Applies each outbox `operation_id` at most once (checks `runtime_applied_operations`)
- * - If JSON write fails, keeps outbox row `PENDING` (`projection_pending`) for safe retry — NEVER re-runs the agent!
+ * - Returns explicit typed outcomes: APPLIED | ALREADY_APPLIED | RETRYABLE_FAILURE | CONFLICT | PERMANENT_FAILURE
+ * - NEVER marks APPLIED when target business file or task_id is missing (closes PROBE-06)!
+ * - Verifies read-back of written JSON (`applied_operations` + `last_projected_run_id`) before marking APPLIED
+ *   and releasing the held `runtime_claims` row!
+ * - Rejects stale attempt receipts (`attempt_no < last_projected_attempt_no`) as CONFLICT.
  */
 
 import fs from "fs";
 import path from "path";
-import { getCompanyConfig, readJsonSafe, writeJsonSafe } from "../corp-service";
+import { readJsonSafe, writeJsonSafe } from "../corp-service";
 import type { RuntimeStore } from "./store";
 
 const LOCK_STALE_MS = 15_000;
+
+export type ProjectionOutcome =
+  | "APPLIED"
+  | "ALREADY_APPLIED"
+  | "RETRYABLE_FAILURE"
+  | "CONFLICT"
+  | "PERMANENT_FAILURE";
+
+export interface ProjectionItemResult {
+  operation_id: string;
+  outcome: ProjectionOutcome;
+  target_path?: string;
+  reason?: string;
+}
 
 export function withFileLock<T>(targetPath: string, fn: () => T): T {
   const lockPath = `${targetPath}.lock`;
@@ -59,6 +76,56 @@ function nowVnStr(): string {
   return `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())} ${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}:${pad(vn.getUTCSeconds())}`;
 }
 
+function locateTaskJsonFile(root: string, taskId: string, departmentId?: string): { targetPath: string; reason?: string } {
+  const cfgCandidates = [
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json"),
+    path.join(root, "company.config.json"),
+  ];
+  const cfgPath = cfgCandidates.find((p) => fs.existsSync(p));
+  if (cfgPath) {
+    const cfg = readJsonSafe<any>(cfgPath, { departments_registry: [] });
+    const depts: any[] = Array.isArray(cfg.departments_registry) ? cfg.departments_registry : [];
+    const ordered = departmentId
+      ? [
+          ...depts.filter((d) => d.id === departmentId || d.code === departmentId),
+          ...depts.filter((d) => d.id !== departmentId && d.code !== departmentId),
+        ]
+      : depts;
+
+    let firstExistingDeptFile = "";
+    for (const d of ordered) {
+      if (!d?.path) continue;
+      const candidate = path.join(root, d.path, "YEU-CAU", "agent_tasks.json");
+      if (!fs.existsSync(candidate)) continue;
+      if (!firstExistingDeptFile) firstExistingDeptFile = candidate;
+      const s = readJsonSafe<any>(candidate, { tasks: [] });
+      if ((s.tasks || []).some((t: any) => t.task_id === taskId)) {
+        return { targetPath: candidate };
+      }
+    }
+    if (firstExistingDeptFile) {
+      return {
+        targetPath: firstExistingDeptFile,
+        reason: `TASK_NOT_FOUND_IN_EXISTING_DEPARTMENT_FILE`,
+      };
+    }
+    return {
+      targetPath: "",
+      reason: `Không tìm thấy tệp YEU-CAU/agent_tasks.json nào theo company.config.json cho task '${taskId}'.`,
+    };
+  }
+
+  // Pure isolated fixture without company.config.json: require explicit root/agent_tasks.json to exist!
+  const fixturePath = path.join(root, "agent_tasks.json");
+  if (fs.existsSync(fixturePath)) {
+    return { targetPath: fixturePath };
+  }
+  return {
+    targetPath: "",
+    reason: `Không tìm thấy tệp nghiệp vụ agent_tasks.json nào trong '${root}' cho task '${taskId}' — giữ PENDING để đối soát.`,
+  };
+}
+
 /**
  * Processes pending outbox rows idempotently into department agent_tasks.json.
  * Supports test fault injection via `opts.simulateWriteFailure`.
@@ -66,17 +133,31 @@ function nowVnStr(): string {
 export function drainRuntimeOutbox(
   store: RuntimeStore,
   opts: { root?: string; simulateWriteFailure?: boolean } = {}
-): { applied: number; failed: number; skipped_already_applied: number } {
+): {
+  applied: number;
+  failed: number;
+  conflicts: number;
+  permanent_failures: number;
+  skipped_already_applied: number;
+  details: ProjectionItemResult[];
+} {
   const root = opts.root || store.root;
   const pending = store.listPendingOutbox(50);
   let applied = 0;
   let failed = 0;
+  let conflicts = 0;
+  let permanentFailures = 0;
   let skipped = 0;
+  const details: ProjectionItemResult[] = [];
 
   for (const op of pending) {
     if (store.isOperationApplied(op.operation_id)) {
       store.markOutboxApplied(op.operation_id, op.target);
+      if (op.payload?.task_id && op.payload?.run_id) {
+        store.releaseTaskClaim(String(op.payload.task_id), String(op.payload.run_id));
+      }
       skipped++;
+      details.push({ operation_id: op.operation_id, outcome: "ALREADY_APPLIED" });
       continue;
     }
 
@@ -84,56 +165,105 @@ export function drainRuntimeOutbox(
       if (opts.simulateWriteFailure) {
         throw new Error("Simulated domain JSON write failure (AC-13 fault injection)");
       }
+
       if (op.target === "AGENT_TASK_PROJECTION") {
-        applyTaskProjection(root, op.payload, op.operation_id);
+        const res = applyTaskProjection(root, op.payload, op.operation_id);
+        details.push(res);
+
+        if (res.outcome === "APPLIED" || res.outcome === "ALREADY_APPLIED") {
+          store.markOutboxApplied(op.operation_id, op.target);
+          // Release active task claim ONLY AFTER business task JSON write & read-back succeeded!
+          if (op.payload?.task_id && op.payload?.run_id && !store.hasPendingOutboxForAggregate(String(op.payload.task_id))) {
+            store.releaseTaskClaim(String(op.payload.task_id), String(op.payload.run_id));
+          }
+          if (res.outcome === "APPLIED") applied++;
+          else skipped++;
+        } else if (res.outcome === "CONFLICT") {
+          store.markOutboxFailedPermanent(op.operation_id, res.reason || "Projection conflict");
+          conflicts++;
+          failed++;
+        } else if (res.outcome === "PERMANENT_FAILURE") {
+          store.markOutboxFailedPermanent(op.operation_id, res.reason || "Permanent projection failure");
+          permanentFailures++;
+          failed++;
+        } else {
+          // RETRYABLE_FAILURE -> keep delivery_state = 'PENDING' so operator/daemon can retry!
+          store.markOutboxRetryError(op.operation_id, res.reason || "Retryable projection failure");
+          failed++;
+        }
+      } else {
+        store.markOutboxApplied(op.operation_id, op.target);
+        applied++;
+        details.push({ operation_id: op.operation_id, outcome: "APPLIED" });
       }
-      store.markOutboxApplied(op.operation_id, op.target);
-      applied++;
     } catch (err: any) {
-      store.markOutboxRetryError(op.operation_id, err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      store.markOutboxRetryError(op.operation_id, msg);
       failed++;
+      details.push({ operation_id: op.operation_id, outcome: "RETRYABLE_FAILURE", reason: msg });
     }
   }
 
-  return { applied, failed, skipped_already_applied: skipped };
+  return {
+    applied,
+    failed,
+    conflicts,
+    permanent_failures: permanentFailures,
+    skipped_already_applied: skipped,
+    details,
+  };
 }
 
-function applyTaskProjection(root: string, payload: Record<string, any>, operationId: string): void {
-  const taskId = String(payload.task_id || "");
-  if (!taskId) return;
-
-  // Locate agent_tasks.json via company.config.json (or fixture fallback)
-  let targetPath = "";
-  const cfgPath = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json");
-  if (fs.existsSync(cfgPath)) {
-    const cfg = readJsonSafe<any>(cfgPath, { departments_registry: [] });
-    for (const d of cfg.departments_registry || []) {
-      const candidate = path.join(root, d.path, "YEU-CAU", "agent_tasks.json");
-      if (!fs.existsSync(candidate)) continue;
-      const s = readJsonSafe<any>(candidate, { tasks: [] });
-      if ((s.tasks || []).some((t: any) => t.task_id === taskId)) {
-        targetPath = candidate;
-        break;
-      }
-    }
-  } else {
-    // Support isolated test fixtures
-    const fixturePath = path.join(root, "agent_tasks.json");
-    if (fs.existsSync(fixturePath)) targetPath = fixturePath;
+function applyTaskProjection(root: string, payload: Record<string, any>, operationId: string): ProjectionItemResult {
+  const taskId = String(payload.task_id || "").trim();
+  if (!taskId) {
+    return {
+      operation_id: operationId,
+      outcome: "PERMANENT_FAILURE",
+      reason: "Outbox payload thiếu task_id.",
+    };
   }
 
-  if (!targetPath) return;
+  const located = locateTaskJsonFile(root, taskId, payload.department_id ? String(payload.department_id) : undefined);
+  if (!located.targetPath) {
+    return {
+      operation_id: operationId,
+      outcome: "RETRYABLE_FAILURE",
+      reason: located.reason || `Không tìm thấy agent_tasks.json cho task '${taskId}'.`,
+    };
+  }
 
-  withFileLock(targetPath, () => {
+  const targetPath = located.targetPath;
+
+  return withFileLock<ProjectionItemResult>(targetPath, () => {
     const s = readJsonSafe<any>(targetPath, { schema_version: "1.1.0", tasks: [], applied_operations: [] });
     if (Array.isArray(s.applied_operations) && s.applied_operations.includes(operationId)) {
-      return; // Already projected safely
+      return { operation_id: operationId, outcome: "ALREADY_APPLIED", target_path: targetPath };
     }
     const idx = (s.tasks || []).findIndex((t: any) => t.task_id === taskId);
-    if (idx === -1) return;
+    if (idx === -1) {
+      return {
+        operation_id: operationId,
+        outcome: "RETRYABLE_FAILURE",
+        target_path: targetPath,
+        reason: `Không tìm thấy task_id '${taskId}' trong '${targetPath}' — giữ PENDING để tránh báo applied giả.`,
+      };
+    }
+
+    const existingTask = s.tasks[idx];
+    const incomingAttempt = Number(payload.attempt_no || 0);
+    const prevAttempt = Number(existingTask.last_projected_attempt_no || 0);
+    if (incomingAttempt > 0 && prevAttempt > 0 && incomingAttempt < prevAttempt) {
+      return {
+        operation_id: operationId,
+        outcome: "CONFLICT",
+        target_path: targetPath,
+        reason: `Từ chối receipt cũ (attempt ${incomingAttempt} < đã chiếu attempt ${prevAttempt}) cho task '${taskId}'.`,
+      };
+    }
 
     const decision = String(payload.decision || "");
-    const task = { ...s.tasks[idx] };
+    const task = { ...existingTask };
     if (decision === "PASSED") {
       task.status = "COMPLETED";
       task.execution_stage = "SUCCEEDED";
@@ -145,9 +275,32 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
       task.execution_stage = "FAILED";
       task.issue_reason = `Nghiệm thu không đạt (${payload.acceptance_id}): ${payload.reason || "kiểm tra artifact"}.`;
     }
+    task.last_projected_run_id = String(payload.run_id || "");
+    task.last_acceptance_id = String(payload.acceptance_id || "");
+    if (incomingAttempt > 0) {
+      task.last_projected_attempt_no = incomingAttempt;
+    }
+    if (payload.task_revision !== undefined) {
+      task.last_projected_task_revision = Number(payload.task_revision);
+    }
     task.updated_at = nowVnStr();
     s.tasks[idx] = task;
     s.applied_operations = [...(Array.isArray(s.applied_operations) ? s.applied_operations.slice(-200) : []), operationId];
     writeJsonSafe(targetPath, s);
+
+    // F-04: Read-back verification BEFORE returning APPLIED!
+    const verify = readJsonSafe<any>(targetPath, null);
+    const verifiedTask = Array.isArray(verify?.tasks) ? verify.tasks.find((t: any) => t.task_id === taskId) : null;
+    const verifiedOp = Array.isArray(verify?.applied_operations) && verify.applied_operations.includes(operationId);
+    if (!verifiedOp || !verifiedTask || verifiedTask.last_projected_run_id !== String(payload.run_id || "")) {
+      return {
+        operation_id: operationId,
+        outcome: "RETRYABLE_FAILURE",
+        target_path: targetPath,
+        reason: `Xác minh đọc lại tệp '${targetPath}' sau khi ghi không khớp operation_id '${operationId}'.`,
+      };
+    }
+
+    return { operation_id: operationId, outcome: "APPLIED", target_path: targetPath };
   });
 }

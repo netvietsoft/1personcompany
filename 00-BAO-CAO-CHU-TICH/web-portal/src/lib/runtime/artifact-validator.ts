@@ -15,9 +15,24 @@ import {
   type RuntimeRunRecord,
 } from "./contracts";
 import { drainRuntimeOutbox } from "./event-projector";
-import type { AuthenticatedPrincipal } from "./policy";
+import { authorizeRunAccess, type AuthenticatedPrincipal } from "./policy";
 import { getRuntimeStore, type RuntimeStore } from "./store";
 import { assertSafePathWithinRoot } from "./workspace-service";
+
+const SENSITIVE_SOURCE_BASENAME_RX =
+  /^(\.env(\..+)?|id_rsa|id_ed25519|runtime_client_tokens\.json|runtime_v2\.sqlite(-wal|-shm)?|.*\.(key|pem|p12|pfx|jks))$/i;
+const SENSITIVE_SOURCE_SEGMENT_RX = /(^|[\\/])(browser_sessions|secrets|credentials|\.git)([\\/]|$)/i;
+
+function assertNotSensitiveSourcePath(candidatePath: string): void {
+  const base = path.basename(candidatePath);
+  if (SENSITIVE_SOURCE_BASENAME_RX.test(base) || SENSITIVE_SOURCE_SEGMENT_RX.test(candidatePath)) {
+    throw new RuntimeApiError(
+      403,
+      "WORKSPACE_ESCAPE_BLOCKED",
+      `Chặn xuất tệp thuộc vùng nhạy cảm / bí mật: '${base}'.`
+    );
+  }
+}
 
 const ALLOWED_EXTENSIONS = new Set([
   ".md",
@@ -86,11 +101,15 @@ export interface ExportArtifactInput {
 export function exportAndValidateArtifact(
   store: RuntimeStore,
   runId: string,
-  input: ExportArtifactInput
+  input: ExportArtifactInput,
+  principal?: AuthenticatedPrincipal
 ): { artifact: RuntimeArtifactRecord; run: RuntimeRunRecord } {
   const run = store.getRun(runId);
   if (!run) {
     throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${runId}'.`);
+  }
+  if (principal) {
+    authorizeRunAccess(principal, run, "export_artifact");
   }
 
   const outRoot = path.join(store.root, "BUSINESS DATA", "OUT");
@@ -128,14 +147,29 @@ export function exportAndValidateArtifact(
     fs.mkdirSync(path.dirname(canonicalTarget), { recursive: true });
     fs.writeFileSync(canonicalTarget, input.content);
   } else if (input.source_file_path) {
-    const ws = run.workspace_id ? store.getWorkspace(run.workspace_id) : null;
-    const allowedSrcRoot = ws ? ws.canonical_path : store.root;
+    // F-03 / PROBE-05: NEVER fall back to store.root when run has no isolated workspace!
+    if (!run.workspace_id) {
+      throw new RuntimeApiError(
+        403,
+        "WORKSPACE_ESCAPE_BLOCKED",
+        `Run '${runId}' không có workspace cô lập — chặn xuất file từ đường dẫn nguồn '${input.source_file_path}'.`
+      );
+    }
+    const ws = store.getWorkspace(run.workspace_id);
+    if (!ws || ws.lifecycle !== "ACTIVE") {
+      throw new RuntimeApiError(
+        403,
+        "WORKSPACE_ESCAPE_BLOCKED",
+        `Workspace '${run.workspace_id}' không tồn tại hoặc không còn ACTIVE để đọc tệp nguồn.`
+      );
+    }
     const safeSrc = assertSafePathWithinRoot({
-      allowedRoot: allowedSrcRoot,
+      allowedRoot: ws.canonical_path,
       candidatePath: input.source_file_path,
       groupRoot: store.root,
       forWrite: false,
     });
+    assertNotSensitiveSourcePath(safeSrc);
     if (!fs.existsSync(safeSrc)) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy file nguồn '${input.source_file_path}'.`);
     }
@@ -197,15 +231,15 @@ export interface SubmitAcceptanceInput {
   criteria_version?: number;
   expected_run_version?: number;
   successor_run_id?: string | null;
-  require_artifacts?: boolean;
-  allow_self_approval?: boolean;
 }
 
 /**
- * AC-10 & AC-13:
- * - Only SUCCEEDED runs can receive PASSED acceptance.
- * - Verifies exported artifact hashes exist on disk and match recorded SHA-256.
- * - Blocks self-approval (run.employee_id approving their own run) unless explicitly authorized.
+ * AC-10, AC-13 & F-01/F-02 Hardening:
+ * - Enforces principal scope (`runtime:accept`) and department ownership (`authorizeRunAccess`) — PROBE-03.
+ * - Server owns ALL acceptance guardrails: caller flags cannot weaken independent-reviewer or artifact requirements — PROBE-01.
+ * - Recomputes live SHA-256 of EVERY recorded artifact from disk; missing/tampered file rejects 409 VERSION_CONFLICT — PROBE-01.
+ * - Rejects PASSED whenever ANY required or evidence check has `passed !== true` — PROBE-01 & PROBE-02.
+ * - Rejects mismatched `criteria_version` vs run's locked policy snapshot.
  * - Commits immutable runtime_acceptance + outbox row atomically and drains outbox to update agent_tasks.json idempotently.
  */
 export function submitAcceptanceDecision(
@@ -224,6 +258,22 @@ export function submitAcceptanceDecision(
     throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${runId}'.`);
   }
 
+  // F-01 / PROBE-03: Resource-level department authorization & scope verification!
+  if (!principal.scopes.has("runtime:accept")) {
+    throw new RuntimeApiError(403, "SCOPE_DENIED", "Principal không có scope 'runtime:accept'.");
+  }
+  authorizeRunAccess(principal, run, "submit_acceptance");
+
+  // F-02: Enforce locked criteria_version from server policy_snapshot
+  const lockedCriteriaVersion = Number(run.policy_snapshot?.criteria_version || 1);
+  if (input.criteria_version !== undefined && Number(input.criteria_version) !== lockedCriteriaVersion) {
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      `criteria_version (${input.criteria_version}) không khớp phiên bản tiêu chí đã khóa (${lockedCriteriaVersion}) của run '${runId}'.`
+    );
+  }
+
   if (input.decision === "PASSED" && run.run_state !== "SUCCEEDED") {
     throw new RuntimeApiError(
       409,
@@ -232,7 +282,8 @@ export function submitAcceptanceDecision(
     );
   }
 
-  if (!input.allow_self_approval && run.employee_id && principal.actor_id === run.employee_id) {
+  // F-02 / PROBE-01: Unconditionally enforce independent reviewer — caller CANNOT pass allow_self_approval!
+  if (run.employee_id && principal.actor_id === run.employee_id) {
     throw new RuntimeApiError(
       403,
       "POLICY_BLOCKED",
@@ -240,47 +291,93 @@ export function submitAcceptanceDecision(
     );
   }
 
+  // Re-verify live SHA-256 on disk for ALL active recorded artifacts (non-superseded by epoch rewind)
   const artifacts = store.listArtifactsForRun(runId);
-  const validArtifacts = artifacts.filter((a) => a.validation_result?.valid);
+  const activeArtifacts = artifacts.filter((a) => !(a.validation_result as any)?.superseded_by_epoch);
+  const validArtifacts = activeArtifacts.filter((a) => a.validation_result?.valid);
   const verifiedHashes: string[] = [];
 
   for (const art of validArtifacts) {
-    const abs = path.join(store.root, art.output_relative_path);
-    if (fs.existsSync(abs)) {
-      const actualHash = crypto.createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
-      if (actualHash !== art.sha256) {
+    const abs = path.resolve(store.root, art.output_relative_path);
+    if (!fs.existsSync(abs)) {
+      if (input.decision === "PASSED") {
         throw new RuntimeApiError(
           409,
           "VERSION_CONFLICT",
-          `Hash artifact '${art.output_relative_path}' trên ổ đĩa đã thay đổi sau khi xuất (${actualHash.slice(0, 12)} != ${art.sha256.slice(0, 12)}).`
+          `Artifact '${art.output_relative_path}' không còn tồn tại trên ổ đĩa — không thể nghiệm thu PASSED.`
         );
       }
-      verifiedHashes.push(actualHash);
+      continue;
     }
+    const actualHash = crypto.createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
+    if (actualHash !== art.sha256) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Hash artifact '${art.output_relative_path}' trên ổ đĩa đã thay đổi sau khi xuất (${actualHash.slice(0, 12)} != ${art.sha256.slice(0, 12)}).`
+      );
+    }
+    verifiedHashes.push(actualHash);
   }
 
-  if (input.decision === "PASSED" && input.require_artifacts !== false && verifiedHashes.length === 0) {
+  // F-02 / PROBE-01: Server-owned artifact requirement (caller CANNOT pass require_artifacts: false!)
+  const serverArtifactPolicy = String(run.policy_snapshot?.artifact_policy || "REQUIRED");
+  if (input.decision === "PASSED" && serverArtifactPolicy !== "NO_ARTIFACT_REQUIRED" && verifiedHashes.length === 0) {
     throw new RuntimeApiError(
       422,
       "POLICY_BLOCKED",
-      `Run '${runId}' chưa có artifact hợp lệ nào được xác thực hash để nghiệm thu PASSED.`
+      `Run '${runId}' chưa có artifact hợp lệ nào được xác thực hash trên ổ đĩa để nghiệm thu PASSED.`
     );
   }
 
-  const hashes = input.artifact_hashes?.length ? input.artifact_hashes : verifiedHashes;
-  const checks = input.checks?.length
-    ? input.checks
-    : [
-        { name: "run_state_succeeded", passed: run.run_state === "SUCCEEDED" },
-        { name: "artifacts_verified", passed: verifiedHashes.length > 0, detail: `${verifiedHashes.length} artifact(s)` },
-        { name: "independent_reviewer", passed: principal.actor_id !== run.employee_id },
-      ];
+  // F-02 / PROBE-01: Never blindly accept caller-supplied artifact_hashes!
+  if (input.decision === "PASSED" && Array.isArray(input.artifact_hashes) && input.artifact_hashes.length > 0) {
+    const verifiedSet = new Set(verifiedHashes);
+    const unverified = input.artifact_hashes.filter((h) => !verifiedSet.has(h));
+    if (unverified.length > 0) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Caller gửi artifact_hashes chưa được server xác thực từ ổ đĩa (${unverified[0]}).`
+      );
+    }
+  }
+
+  // F-02 / PROBE-01 & PROBE-02: Build server mandatory checks + merge caller evidence checks; block PASSED if ANY check failed!
+  const serverChecks: Array<{ name: string; passed: boolean; detail?: string }> = [
+    { name: "run_state_succeeded", passed: run.run_state === "SUCCEEDED" },
+    {
+      name: "artifacts_verified",
+      passed: serverArtifactPolicy === "NO_ARTIFACT_REQUIRED" || verifiedHashes.length > 0,
+      detail: `${verifiedHashes.length} artifact(s) verified on disk`,
+    },
+    { name: "independent_reviewer", passed: principal.actor_id !== run.employee_id },
+  ];
+  const callerChecks = Array.isArray(input.checks)
+    ? input.checks.map((c) => ({
+        name: String(c?.name || "unnamed_check"),
+        passed: c?.passed === true,
+        ...(c?.detail !== undefined ? { detail: String(c.detail) } : {}),
+      }))
+    : [];
+  const mergedChecks = [...serverChecks, ...callerChecks];
+
+  if (input.decision === "PASSED") {
+    const failedChecks = mergedChecks.filter((c) => c.passed !== true);
+    if (failedChecks.length > 0) {
+      throw new RuntimeApiError(
+        422,
+        "POLICY_BLOCKED",
+        `Không thể nghiệm thu PASSED khi tiêu chí kiểm tra không đạt: ${failedChecks.map((c) => c.name).join(", ")}.`
+      );
+    }
+  }
 
   const result = store.recordAcceptance({
     run_id: runId,
-    criteria_version: input.criteria_version || Number(run.policy_snapshot?.criteria_version || 1),
-    artifact_hashes: hashes,
-    checks,
+    criteria_version: lockedCriteriaVersion,
+    artifact_hashes: verifiedHashes,
+    checks: mergedChecks,
     decision: input.decision,
     reason: (input.reason || "").trim() || (input.decision === "PASSED" ? "Đạt tiêu chí nghiệm thu." : "Không đạt / Đã bị thay thế."),
     successor_run_id: input.successor_run_id ?? null,

@@ -2,20 +2,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeCommandAccess } from "@/lib/runtime/policy";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const { id } = await context.params;
     const coordinator = getRuntimeCoordinator();
     const cmd = coordinator.store.getCommand(id);
     if (!cmd) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy command '${id}'.`);
     }
+    const linkedRun = cmd.run_id ? coordinator.store.getRun(cmd.run_id) : null;
+    authorizeCommandAccess(principal, cmd, linkedRun);
     return NextResponse.json(
       {
         ok: true,

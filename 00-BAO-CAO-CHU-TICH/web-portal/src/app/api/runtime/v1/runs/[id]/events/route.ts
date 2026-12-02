@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeRunAccess, isPrincipalTokenValid } from "@/lib/runtime/policy";
 
 export const dynamic = "force-dynamic";
 
@@ -15,21 +15,23 @@ function formatSseFrame(opts: { id?: number | string; event?: string; data: unkn
 }
 
 /**
- * Spec Section 8.2 + AC-09:
+ * Spec Section 8.2 + AC-09 + F-01/F-10:
  * - Standard SSE text/event-stream with Last-Event-ID / ?after_seq= replay
+ * - Enforces department resource ownership (`authorizeRunAccess`) AND token revocation/expiry disconnect mid-stream
+ * - Paginates catch-up cleanly across >500 events so zero events are dropped on reconnect!
  * - Emits `reset_required` if requested cursor exceeds current max seq or an epoch replacement occurred
- * - Supports `?snapshot_once=1` for deterministic non-hanging probes while streaming live by default
  */
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const { id } = await context.params;
     const coordinator = getRuntimeCoordinator();
     const run = coordinator.store.getRun(id);
     if (!run) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${id}'.`);
     }
+    authorizeRunAccess(principal, run, "stream_events");
 
     const lastEventHeader = req.headers.get("last-event-id");
     const afterSeqParam = req.nextUrl.searchParams.get("after_seq");
@@ -74,17 +76,22 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
           cursorSeq = 0;
         }
 
-        // Replay missed events in strictly increasing event_seq order
-        const initialEvents = coordinator.store.listEventsAfter(id, cursorSeq, 500);
-        for (const ev of initialEvents) {
-          safeEnqueue(
-            formatSseFrame({
-              id: ev.event_seq,
-              event: ev.event_type === "TIMELINE_EPOCH_REPLACED" ? "reset_required" : "runtime_event",
-              data: ev,
-            })
-          );
-          cursorSeq = Math.max(cursorSeq, ev.event_seq);
+        // F-10: Paginated catch-up so histories >500 events replay completely without truncation!
+        const pageSize = 250;
+        for (let pages = 0; pages < 40; pages++) {
+          const batch = coordinator.store.listEventsAfter(id, cursorSeq, pageSize);
+          if (batch.length === 0) break;
+          for (const ev of batch) {
+            safeEnqueue(
+              formatSseFrame({
+                id: ev.event_seq,
+                event: ev.event_type === "TIMELINE_EPOCH_REPLACED" ? "reset_required" : "runtime_event",
+                data: ev,
+              })
+            );
+            cursorSeq = Math.max(cursorSeq, ev.event_seq);
+          }
+          if (batch.length < pageSize) break;
         }
 
         safeEnqueue(
@@ -115,6 +122,19 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
             return;
           }
           ticks++;
+          // F-01: Re-check scoped token revocation / expiry on long-lived SSE connections!
+          if (!isPrincipalTokenValid(principal, coordinator.store.root)) {
+            safeEnqueue(
+              formatSseFrame({
+                event: "auth_revoked",
+                data: { run_id: id, reason: "Token đã hết hạn hoặc bị thu hồi." },
+              })
+            );
+            clearInterval(interval);
+            closed = true;
+            controller.close();
+            return;
+          }
           const latest = coordinator.store.getRun(id);
           if (!latest) {
             clearInterval(interval);

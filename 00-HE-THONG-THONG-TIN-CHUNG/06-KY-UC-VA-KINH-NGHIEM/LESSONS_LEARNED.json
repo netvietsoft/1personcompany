@@ -2,6 +2,39 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-025",
+      "timestamp": "2026-12-02 13:45:14",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "TASK-CRM-CLONE-AND-AUDIT-V2-FIX-02122026",
+      "lesson": "Moi rao chan nghiem thu, phan quyen tai nguyen phong ban, gioi han concurrency va projection outbox bat buoc phai do server/store kiem soat fail-closed va xac minh doc lai tu dia; khong bao gio tin co truyen tu caller, khong dung magic prefix FIXTURE- trong duong production va khong de capability cao hon phuong thuc adapter thuc su da cai dat.",
+      "related_error": "Da khac phuc 8/8 loi kiem soat PROBE-01..PROBE-08 va F-01..F-11 tu bao cao Audit Ban Giam sat (ERR-019) cung su co mat khau root rong khi clone MySQL local.",
+      "distilled_error_id": "ERR-020"
+    },
+    {
+      "lesson_id": "LSN-024",
+      "timestamp": "2026-12-02 12:41:16",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-ADHOC-RUNTIME-AUDIT-LINK-20261202",
+      "lesson": "Kiểm tra quyền truy cập và nội dung tài liệu sau khi tạo link bàn giao cho dev.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-023",
+      "timestamp": "2026-12-02 12:34:54",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-ADHOC-RUNTIME-V2-ORCA-AUDIT-20261202",
+      "lesson": "Map từng acceptance criterion tới assertion ở đúng route/service/worker và kiểm tra side effect trên tài liệu nghiệp vụ thật của fixture. Pass helper/mock không suy ra pass end-to-end. Dùng canary giả để chứng minh ranh giới file và pin source đối thủ theo commit; tách feature presence khỏi kiểm chứng runtime.",
+      "related_error": "8 lỗi guard được tái hiện trong fixture: self-accept/missing artifact; failed check vẫn PASSED; acceptance xuyên phòng; GET list xuyên phòng; export nguồn ngoài run; outbox applied thiếu taskfile; idempotency bỏ model/permission; concurrency max2 có3RUNNING. Static findings bổ sung về worker/adapter/lease/HR/timeline. Node SQLite ExperimentalWarning. Lượt harness đầu bị transition NOT_READY->PASSED do setup; đã sửa fixture về PENDING rồi chạy thành công để tái hiện lỗi. Dọn build temp bị exec policy từ chối blocked by policy; không vượt chặn, giữ thư mục temp đã ghi trong report.",
+      "distilled_error_id": "ERR-019"
+    },
+    {
       "lesson_id": "LSN-022",
       "timestamp": "2026-12-02 12:26:32",
       "department_id": "orch-san-pham-cong-nghe",

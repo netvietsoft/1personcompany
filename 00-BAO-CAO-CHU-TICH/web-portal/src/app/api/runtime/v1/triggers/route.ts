@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError, parseJsonBody } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeDepartmentAccess } from "@/lib/runtime/policy";
 import { validateFilterSpec } from "@/lib/runtime/trigger-service";
 
 export const dynamic = "force-dynamic";
@@ -10,11 +10,19 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const coordinator = getRuntimeCoordinator();
-    const rules = coordinator.store.listTriggerRules();
-    const triggerRuns = coordinator.store.listTriggerRuns(30);
-    const integrationEvents = coordinator.store.listIntegrationEvents(30);
+    let rules = coordinator.store.listTriggerRules();
+    let triggerRuns = coordinator.store.listTriggerRuns(30);
+    const integrationEvents =
+      principal.allowed_departments === "*" ? coordinator.store.listIntegrationEvents(30) : [];
+
+    if (principal.allowed_departments !== "*") {
+      const allowed = new Set(principal.allowed_departments);
+      rules = rules.filter((r) => allowed.has(r.allowed_scope));
+      const allowedRuleIds = new Set(rules.map((r) => r.rule_id));
+      triggerRuns = triggerRuns.filter((tr) => allowedRuleIds.has(tr.rule_id));
+    }
 
     return NextResponse.json(
       {
@@ -35,7 +43,7 @@ export async function POST(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
     const body = await parseJsonBody<Record<string, any>>(req);
-    authenticateRuntimeRequest(req.headers, "triggers:manage", { isMutation: true });
+    const principal = authenticateRuntimeRequest(req.headers, "triggers:manage", { isMutation: true });
 
     if (!body.name || !body.connector_id || !body.task_template_id || !body.allowed_scope) {
       throw new RuntimeApiError(
@@ -44,6 +52,7 @@ export async function POST(req: NextRequest) {
         "Thiếu trường bắt buộc: name, connector_id, task_template_id, allowed_scope."
       );
     }
+    authorizeDepartmentAccess(principal, String(body.allowed_scope).trim(), "create_trigger_rule");
 
     const filterSpec = Array.isArray(body.filter_spec) ? body.filter_spec : [];
     validateFilterSpec(filterSpec);

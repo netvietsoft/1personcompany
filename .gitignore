@@ -57,6 +57,7 @@ frames/
 .tmp-runtime-test/
 .nextai-worktrees/
 *.tsbuildinfo
+00-BAO-CAO-CHU-TICH/web-portal/backups/
 runtime_v2.sqlite
 runtime_v2.sqlite-wal
 runtime_v2.sqlite-shm

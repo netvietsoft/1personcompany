@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS runtime_observations (
   observer_owner TEXT NOT NULL,
   source_epoch INTEGER NOT NULL DEFAULT 1,
   source_seq INTEGER NOT NULL DEFAULT 0,
+  last_cursor TEXT,
   projection_version INTEGER NOT NULL DEFAULT 1,
   history_complete INTEGER NOT NULL DEFAULT 1,
   last_observed_at TEXT NOT NULL
@@ -380,12 +381,25 @@ export class RuntimeStore {
 
   private migrate(): void {
     this.db.exec(SCHEMA_SQL);
-    const checksum = crypto.createHash("sha256").update(SCHEMA_SQL).digest("hex");
-    const row = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("001");
-    if (!row) {
+    const checksum001 = crypto.createHash("sha256").update(SCHEMA_SQL).digest("hex");
+    const row001 = this.db.prepare("SELECT version, checksum FROM schema_migrations WHERE version = ?").get("001");
+    if (!row001) {
       this.db
         .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
-        .run("001", "001_runtime_v2_core.sql", checksum, utcNowIso());
+        .run("001", "001_runtime_v2_core.sql", checksum001, utcNowIso());
+    }
+    // Incremental migration 002 (F-10 / F-11): add persistent last_cursor column on runtime_observations if absent
+    const obsCols = this.db.prepare("PRAGMA table_info(runtime_observations)").all();
+    const hasLastCursor = obsCols.some((c: any) => String(c.name) === "last_cursor");
+    if (!hasLastCursor) {
+      this.db.exec("ALTER TABLE runtime_observations ADD COLUMN last_cursor TEXT;");
+    }
+    const row002 = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("002");
+    if (!row002) {
+      const checksum002 = crypto.createHash("sha256").update("ALTER TABLE runtime_observations ADD COLUMN last_cursor TEXT;").digest("hex");
+      this.db
+        .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
+        .run("002", "002_runtime_observation_cursor.sql", checksum002, utcNowIso());
     }
   }
 
@@ -649,11 +663,18 @@ export class RuntimeStore {
     task_id?: string;
     state?: string;
     department_id?: string;
+    allowed_departments?: string[] | "*";
     parent_run_id?: string;
     limit?: number;
   } = {}): RuntimeRunRecord[] {
     const clauses: string[] = [];
     const params: any[] = [];
+    if (filters.allowed_departments && filters.allowed_departments !== "*") {
+      if (filters.allowed_departments.length === 0) return [];
+      const placeholders = filters.allowed_departments.map(() => "?").join(", ");
+      clauses.push(`department_id IN (${placeholders})`);
+      params.push(...filters.allowed_departments);
+    }
     if (filters.task_id) {
       clauses.push("task_id = ?");
       params.push(filters.task_id);
@@ -679,11 +700,93 @@ export class RuntimeStore {
     return rows.map((r) => this.mapRun(r));
   }
 
-  countActiveRuns(): number {
-    const row = this.db
-      .prepare("SELECT COUNT(*) AS cnt FROM runtime_runs WHERE run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED','RECONCILING')")
-      .get();
+  listQueuedRuns(limit = 20): RuntimeRunRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_runs WHERE run_state = 'QUEUED' ORDER BY created_at ASC, id ASC LIMIT ?")
+      .all(Math.min(100, Math.max(1, limit)));
+    return rows.map((r) => this.mapRun(r));
+  }
+
+  findLatestCommandForRun(runId: string, operation?: string): RuntimeCommandRecord | null {
+    const row = operation
+      ? this.db
+          .prepare("SELECT * FROM runtime_commands WHERE run_id = ? AND operation = ? ORDER BY created_at DESC LIMIT 1")
+          .get(runId, operation)
+      : this.db
+          .prepare("SELECT * FROM runtime_commands WHERE run_id = ? ORDER BY created_at DESC LIMIT 1")
+          .get(runId);
+    return row ? this.mapCommand(row) : null;
+  }
+
+  countActiveRuns(excludeRunId?: string): number {
+    const row = excludeRunId
+      ? this.db
+          .prepare(
+            "SELECT COUNT(*) AS cnt FROM runtime_runs WHERE id != ? AND run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED','RECONCILING')"
+          )
+          .get(excludeRunId)
+      : this.db
+          .prepare(
+            "SELECT COUNT(*) AS cnt FROM runtime_runs WHERE run_state IN ('STARTING','RUNNING','WAITING_PERMISSION','CANCEL_REQUESTED','RECONCILING')"
+          )
+          .get();
     return Number(row?.cnt || 0);
+  }
+
+  /**
+   * Atomically reserves a concurrency slot and transitions QUEUED -> STARTING inside BEGIN IMMEDIATE (F-07 / PROBE-08).
+   * Guarantees concurrent active runs NEVER exceed `max_concurrent`!
+   */
+  reserveDispatchSlot(params: {
+    run_id: string;
+    task_id: string;
+    owner_id: string;
+    fencing_token: number;
+    max_concurrent: number;
+    throw_on_capacity?: boolean;
+  }): { acquired: boolean; run: RuntimeRunRecord; active_count: number } {
+    return this.withTransaction(() => {
+      const cur = this.getRun(params.run_id);
+      if (!cur) {
+        throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${params.run_id}'.`);
+      }
+      this.assertFencingToken(params.task_id, params.fencing_token, {
+        ownerId: params.owner_id,
+        runId: cur.id,
+        checkExpiry: true,
+      });
+      const activeCount = this.countActiveRuns(cur.id);
+      if (activeCount >= params.max_concurrent) {
+        if (params.throw_on_capacity) {
+          throw new RuntimeApiError(
+            429,
+            "CAPACITY_LIMIT",
+            `Đã đạt trần concurrency tối đa (${activeCount}/${params.max_concurrent}) — giữ run '${cur.id}' ở QUEUED.`
+          );
+        }
+        this.appendEventInternal(
+          cur.id,
+          "DISPATCH_DEFERRED_CAPACITY",
+          `cap:${cur.id}:${activeCount}:${params.max_concurrent}`,
+          null,
+          { active_count: activeCount, max_concurrent: params.max_concurrent }
+        );
+        return { acquired: false, run: this.getRun(cur.id)!, active_count: activeCount };
+      }
+      const started = this.transitionRun(cur.id, {
+        run_state: "STARTING",
+        fencing_token: params.fencing_token,
+        owner_id: params.owner_id,
+        event_type: "RUN_STARTING",
+        event_payload: {
+          owner_id: params.owner_id,
+          fencing_token: params.fencing_token,
+          active_slot: activeCount + 1,
+          max_concurrent: params.max_concurrent,
+        },
+      });
+      return { acquired: true, run: started, active_count: activeCount + 1 };
+    });
   }
 
   /**
@@ -881,13 +984,38 @@ export class RuntimeStore {
     return res.changes === 1;
   }
 
-  assertFencingToken(taskId: string, expectedToken: number): void {
+  assertFencingToken(
+    taskId: string,
+    expectedToken: number,
+    opts: { ownerId?: string; runId?: string; checkExpiry?: boolean } = {}
+  ): void {
     const claim = this.getTaskClaim(taskId);
     if (!claim || claim.fencing_token !== expectedToken) {
       throw new RuntimeApiError(
         409,
         "VERSION_CONFLICT",
         `Fencing token cũ (${expectedToken}) bị từ chối cho task '${taskId}' (token hiện tại: ${claim?.fencing_token ?? "none"}).`
+      );
+    }
+    if (opts.ownerId && claim.owner_id !== opts.ownerId) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Owner '${opts.ownerId}' không còn giữ claim cho task '${taskId}' (owner hiện tại: '${claim.owner_id}').`
+      );
+    }
+    if (opts.runId && claim.run_id !== opts.runId) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Claim cho task '${taskId}' thuộc run '${claim.run_id}', không khớp run '${opts.runId}'.`
+      );
+    }
+    if (opts.checkExpiry && Date.parse(claim.lease_until) <= Date.now()) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Lease của task '${taskId}' đã hết hạn (${claim.lease_until}) — yêu cầu renew/takeover trước khi ghi.`
       );
     }
   }
@@ -922,8 +1050,14 @@ export class RuntimeStore {
     });
   }
 
-  /* -------- SESSION CLAIMS (Invariant 2: one active foreground turn per session) -------- */
-  acquireSessionClaim(sessionId: string, runId: string, ownerId: string, leaseMs = 30_000): boolean {
+  /* -------- SESSION CLAIMS (Invariant 2: one active foreground turn per session, F-07) -------- */
+  acquireSessionClaim(
+    sessionId: string,
+    runId: string,
+    ownerId: string,
+    leaseMs = 30_000,
+    opts: { reconciled?: boolean } = {}
+  ): boolean {
     return this.withTransaction(() => {
       const existing = this.db.prepare("SELECT * FROM runtime_session_claims WHERE session_id = ?").get(sessionId);
       const now = utcNowIso();
@@ -938,11 +1072,17 @@ export class RuntimeStore {
       }
       if (existing.run_id === runId) {
         this.db
-          .prepare("UPDATE runtime_session_claims SET lease_until = ?, updated_at = ? WHERE session_id = ?")
-          .run(leaseUntil, now, sessionId);
+          .prepare("UPDATE runtime_session_claims SET owner_id = ?, lease_until = ?, updated_at = ? WHERE session_id = ?")
+          .run(ownerId, leaseUntil, now, sessionId);
         return true;
       }
       if (Date.parse(existing.lease_until) <= Date.now()) {
+        // F-07: Expired lease does NOT prove backend stopped! Only reuse if previous run is terminal OR explicitly reconciled!
+        const prevRun = this.getRun(existing.run_id);
+        const prevTerminal = !prevRun || ["SUCCEEDED", "FAILED", "CANCELLED"].includes(prevRun.run_state);
+        if (!prevTerminal && !opts.reconciled) {
+          return false;
+        }
         this.db
           .prepare(
             "UPDATE runtime_session_claims SET run_id = ?, owner_id = ?, lease_until = ?, fencing_token = fencing_token + 1, updated_at = ? WHERE session_id = ?"
@@ -976,6 +1116,7 @@ export class RuntimeStore {
       error_message?: string;
       expected_version?: number;
       fencing_token?: number;
+      owner_id?: string;
       event_type?: string;
       event_payload?: Record<string, any>;
       source_event_key?: string | null;
@@ -992,7 +1133,10 @@ export class RuntimeStore {
         );
       }
       if (patch.fencing_token !== undefined) {
-        this.assertFencingToken(cur.task_id, patch.fencing_token);
+        this.assertFencingToken(cur.task_id, patch.fencing_token, {
+          ownerId: patch.owner_id,
+          runId: cur.id,
+        });
       }
 
       const nextState = patch.run_state ?? cur.run_state;
@@ -1168,12 +1312,37 @@ export class RuntimeStore {
     return rows.map((r) => this.mapEvent(r));
   }
 
+  getObservation(sessionId: string): {
+    session_id: string;
+    observer_owner: string;
+    source_epoch: number;
+    source_seq: number;
+    last_cursor: string | null;
+    projection_version: number;
+    history_complete: boolean;
+    last_observed_at: string;
+  } | null {
+    const r = this.db.prepare("SELECT * FROM runtime_observations WHERE session_id = ?").get(sessionId);
+    if (!r) return null;
+    return {
+      session_id: r.session_id,
+      observer_owner: r.observer_owner,
+      source_epoch: Number(r.source_epoch || 1),
+      source_seq: Number(r.source_seq || 0),
+      last_cursor: r.last_cursor ?? null,
+      projection_version: Number(r.projection_version || 1),
+      history_complete: Boolean(r.history_complete),
+      last_observed_at: r.last_observed_at,
+    };
+  }
+
   commitObservationEvents(params: {
     session_id: string;
     run_id: string;
     observer_owner: string;
     source_epoch: number;
     source_seq: number;
+    last_cursor?: string | null;
     history_complete: boolean;
     events: Array<{
       source_event_key: string;
@@ -1182,11 +1351,12 @@ export class RuntimeStore {
       payload: Record<string, any>;
       occurred_at: string;
     }>;
-  }): { inserted: number; epoch_replaced: boolean } {
+  }): { inserted: number; epoch_replaced: boolean; acceptance_invalidated: boolean } {
     return this.withTransaction(() => {
       const prev = this.db.prepare("SELECT * FROM runtime_observations WHERE session_id = ?").get(params.session_id);
       const now = utcNowIso();
       let epochReplaced = false;
+      let acceptanceInvalidated = false;
       let projVer = prev ? Number(prev.projection_version || 1) : 1;
 
       if (prev && params.source_epoch > Number(prev.source_epoch || 1)) {
@@ -1197,10 +1367,42 @@ export class RuntimeStore {
           new_epoch: params.source_epoch,
           projection_version: projVer,
         });
+
+        // F-10: Retire prior artifacts & invalidate prior PASSED acceptance from the replaced timeline epoch!
+        const priorArtifacts = this.listArtifactsForRun(params.run_id);
+        for (const art of priorArtifacts) {
+          const nextValidation = {
+            ...art.validation_result,
+            superseded_by_epoch: params.source_epoch,
+          };
+          this.db
+            .prepare("UPDATE runtime_artifacts SET validation_result = ? WHERE id = ?")
+            .run(JSON.stringify(nextValidation), art.id);
+        }
+        const curRun = this.getRun(params.run_id);
+        if (curRun && curRun.acceptance_state === "PASSED") {
+          acceptanceInvalidated = true;
+          this.db
+            .prepare("UPDATE runtime_runs SET acceptance_state = 'PENDING', version = version + 1, updated_at = ? WHERE id = ?")
+            .run(now, params.run_id);
+          this.appendEventInternal(
+            params.run_id,
+            "ACCEPTANCE_INVALIDATED_BY_EPOCH",
+            `acc-inv-epoch:${params.run_id}:${params.source_epoch}`,
+            null,
+            {
+              previous_epoch: prev.source_epoch,
+              new_epoch: params.source_epoch,
+              reason: "Timeline epoch đã bị thay thế — nghiệm thu cũ hết hiệu lực, cần xuất & nghiệm thu lại.",
+            }
+          );
+        }
       }
 
       let inserted = 0;
+      let latestCursor = params.last_cursor ?? prev?.last_cursor ?? null;
       for (const ev of params.events) {
+        if (ev.source_cursor) latestCursor = ev.source_cursor;
         const dup = this.db
           .prepare("SELECT 1 FROM runtime_events WHERE run_id = ? AND source_event_key = ?")
           .get(params.run_id, ev.source_event_key);
@@ -1212,12 +1414,13 @@ export class RuntimeStore {
 
       this.db
         .prepare(
-          `INSERT INTO runtime_observations (session_id, observer_owner, source_epoch, source_seq, projection_version, history_complete, last_observed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO runtime_observations (session_id, observer_owner, source_epoch, source_seq, last_cursor, projection_version, history_complete, last_observed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(session_id) DO UPDATE SET
              observer_owner=excluded.observer_owner,
              source_epoch=excluded.source_epoch,
              source_seq=excluded.source_seq,
+             last_cursor=excluded.last_cursor,
              projection_version=excluded.projection_version,
              history_complete=excluded.history_complete,
              last_observed_at=excluded.last_observed_at`
@@ -1227,12 +1430,13 @@ export class RuntimeStore {
           params.observer_owner,
           params.source_epoch,
           params.source_seq,
+          latestCursor,
           projVer,
           params.history_complete ? 1 : 0,
           now
         );
 
-      return { inserted, epoch_replaced: epochReplaced };
+      return { inserted, epoch_replaced: epochReplaced, acceptance_invalidated: acceptanceInvalidated };
     });
   }
 
@@ -1407,16 +1611,18 @@ export class RuntimeStore {
           target: "AGENT_TASK_PROJECTION",
           payload: {
             task_id: run.task_id,
+            task_revision: run.task_revision,
+            attempt_no: run.attempt_no,
             department_id: run.department_id,
             run_id: run.id,
             acceptance_id: id,
             decision: input.decision,
+            reason: input.reason,
             artifact_hashes: input.artifact_hashes,
             actor: input.actor,
           },
         });
-        // Release active task claim once acceptance decision is committed + queued in outbox
-        this.releaseTaskClaim(run.task_id, run.id);
+        // F-02 / F-04: Do NOT release active task claim prematurely before outbox projection verifies read-back!
       }
 
       return {
@@ -1753,6 +1959,19 @@ export class RuntimeStore {
       .run(errorMsg.slice(0, 500), utcNowIso(), operationId);
   }
 
+  markOutboxFailedPermanent(operationId: string, errorMsg: string): void {
+    this.db
+      .prepare("UPDATE runtime_outbox SET delivery_state = 'FAILED', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
+      .run(errorMsg.slice(0, 500), utcNowIso(), operationId);
+  }
+
+  hasPendingOutboxForAggregate(aggregateId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM runtime_outbox WHERE aggregate_id = ? AND delivery_state = 'PENDING' LIMIT 1")
+      .get(aggregateId);
+    return Boolean(row);
+  }
+
   /* -------- TRIGGERS & INTEGRATION EVENTS (RT-09, AC-17) -------- */
   createTriggerRule(input: Omit<TriggerRuleRecord, "rule_id" | "version" | "created_at" | "updated_at">): TriggerRuleRecord {
     const id = genId("TRG");
@@ -1985,7 +2204,25 @@ export class RuntimeStore {
     }));
   }
 
-  getDashboardMetrics() {
+  getDashboardMetrics(allowedDepartments?: string[] | "*") {
+    let deptWhere = "";
+    const deptParams: any[] = [];
+    if (allowedDepartments && allowedDepartments !== "*") {
+      if (allowedDepartments.length === 0) {
+        return {
+          queue_depth: 0,
+          active_runs: 0,
+          stale_or_reconciling: 0,
+          pending_acceptance: 0,
+          error_count: 0,
+          projection_backlog: 0,
+          unresolved_commands: 0,
+          pending_permissions: 0,
+        };
+      }
+      deptWhere = `WHERE department_id IN (${allowedDepartments.map(() => "?").join(", ")})`;
+      deptParams.push(...allowedDepartments);
+    }
     const counts = this.db
       .prepare(
         `SELECT
@@ -1994,14 +2231,43 @@ export class RuntimeStore {
           SUM(CASE WHEN run_state = 'RECONCILING' OR observation_state != 'FRESH' THEN 1 ELSE 0 END) AS stale_or_reconciling,
           SUM(CASE WHEN run_state = 'SUCCEEDED' AND acceptance_state = 'PENDING' THEN 1 ELSE 0 END) AS pending_acceptance,
           SUM(CASE WHEN run_state = 'FAILED' THEN 1 ELSE 0 END) AS failed
-         FROM runtime_runs`
+         FROM runtime_runs ${deptWhere}`
       )
-      .get();
-    const outboxPending = this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_outbox WHERE delivery_state = 'PENDING'").get();
-    const unresolvedCmds = this.db
-      .prepare("SELECT COUNT(*) AS cnt FROM runtime_commands WHERE dispatch_state IN ('UNKNOWN','WAITING_EXTERNAL')")
-      .get();
-    const pendingPerms = this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_permissions WHERE status = 'PENDING'").get();
+      .get(...deptParams);
+    const outboxPending =
+      deptParams.length > 0
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM runtime_outbox o
+               WHERE o.delivery_state = 'PENDING'
+                 AND EXISTS (SELECT 1 FROM runtime_runs r WHERE r.task_id = o.aggregate_id AND r.department_id IN (${allowedDepartments && allowedDepartments !== "*" ? allowedDepartments.map(() => "?").join(", ") : "''"}))`
+            )
+            .get(...deptParams)
+        : this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_outbox WHERE delivery_state = 'PENDING'").get();
+    const unresolvedCmds =
+      deptParams.length > 0
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM runtime_commands c
+               JOIN runtime_runs r ON c.run_id = r.id
+               WHERE c.dispatch_state IN ('UNKNOWN','WAITING_EXTERNAL')
+                 AND r.department_id IN (${allowedDepartments && allowedDepartments !== "*" ? allowedDepartments.map(() => "?").join(", ") : "''"})`
+            )
+            .get(...deptParams)
+        : this.db
+            .prepare("SELECT COUNT(*) AS cnt FROM runtime_commands WHERE dispatch_state IN ('UNKNOWN','WAITING_EXTERNAL')")
+            .get();
+    const pendingPerms =
+      deptParams.length > 0
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM runtime_permissions p
+               JOIN runtime_runs r ON p.run_id = r.id
+               WHERE p.status = 'PENDING'
+                 AND r.department_id IN (${allowedDepartments && allowedDepartments !== "*" ? allowedDepartments.map(() => "?").join(", ") : "''"})`
+            )
+            .get(...deptParams)
+        : this.db.prepare("SELECT COUNT(*) AS cnt FROM runtime_permissions WHERE status = 'PENDING'").get();
     return {
       queue_depth: Number(counts?.queued || 0),
       active_runs: Number(counts?.active || 0),

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError } from "@/lib/runtime/http-helpers";
-import { authenticateRuntimeRequest } from "@/lib/runtime/policy";
+import { authenticateRuntimeRequest, authorizeRunAccess } from "@/lib/runtime/policy";
 import { toLegacyCompatibleRunView } from "@/lib/runtime/state-machine";
 
 export const dynamic = "force-dynamic";
@@ -10,18 +10,22 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const { id } = await context.params;
     const coordinator = getRuntimeCoordinator();
 
-    if (req.nextUrl.searchParams.get("reconcile") === "1") {
-      await coordinator.reconcileRun(id).catch(() => {});
-    }
-
-    const run = coordinator.store.getRun(id);
-    if (!run) {
+    // F-01: Authorize run ownership BEFORE reconcile or returning any run data!
+    const existing = coordinator.store.getRun(id);
+    if (!existing) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${id}'.`);
     }
+    authorizeRunAccess(principal, existing, "read_run");
+
+    if (req.nextUrl.searchParams.get("reconcile") === "1") {
+      await coordinator.reconcileRun(id, undefined, principal).catch(() => {});
+    }
+
+    const run = coordinator.store.getRun(id) || existing;
 
     const artifacts = coordinator.store.listArtifactsForRun(id);
     const acceptances = coordinator.store.listAcceptancesForRun(id);

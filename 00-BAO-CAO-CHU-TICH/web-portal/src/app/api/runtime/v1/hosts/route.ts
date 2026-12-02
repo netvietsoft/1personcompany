@@ -8,13 +8,14 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const correlationId = getCorrelationId(req);
   try {
-    authenticateRuntimeRequest(req.headers, "runtime:read");
+    const principal = authenticateRuntimeRequest(req.headers, "runtime:read");
     const coordinator = getRuntimeCoordinator();
     const refresh = req.nextUrl.searchParams.get("refresh") !== "0";
     const hosts = refresh ? await coordinator.refreshHostsCatalog() : coordinator.store.listHosts();
-    const metrics = coordinator.store.getDashboardMetrics();
+    const metrics = coordinator.store.getDashboardMetrics(principal.allowed_departments);
     const latch = getEmergencyStopLatch(coordinator.store.root);
-    const emergencyJournalTail = readEmergencyJournal(coordinator.store.root).slice(-10);
+    const emergencyJournalTail =
+      principal.allowed_departments === "*" ? readEmergencyJournal(coordinator.store.root).slice(-10) : [];
 
     return NextResponse.json(
       {

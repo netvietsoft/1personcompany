@@ -101,3 +101,13 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 12:26:32)
 - **Nguyên nhân gốc:** Schema Prisma cua CRM tron lan snake_case va camelCase (updatedAt tren users/orders/customer_contact_identities nhung updated_at tren msg_contacts) va rank la reserved keyword MySQL 8.
 - **Rào chắn phòng ngừa:** Chay SHOW COLUMNS xac minh ten cot thuc te truoc khi viet truy van SQL va luon dung backtick cho cot rank, dong thoi kiem thu LIVE toan bo endpoint sau build.
+
+### ERR-019 — Runtime v2 chưa cưỡng chế policy và điều kiện hoàn tất xuyên suốt API, store và worker
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 12:34:54)
+- **Nguyên nhân gốc:** Policy rải ở helper nhưng route bỏ department; production giữ fixture bypass; caller tự nới acceptance và tự đưa check/hash; artifact fallback đọc company root. Projector return khi thiếu target nhưng caller đánh applied; daemon chỉ maintenance. Fingerprint thiếu semantic fields, capacity/lease thiếu reservation nguyên tử; capability theo version thay vì implementation. Test fixture khác cấu trúc nghiệp vụ, chủ yếu mock/counter nên không phát hiện. Chi tiết F-01..F-11 trong audit.
+- **Rào chắn phòng ngừa:** Authorize resource và HR fail closed ở service; criteria/hash/checks phía server; file scope theo run; chỉ applied sau xác minh target/task revision; worker dài hạn sở hữu dispatch/recovery; reserve capacity/fencing nguyên tử; fingerprint đủ semantic fields; capability có receipt/backend proof. Giữ 8 negative probes thành regression tests và chạy AC-05/08/13/18/22 qua process/API thực trước công bố tự chủ.
+
+### ERR-020 — Lo hong kiem soat Runtime v2 (ERR-019: caller bypass acceptance, thieu resource auth, outbox applied gia, concurrency race, HR magic prefix)
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 13:45:14)
+- **Nguyên nhân gốc:** Route chuyen tiep co require_artifacts/allow_self_approval tu caller, listRuns/detail/acceptance chua kiem tra department ownership, outbox return im lang khi thieu file dich, dispatch chua reserve slot trong BEGIN IMMEDIATE, va validateHrAndPolicy co nhanh FIXTURE-.
+- **Rào chắn phòng ngừa:** Bat buoc authorizeRunAccess/authorizeDepartmentAccess tai service va moi route, server tu tinh SHA-256 va kiem tra checks/criteria_version, outbox chi danh APPLIED va nha claim sau read-back verify, reserveDispatchSlot atomic theo RUNTIME_LIMITS.max_concurrent_runs, HR fail-closed khong magic prefix, kiem chung bang 18 test hoi quy.

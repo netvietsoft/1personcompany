@@ -109,15 +109,26 @@ export async function reconcileRunWithBackend(params: {
     external_turn_id: run.external_turn_id,
   };
 
+  const prevObs = store.getObservation(session.id);
+  const effectiveEpoch = params.sourceEpoch ?? prevObs?.source_epoch ?? 1;
+  const prevCursor = prevObs?.last_cursor || undefined;
+
   const snap = await adapter.inspectSession(ref);
-  const hist = await adapter.readHistory(ref);
-  if (hist.events.length > 0) {
+  const hist = await adapter.readHistory(ref, prevCursor);
+  const nextSourceSeq =
+    effectiveEpoch > (prevObs?.source_epoch ?? 1)
+      ? hist.events.length
+      : (prevObs?.source_seq ?? 0) + hist.events.length;
+  const nextCursor = hist.next_cursor ?? prevObs?.last_cursor ?? null;
+
+  if (hist.events.length > 0 || effectiveEpoch > (prevObs?.source_epoch ?? 1) || nextCursor !== (prevObs?.last_cursor ?? null)) {
     store.commitObservationEvents({
       session_id: session.id,
       run_id: run.id,
       observer_owner: observerOwner,
-      source_epoch: sourceEpoch,
-      source_seq: hist.events.length,
+      source_epoch: effectiveEpoch,
+      source_seq: nextSourceSeq,
+      last_cursor: nextCursor,
       history_complete: hist.history_complete,
       events: hist.events,
     });

@@ -11,8 +11,10 @@
 import { execFileSync } from "child_process";
 import crypto from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { RuntimeApiError, type RuntimeWorkspaceRecord, type WorkspaceKind } from "./contracts";
+import { authorizeWorkspaceAccess, type AuthenticatedPrincipal } from "./policy";
 import { getRuntimeStore, type RuntimeStore } from "./store";
 
 function normalizeForCompare(p: string): string {
@@ -124,6 +126,24 @@ export interface CreateWorkspaceInput {
   retention_hours?: number;
 }
 
+function assertAllowedWorkspaceBasePath(candidate: string, storeRoot: string, label: string): string {
+  const extraRoots = String(process.env.NEXTAI_ALLOWED_REPO_ROOTS || "")
+    .split(path.delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowedRoots = [storeRoot, os.tmpdir(), ...extraRoots];
+  const resolved = path.resolve(candidate);
+  const ok = allowedRoots.some((root) => isPathInsideRoot(root, resolved));
+  if (!ok) {
+    throw new RuntimeApiError(
+      403,
+      "WORKSPACE_ESCAPE_BLOCKED",
+      `Đường dẫn ${label} '${candidate}' nằm ngoài phạm vi root cho phép của hệ thống.`
+    );
+  }
+  return resolveCanonicalWithAncestors(resolved);
+}
+
 export function createIsolatedWorkspace(
   store: RuntimeStore = getRuntimeStore(),
   input: CreateWorkspaceInput
@@ -139,7 +159,7 @@ export function createIsolatedWorkspace(
     : null;
 
   if (input.kind === "GIT_WORKTREE") {
-    const repoDir = path.resolve(input.repo_path || store.root);
+    const repoDir = assertAllowedWorkspaceBasePath(input.repo_path || store.root, store.root, "repo_path");
     if (!fs.existsSync(repoDir)) {
       throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy git repo tại '${repoDir}'.`);
     }
@@ -158,10 +178,19 @@ export function createIsolatedWorkspace(
       );
     }
 
-    const worktreeRoot = path.resolve(input.worktree_root || path.join(repoDir, ".nextai-worktrees"));
+    const worktreeRoot = assertAllowedWorkspaceBasePath(
+      input.worktree_root || path.join(repoDir, ".nextai-worktrees"),
+      store.root,
+      "worktree_root"
+    );
     fs.mkdirSync(worktreeRoot, { recursive: true });
 
-    const wtDir = path.join(worktreeRoot, `${slug}-${shortId}`);
+    const wtDir = assertSafePathWithinRoot({
+      allowedRoot: worktreeRoot,
+      candidatePath: path.join(worktreeRoot, `${slug}-${shortId}`),
+      groupRoot: store.root,
+      forWrite: true,
+    });
     const branch = input.branch_name || `nextai/${slug}-${shortId}`;
 
     try {
@@ -234,20 +263,33 @@ export function createIsolatedWorkspace(
 }
 
 /**
- * AC-14: Never archives a workspace while:
+ * AC-14 & F-03 Hardening: Never archives a workspace while:
  * 1) Any run using this workspace is still active, OR
  * 2) Any child run of those runs is still active, OR
- * 3) A SUCCEEDED run using this workspace has acceptance_state in ('NOT_READY','PENDING') AND zero exported artifacts!
+ * 3) Any SUCCEEDED run using this workspace still has acceptance_state in ('NOT_READY','PENDING') (even if exported!), OR
+ * 4) A GIT_WORKTREE still has uncommitted dirty changes (`git status --porcelain` non-empty) unless `force_discard_dirty: true`, OR
+ * 5) `git worktree remove` fails (NEVER falls back to blind `fs.rmSync`!).
  */
 export function archiveWorkspaceSafely(
   store: RuntimeStore,
   workspaceId: string,
-  opts: { expected_version?: number; remove_worktree_dir?: boolean } = {}
+  opts: {
+    expected_version?: number;
+    remove_worktree_dir?: boolean;
+    force_discard_dirty?: boolean;
+    principal?: AuthenticatedPrincipal;
+  } = {}
 ): RuntimeWorkspaceRecord {
   const ws = store.getWorkspace(workspaceId);
   if (!ws) {
     throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy workspace '${workspaceId}'.`);
   }
+
+  const runs = store.listRunsByWorkspace(workspaceId);
+  if (opts.principal) {
+    authorizeWorkspaceAccess(opts.principal, ws, runs, "archive_workspace");
+  }
+
   if (opts.expected_version !== undefined && ws.version !== opts.expected_version) {
     throw new RuntimeApiError(
       409,
@@ -259,7 +301,6 @@ export function archiveWorkspaceSafely(
     return ws;
   }
 
-  const runs = store.listRunsByWorkspace(workspaceId);
   for (const run of runs) {
     const isActive = !["SUCCEEDED", "FAILED", "CANCELLED"].includes(run.run_state);
     if (isActive) {
@@ -283,29 +324,58 @@ export function archiveWorkspaceSafely(
 
     if (run.run_state === "SUCCEEDED" && (run.acceptance_state === "NOT_READY" || run.acceptance_state === "PENDING")) {
       const artifacts = store.listArtifactsForRun(run.id);
-      if (artifacts.length === 0) {
-        throw new RuntimeApiError(
-          409,
-          "DEPENDENCY_ACTIVE",
-          `Không thể lưu trữ workspace '${workspaceId}': run '${run.id}' đã SUCCEEDED nhưng chưa xuất artifact ra vùng bền vững.`,
-          { extra: { run_id: run.id } }
-        );
-      }
+      throw new RuntimeApiError(
+        409,
+        "DEPENDENCY_ACTIVE",
+        artifacts.length === 0
+          ? `Không thể lưu trữ workspace '${workspaceId}': run '${run.id}' đã SUCCEEDED nhưng chưa xuất artifact ra vùng bền vững.`
+          : `Không thể lưu trữ workspace '${workspaceId}': run '${run.id}' đã SUCCEEDED nhưng nghiệm thu vẫn đang '${run.acceptance_state}'.`,
+        { extra: { run_id: run.id, acceptance_state: run.acceptance_state } }
+      );
     }
   }
 
   if (ws.kind === "GIT_WORKTREE" && opts.remove_worktree_dir !== false) {
     if (fs.existsSync(ws.canonical_path)) {
+      if (!opts.force_discard_dirty) {
+        try {
+          const porcelain = execFileSync("git", ["-C", ws.canonical_path, "status", "--porcelain"], {
+            encoding: "utf-8",
+            stdio: ["ignore", "pipe", "pipe"],
+          }).trim();
+          if (porcelain.length > 0) {
+            throw new RuntimeApiError(
+              409,
+              "DEPENDENCY_ACTIVE",
+              `Không thể lưu trữ worktree '${workspaceId}': còn thay đổi chưa commit/xuất (${porcelain.split(/\r?\n/).length} mục).`,
+              { extra: { dirty_files: porcelain.split(/\r?\n/).slice(0, 10) } }
+            );
+          }
+        } catch (err: any) {
+          if (err instanceof RuntimeApiError) throw err;
+          throw new RuntimeApiError(
+            409,
+            "DEPENDENCY_ACTIVE",
+            `Không thể kiểm tra trạng thái git của worktree '${workspaceId}' trước khi xóa: ${String(err?.stderr || err?.message || err).slice(0, 200)}`
+          );
+        }
+      }
+
+      const removeArgs = opts.force_discard_dirty
+        ? ["-C", ws.repo_id, "worktree", "remove", "--force", ws.canonical_path]
+        : ["-C", ws.repo_id, "worktree", "remove", ws.canonical_path];
       try {
-        execFileSync("git", ["-C", ws.repo_id, "worktree", "remove", "--force", ws.canonical_path], {
+        execFileSync("git", removeArgs, {
           encoding: "utf-8",
           stdio: ["ignore", "pipe", "pipe"],
         });
-      } catch {
-        // Fallback: remove directory safely if git metadata was already detached
-        try {
-          fs.rmSync(ws.canonical_path, { recursive: true, force: true });
-        } catch {}
+      } catch (err: any) {
+        // F-03: NEVER blindly fs.rmSync when git worktree remove fails!
+        throw new RuntimeApiError(
+          409,
+          "DEPENDENCY_ACTIVE",
+          `Git từ chối gỡ worktree '${workspaceId}' (đã giữ nguyên thư mục để tránh mất dữ liệu): ${String(err?.stderr || err?.message || err).slice(0, 240)}`
+        );
       }
     }
   }
