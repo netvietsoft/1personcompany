@@ -114,6 +114,7 @@ export function exportAndValidateArtifact(
 
   const outRoot = path.join(store.root, "BUSINESS DATA", "OUT");
   fs.mkdirSync(outRoot, { recursive: true });
+  const canonicalOutRoot = fs.realpathSync(outRoot);
 
   const relNorm = String(input.output_relative_path || "")
     .replace(/\\/g, "/")
@@ -125,10 +126,10 @@ export function exportAndValidateArtifact(
   // Explicitly detect attempts targeting BUSINESS DATA/IN even if passed via relative traversal
   const candidateAbs = path.isAbsolute(input.output_relative_path)
     ? input.output_relative_path
-    : path.resolve(outRoot, relNorm);
+    : path.resolve(canonicalOutRoot, relNorm);
 
   const canonicalTarget = assertSafePathWithinRoot({
-    allowedRoot: outRoot,
+    allowedRoot: canonicalOutRoot,
     candidatePath: candidateAbs,
     groupRoot: store.root,
     forWrite: true,
@@ -144,7 +145,7 @@ export function exportAndValidateArtifact(
   }
 
   // Priority 1 (F-01/F-03): Enforce department ownership on output target & prevent cross-run artifact overwrite!
-  const targetRelFromOut = path.relative(outRoot, canonicalTarget).replace(/\\/g, "/");
+  const targetRelFromOut = path.relative(canonicalOutRoot, canonicalTarget).replace(/\\/g, "/");
   const normalizedOutRel = `BUSINESS DATA/OUT/${targetRelFromOut}`;
   const existingArt = store.findArtifactByOutputPath(normalizedOutRel);
   if (existingArt && existingArt.run_id !== runId) {
@@ -236,7 +237,7 @@ export function exportAndValidateArtifact(
 
   const bytes = fs.readFileSync(canonicalTarget);
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-  const relativeFromOut = path.relative(outRoot, canonicalTarget).replace(/\\/g, "/");
+  const relativeFromOut = path.relative(canonicalOutRoot, canonicalTarget).replace(/\\/g, "/");
   const hiddenFromChairman = HIDDEN_CHAIRMAN_EXTENSIONS.has(ext);
   const checks = [
     "canonical_path_within_out",
