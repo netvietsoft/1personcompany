@@ -2,6 +2,28 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-022",
+      "timestamp": "2026-12-02 12:26:32",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "SPCN-CRM-DATA-001",
+      "lesson": "Luon SHOW COLUMNS truc tiep tren DB MySQL chung truoc khi viet SQL truy van Prisma schema va luon boc backtick cho ten cot trung tu khoa MySQL 8 nhu rank.",
+      "related_error": "Phat hien 2 diem khac biet MySQL 8.4 & Prisma khi kiem thu LIVE: (1) cot rank la tu khoa MySQL 8 nen phai boc backtick; (2) bang customer_contact_identities dung camelCase createdAt/updatedAt thay vi snake_case.",
+      "distilled_error_id": "ERR-018"
+    },
+    {
+      "lesson_id": "LSN-021",
+      "timestamp": "2026-12-02 12:00:28",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-014-Mỹ Duyên",
+      "task_id": "WD-ADS_1200-2026-12-02",
+      "lesson": "Luôn kéo trực tiếp Meta Graph API LIVE (tất cả TK) × Pancake POS LIVE đúng kỳ báo cáo 2026-12-02 cho mọi khung giờ 07:30/12:00/20:00.",
+      "related_error": "Không kéo được Meta Graph API LIVE cho ngày 2026-12-02: Thiếu META_ADS_ACCESS_TOKEN hoặc META_AD_ACCOUNT_ID trong .env.local. | Không kéo được Pancake POS LIVE cho ngày 2026-12-02: Thiếu PANCAKE_SHOP_ID hoặc PANCAKE_API_TOKEN trong .env.local.",
+      "distilled_error_id": null
+    },
+    {
       "lesson_id": "LSN-020",
       "timestamp": "2026-12-02 11:12:46",
       "department_id": "orch-san-pham-cong-nghe",

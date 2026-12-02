@@ -198,6 +198,18 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-02 11:12:46"
+    },
+    {
+      "id": "ERR-018",
+      "title": "MySQL 8 tu khoa rank va Prisma camelCase createdAt/updatedAt tren bang customer_contact_identities",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Phat hien 2 diem khac biet MySQL 8.4 & Prisma khi kiem thu LIVE: (1) cot rank la tu khoa MySQL 8 nen phai boc backtick; (2) bang customer_contact_identities dung camelCase createdAt/updatedAt thay vi snake_case.",
+      "root_cause": "Schema Prisma cua CRM tron lan snake_case va camelCase (updatedAt tren users/orders/customer_contact_identities nhung updated_at tren msg_contacts) va rank la reserved keyword MySQL 8.",
+      "guardrail": "Chay SHOW COLUMNS xac minh ten cot thuc te truoc khi viet truy van SQL va luon dung backtick cho cot rank, dong thoi kiem thu LIVE toan bo endpoint sau build.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 12:26:32"
     }
   ]
 }

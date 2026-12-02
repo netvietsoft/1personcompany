@@ -96,3 +96,8 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 11:12:46)
 - **Nguyên nhân gốc:** PowerShell xem [id] trong -Path la wildcard pattern; SQLite khong cho BEGIN IMMEDIATE long nhau neu khong dung SAVEPOINT.
 - **Rào chắn phòng ngừa:** Bat buoc dung [System.IO.File]::Copy / -LiteralPath + kiem tra bang route sau next build; dung SAVEPOINT theo txDepth trong RuntimeStore.withTransaction.
+
+### ERR-018 — MySQL 8 tu khoa rank va Prisma camelCase createdAt/updatedAt tren bang customer_contact_identities
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 12:26:32)
+- **Nguyên nhân gốc:** Schema Prisma cua CRM tron lan snake_case va camelCase (updatedAt tren users/orders/customer_contact_identities nhung updated_at tren msg_contacts) va rank la reserved keyword MySQL 8.
+- **Rào chắn phòng ngừa:** Chay SHOW COLUMNS xac minh ten cot thuc te truoc khi viet truy van SQL va luon dung backtick cho cot rank, dong thoi kiem thu LIVE toan bo endpoint sau build.

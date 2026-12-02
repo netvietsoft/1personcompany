@@ -1,6 +1,7 @@
 export type PortalTabKey =
   | "overview"
   | "chairman_reports"
+  | "customers"
   | "work"
   | "deliverables"
   | "businessdata"
@@ -14,6 +15,28 @@ export type PortalTabKey =
   | "departments"
   | "knowledge"
   | "settings";
+
+export type CustomerSubViewKey =
+  | "overview"
+  | "pancake"
+  | "viettel_post"
+  | "zalo_messenger"
+  | "shopee_tiktok"
+  | "sync_channels";
+
+export const CUSTOMER_SUBMENU_ROUTES: Array<{
+  key: CustomerSubViewKey;
+  slug: string;
+  href: string;
+  label: string;
+}> = [
+  { key: "overview", slug: "tong-hop", href: "/data-khach-hang", label: "Tổng hợp Đa kênh" },
+  { key: "pancake", slug: "pancake", href: "/data-khach-hang/pancake", label: "Pancake POS" },
+  { key: "viettel_post", slug: "viettel-post", href: "/data-khach-hang/viettel-post", label: "Viettel Post" },
+  { key: "zalo_messenger", slug: "zalo-messenger", href: "/data-khach-hang/zalo-messenger", label: "Zalo & Messenger" },
+  { key: "shopee_tiktok", slug: "shopee-tiktok", href: "/data-khach-hang/shopee-tiktok", label: "Shopee & TikTok" },
+  { key: "sync_channels", slug: "dong-bo-kenh", href: "/data-khach-hang/dong-bo-kenh", label: "Cấu hình & Đồng bộ" },
+];
 
 export interface PortalRouteMeta {
   tab: PortalTabKey;
@@ -42,6 +65,7 @@ export interface ParsedPortalRoute {
   deptSubtab?: "detail" | "intervene" | "handoffs";
   deptSlug?: string;
   deptView?: "overview" | "reports";
+  customerSubView?: CustomerSubViewKey;
 }
 
 export const PORTAL_ROUTES: PortalRouteMeta[] = [
@@ -64,6 +88,16 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     seoTitle: "Báo Cáo Trình Chủ Tịch (Doanh Thu · Chi Phí · Hồ Sơ 10 Phòng) — NextAI",
     seoDescription:
       "Trung tâm Báo cáo trình Chủ tịch: doanh thu hàng ngày, chi phí hàng ngày, báo cáo kinh doanh và toàn bộ hồ sơ các phòng ban gửi lên chờ xem & phê duyệt.",
+  },
+  {
+    tab: "customers",
+    slug: "data-khach-hang",
+    href: "/data-khach-hang",
+    navLabel: "Data Khách Hàng",
+    pageTitle: "Data Khách Hàng Đa Kênh (CRM MySQL)",
+    seoTitle: "Data Khách Hàng Đa Kênh — Viettel Post · Pancake · Zalo · Shopee · TikTok",
+    seoDescription:
+      "Trung tâm dữ liệu khách hàng 360° dùng chung MySQL customer_crm (D:\\SetupC\\WWW\\crm), đồng bộ từ Pancake POS, Viettel Post, Zalo OA, Facebook Messenger, Shopee và TikTok Shop.",
   },
   {
     tab: "work",
@@ -364,6 +398,20 @@ export function parsePortalSlugPath(segmentsInput: string[] | string | null | un
       };
     }
     return { valid: true, tab: "departments", segments, canonicalHref: "/phong-ban-can-thiep", deptSubtab: "detail" };
+  }
+
+  if (s0 === "data-khach-hang" || slugifyVietnamese(s0) === "data-khach-hang") {
+    const subMatch = s1
+      ? CUSTOMER_SUBMENU_ROUTES.find((r) => r.slug === s1 || r.slug === slugifyVietnamese(s1))
+      : CUSTOMER_SUBMENU_ROUTES[0];
+    const sub = subMatch || CUSTOMER_SUBMENU_ROUTES[0];
+    return {
+      valid: true,
+      tab: "customers",
+      segments,
+      canonicalHref: sub.href,
+      customerSubView: sub.key,
+    };
   }
 
   const s0Norm = slugifyVietnamese(s0);

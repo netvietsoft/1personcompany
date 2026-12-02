@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  CUSTOMER_SUBMENU_ROUTES,
   ROUTE_BY_TAB,
   buildDeptSeoSlug,
   buildWorkDeptPath,
@@ -22,8 +23,11 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Coffee,
+  Contact,
   Cpu,
   Database,
   Download,
@@ -66,6 +70,7 @@ import ChairmanReportsPanel from "./ChairmanReportsPanel";
 import CeoChatCommandBox from "./CeoChatCommandBox";
 import OfficeOrgManagementPanel from "./OfficeOrgManagementPanel";
 import SystemSettingsPanel from "./SystemSettingsPanel";
+import CustomerDataHubPanel from "./CustomerDataHubPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -129,9 +134,12 @@ export default function ChairmanPortalApp({
   const [chairmanReportsQuick, setChairmanReportsQuick] = useState<any>(null);
   const [deptReportPreview, setDeptReportPreview] = useState<any>(null);
   const [bizDataCounts, setBizDataCounts] = useState({ in_count: 0, out_count: 0 });
+  const [customerTotalCount, setCustomerTotalCount] = useState(0);
+  const [customersNavOpen, setCustomersNavOpen] = useState(initialTab === "customers" || initialRoute?.tab === "customers");
 
   useEffect(() => {
     setTab(initialTab);
+    if (initialTab === "customers") setCustomersNavOpen(true);
   }, [initialTab]);
 
   useEffect(() => {
@@ -139,6 +147,9 @@ export default function ChairmanPortalApp({
       const parsed = parsePortalSlugPath(pathname);
       if (pathname !== "/" || parsed.tab === "overview") {
         setTab(parsed.tab);
+      }
+      if (parsed.tab === "customers") {
+        setCustomersNavOpen(true);
       }
       if (parsed.tab === "departments" && parsed.deptSubtab) {
         setDeptSubtab(parsed.deptSubtab);
@@ -288,7 +299,7 @@ export default function ChairmanPortalApp({
 
   const loadAll = useCallback(async () => {
     try {
-      const [ovRes, actRes, provRes, reqRes, resRes, delivRes, bizRes, chRptRes] = await Promise.all([
+      const [ovRes, actRes, provRes, reqRes, resRes, delivRes, bizRes, chRptRes, custRes] = await Promise.all([
         fetch("/api/overview", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/action", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/providers", { cache: "no-store" }).then((r) => r.json()),
@@ -297,6 +308,7 @@ export default function ChairmanPortalApp({
         fetch("/api/deliverables", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/business-data", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/chairman/reports", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ ok: false })),
+        fetch("/api/customers?view=sync_channels&page_size=10", { cache: "no-store" }).then((r) => r.json()).catch(() => ({ ok: false })),
       ]);
       if (ovRes.ok) {
         setDbStatus(ovRes.db_status);
@@ -318,6 +330,7 @@ export default function ChairmanPortalApp({
       if (delivRes.ok) setUnreadReportsCount(delivRes.summary?.unread_count ?? 0);
       if (bizRes.ok) setBizDataCounts({ in_count: bizRes.summary?.in_count ?? 0, out_count: bizRes.summary?.out_count ?? 0 });
       if (chRptRes.ok) setChairmanReportsQuick(chRptRes.data || null);
+      if (custRes.ok) setCustomerTotalCount(custRes.summary?.total_customers ?? 0);
     } catch (e: any) {
       notify(`Lỗi tải dữ liệu: ${e?.message || e}`, true);
     }
@@ -878,6 +891,7 @@ export default function ChairmanPortalApp({
   const pageMeta: Record<TabKey, { title: string; sub: string }> = {
     overview: { title: "Bàn Chủ Tịch — Điều hành Tập đoàn", sub: `Trung tâm ra quyết định dành riêng cho Chủ tịch ${execRep?.chairman?.name || "Tony Phạm"}` },
     chairman_reports: { title: "Báo cáo Trình Chủ Tịch", sub: "Doanh thu hàng ngày · Chi phí hàng ngày · Báo cáo kinh doanh · Toàn bộ hồ sơ các phòng gửi lên Chủ tịch" },
+    customers: { title: "Data Khách Hàng Đa Kênh (CRM MySQL)", sub: "Dùng chung cơ sở dữ liệu MySQL customer_crm (D:\\SetupC\\WWW\\crm) — Đồng bộ Pancake POS · Viettel Post · Zalo OA · Messenger · Shopee · TikTok Shop" },
     work: { title: "Giao việc & Tiến độ (Cha · Con · Lá)", sub: "Chủ tịch ➔ CEO phân công đơn vị ➔ Phòng ban giao từng Agent & Báo cáo nhân viên phòng theo URL SEO chi tiết" },
     deliverables: { title: "Công việc hoàn thành & Kết quả", sub: "Xem các đầu việc phòng ban đã hoàn thành, biên bản 6 hạng mục và mở đọc trực tiếp tệp báo cáo/sản phẩm" },
     businessdata: { title: "Kho Dữ liệu Doanh nghiệp (BUSINESS DATA)", sub: "IN: dữ liệu gốc đầu vào hiện có của doanh nghiệp (AI chỉ đọc) · OUT: dữ liệu sạch, báo cáo sức khỏe & sản phẩm/thành phẩm (CT-09)" },
@@ -921,6 +935,60 @@ export default function ChairmanPortalApp({
           </span>
         )}
       </Link>
+
+      <div>
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <Link
+            href={ROUTE_BY_TAB.customers.href}
+            className={`nav-btn ${tab === "customers" ? "active" : ""}`}
+            aria-current={tab === "customers" ? "page" : undefined}
+            onClick={() => {
+              setCustomersNavOpen(true);
+              setMobileDrawerOpen(false);
+            }}
+            style={{ flex: 1 }}
+          >
+            <span className="nav-btn-left"><Contact size={15} /> Data Khách Hàng</span>
+            {customerTotalCount > 0 && (
+              <span className="nav-badge">{customerTotalCount.toLocaleString("vi-VN")}</span>
+            )}
+          </Link>
+          <button
+            type="button"
+            aria-label="Mở rộng menu con Data Khách Hàng"
+            onClick={() => setCustomersNavOpen((v) => !v)}
+            style={{
+              background: "transparent",
+              border: "none",
+              padding: "4px",
+              cursor: "pointer",
+              color: "var(--text-tertiary)",
+              display: "inline-flex",
+              alignItems: "center",
+              borderRadius: 6,
+            }}
+          >
+            {customersNavOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+        </div>
+        {customersNavOpen && (
+          <div className="nav-submenu">
+            {CUSTOMER_SUBMENU_ROUTES.map((sub) => {
+              const isSubActive = tab === "customers" && (parsedRoute.customerSubView || "overview") === sub.key;
+              return (
+                <Link
+                  key={sub.key}
+                  href={sub.href}
+                  className={`nav-sub-btn ${isSubActive ? "active" : ""}`}
+                  onClick={() => setMobileDrawerOpen(false)}
+                >
+                  <span>{sub.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       <Link
         href={ROUTE_BY_TAB.work.href}
@@ -1503,6 +1571,15 @@ export default function ChairmanPortalApp({
             onEscalationDecision={handleEscalationDecision}
             onNotify={notify}
             onDataChanged={loadAll}
+          />
+        )}
+
+        {/* TAB DATA KHÁCH HÀNG (SHARED MYSQL CRM: PANCAKE · VIETTEL POST · ZALO · MESSENGER · SHOPEE · TIKTOK) */}
+        {tab === "customers" && (
+          <CustomerDataHubPanel
+            initialSubView={parsedRoute.customerSubView || "overview"}
+            onNavigatePath={navigatePath}
+            onNotify={notify}
           />
         )}
 
