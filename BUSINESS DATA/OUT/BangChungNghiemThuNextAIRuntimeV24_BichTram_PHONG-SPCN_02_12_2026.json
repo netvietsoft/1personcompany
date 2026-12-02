@@ -1,0 +1,134 @@
+{
+  "schema_version": "2.4.0",
+  "report_title": "Bằng chứng nghiệm thu trực tiếp NextAI Runtime Coordinator v2.4 (đóng 6/6 hạng mục tái kiểm v2.3)",
+  "pinned_commit_sha": "2e432529b0c7fbc14daee90fd0a85ceff43924b6",
+  "executed_at": "2026-12-02T14:31:39.057Z",
+  "automated_verification": {
+    "typecheck_command": "npx tsc --noEmit",
+    "typecheck_exit_code": 0,
+    "test_suite_command": "npm run test:runtime",
+    "test_suite_passed": 48,
+    "test_suite_failed": 0,
+    "test_suite_skipped": 0,
+    "red_team_rounds": 3,
+    "red_team_verdict": "PASS",
+    "red_team_open_findings": {
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 0,
+      "LOW": 0
+    },
+    "mirror_minhchau_files": 30,
+    "mirror_minhchau_mismatch": 0,
+    "next_build_1company": "PASS",
+    "next_build_minhchau": "PASS"
+  },
+  "live_e2e_drill": {
+    "portal_url": "http://127.0.0.1:3000",
+    "coordinator_url": "http://127.0.0.1:4792",
+    "daemon_url": "http://127.0.0.1:4791",
+    "idempotency_key": "v24-live-e2e-ceo-1796221516743",
+    "chairman_request_id": "CH-REQ-004",
+    "assignments_created": [
+      {
+        "assignment_id": "CEO-ASG-010",
+        "department_id": "orch-marketing"
+      },
+      {
+        "assignment_id": "CEO-ASG-011",
+        "department_id": "orch-san-pham-cong-nghe"
+      }
+    ],
+    "attempt1_replayed": false,
+    "attempt2_replayed": true,
+    "duplicate_tasks_or_runs": 0,
+    "wrong_catalog_guard_status": 409,
+    "runs": {
+      "report_mkt": {
+        "task_id": "MKT-T-007",
+        "department_id": "orch-marketing",
+        "run_id": "RUN-MX67WX3W-2B087EF6",
+        "artifact_catalog_sha256": "040129ef9610ded75f8f0f5983dfe5512c3845944ab72b948c5487f3e31b9cbf",
+        "acceptance_id": "ACC-MX6853IE-591F3057",
+        "artifacts": [
+          {
+            "role": "primary_report",
+            "path": "BUSINESS DATA/OUT/BaoCao-MKTT007087EF6_NVAI014_PHONG-MKT_02_12_2026.md",
+            "sha256": "aab5575e93aa2f094f5d5eade907d79989b9f831262f067ab0dd5a7195bcc2a1"
+          }
+        ],
+        "manual_receipt_id": "CHK-MX6853I8-9BEC8FBB"
+      },
+      "code_spcn": {
+        "task_id": "SPCN-T-006",
+        "department_id": "orch-san-pham-cong-nghe",
+        "run_id": "RUN-MX67WX8P-FDB72788",
+        "artifact_catalog_sha256": "4b37098fabe18706f656b59b0c357d251361be6b32093786ce9f6ba27327044f",
+        "acceptance_id": "ACC-MX6853JA-821CD97A",
+        "artifacts": [
+          {
+            "role": "primary_report",
+            "path": "BUSINESS DATA/OUT/BaoCao-SPCNT006B72788_NVAI063_PHONG-SPCN_02_12_2026.md",
+            "sha256": "ec6e81ce53cd174870de3f36d37d98dfc13c0781aa0ddae16091341ffbfb5644"
+          },
+          {
+            "role": "verification_log",
+            "path": "BUSINESS DATA/OUT/VerificationLog-SPCNT006B72788_VerifierBot_PHONG-SPCN_02_12_2026.md",
+            "sha256": "eb9d0bde6eda40173c6ac97b4d4fb8ccb693b48d31d2d096d03fe30c22b71342"
+          }
+        ],
+        "machine_receipts": [
+          {
+            "id": "CHK-MX67XW7V-2211CA6F",
+            "check_name": "typecheck_pass",
+            "exit_code": 0,
+            "execution_id": "VER-MX67XLH9-BCF37C7E",
+            "commit_sha": "2e432529b0c7fbc14daee90fd0a85ceff43924b6",
+            "tree_digest": "577fc1d3effe123b32870be0536917f794cc715f5a92d3be6239d6f2d142e134",
+            "output_digest": "hmac-sha256:5f3bc3e6dca74b8000b1d6c1d9afc7c10df6b27c2b563bbcc6557da9c1a7ae51:30aa1715db989077a0de2baa177be10c8ee4eed7c91ecf3c25984cf3e023b479",
+            "effective_status": "PASSED",
+            "reviewer_actor": "verifier-bot-01"
+          },
+          {
+            "id": "CHK-MX67XW80-486389B5",
+            "check_name": "unit_tests_pass",
+            "exit_code": 0,
+            "execution_id": "VER-MX67XLH9-BCF37C7E",
+            "commit_sha": "2e432529b0c7fbc14daee90fd0a85ceff43924b6",
+            "tree_digest": "577fc1d3effe123b32870be0536917f794cc715f5a92d3be6239d6f2d142e134",
+            "output_digest": "hmac-sha256:ffc8dcfc560c2871ddc0d702d20295d474a935c2a85d13169ee1ff939dd9d1db:44897892ab9c5a0fd75e6bb81208d86e7d3352194197cd8dd62095bb7fff250d",
+            "effective_status": "PASSED",
+            "reviewer_actor": "verifier-bot-01"
+          }
+        ],
+        "manual_receipt_id": "CHK-MX6853J5-2B6442DC"
+      }
+    },
+    "post_restart_verification": {
+      "report_mkt": {
+        "run_state": "SUCCEEDED",
+        "acceptance_state": "PASSED",
+        "task_status": "COMPLETED",
+        "output_artifact_path": "BUSINESS DATA/OUT/BaoCao-MKTT007087EF6_NVAI014_PHONG-MKT_02_12_2026.md"
+      },
+      "code_spcn": {
+        "run_state": "SUCCEEDED",
+        "acceptance_state": "PASSED",
+        "task_status": "COMPLETED",
+        "output_artifact_path": "BUSINESS DATA/OUT/BaoCao-SPCNT006B72788_NVAI063_PHONG-SPCN_02_12_2026.md"
+      }
+    },
+    "hr_and_compliance_ledgers_verified": true,
+    "full_dr_drill": {
+      "format": "nextai-runtime-dr-bundle-v3",
+      "runs_count": 4,
+      "files_backed_up": 4,
+      "business_files_backed_up": 35,
+      "attestation_key_included": true,
+      "restore_ok": true,
+      "staged_verified": true,
+      "verified_machine_receipts": 2,
+      "restored_artifacts_verified": 3
+    }
+  }
+}
