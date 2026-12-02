@@ -177,6 +177,66 @@ export interface CliExecResponse {
 // Track live locally-spawned child processes & abort controllers so Stop/Cancel kills immediately!
 const activeLocalJobs = new Map<string, { kill: () => void }>();
 
+export function cleanCliErrorOutput(stderr: string, stdout: string, fallback: string): string {
+  const noiseRx =
+    /^(?:[0-9T:.\-Z]+\s+(?:ERROR|WARN)\s+(?:codex_skills_extension|codex_core::session|rmcp::transport)|warning:\s*Exceeded skills context budget|OpenAI Codex v|-{4,}|(?:workdir|model|provider|approval|sandbox|reasoning effort|reasoning summaries|session id):|hook:\s|tokens used$|\d[\d,]*$|Reading additional input)/i;
+  const pickMeaningful = (raw: string) =>
+    String(raw || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !noiseRx.test(l))
+      .slice(-6)
+      .join(" | ");
+  const fromErr = pickMeaningful(stderr);
+  const fromOut = pickMeaningful(stdout);
+  return (fromErr || fromOut || fallback || "CLI execution failed").slice(0, 420);
+}
+
+function getCodexCachedSlugs(): string[] {
+  try {
+    const p = path.join(os.homedir(), ".codex", "models_cache.json");
+    if (!fs.existsSync(p)) return [];
+    const raw = JSON.parse(fs.readFileSync(p, "utf-8"));
+    const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.models) ? raw.models : [];
+    return arr
+      .filter((m: any) => m && m.slug && (!m.visibility || m.visibility === "list"))
+      .map((m: any) => String(m.slug));
+  } catch {
+    return [];
+  }
+}
+
+export function resolveCodexCliModel(requested?: string): string {
+  const clean = String(requested || "").trim();
+  const cached = getCodexCachedSlugs();
+  if (!clean || /^codex-oauth$/i.test(clean)) return cached[0] || "";
+  if (cached.length === 0) {
+    if (/^(o1|o3|o4|gpt-4|gpt-5$|gpt-5-codex)/i.test(clean)) return "";
+    return clean;
+  }
+  const exact = cached.find((s) => s.toLowerCase() === clean.toLowerCase());
+  if (exact) return exact;
+  return cached[0] || "";
+}
+
+export function resolveAgyCliModel(requested?: string, effort?: string): string {
+  const clean = String(requested || "").trim().toLowerCase();
+  const eff = ["low", "medium", "high", "xhigh"].includes(String(effort || "").toLowerCase())
+    ? String(effort).toLowerCase()
+    : "medium";
+  if (!clean) return `gemini-4-neon-${eff}`;
+  if (/^(?:gemini-4-(?:neon|carbon|hydrogen)|claude-(?:opus|sonnet)-5-5)-(?:low|medium|high|xhigh)$/.test(clean)) {
+    return clean;
+  }
+  if (/^gemini-pro-orchestrator/.test(clean)) return clean;
+  if (/claude.*opus/.test(clean)) return `claude-opus-5-5-${eff === "xhigh" ? "high" : eff}`;
+  if (/claude|sonnet|haiku/.test(clean)) return `claude-sonnet-5-5-${eff === "xhigh" ? "high" : eff}`;
+  if (/carbon/.test(clean)) return `gemini-4-carbon-${eff === "xhigh" ? "high" : eff}`;
+  if (/hydrogen/.test(clean)) return `gemini-4-hydrogen-${eff}`;
+  if (/argon|flash|2\.5|3\.|gemini-4-neon/.test(clean)) return `gemini-4-neon-${eff}`;
+  return clean;
+}
+
 export async function cancelCliJob(jobId: string): Promise<{ ok: boolean; cancelled: boolean }> {
   let cancelled = false;
   const local = activeLocalJobs.get(jobId);
@@ -267,16 +327,125 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
     if (!bin.installed) {
       return { ok: false, engine: `antigravity/${req.model}`, error: "Chưa cài đặt `agy` (Antigravity CLI) trên máy.", via_daemon: false };
     }
-    const args = ["--model", req.model, "--disable-slash-commands", "--output-format", "text"];
+    const resolvedModel = resolveAgyCliModel(req.model, req.effort);
+    const args = ["--model", resolvedModel, "--disable-slash-commands", "--output-format", "text"];
     if (req.permission_mode === "full-access") args.push("--dangerously-skip-permissions");
     else if (req.permission_mode === "read-only") args.push("--mode", "plan");
     else args.push("--mode", "accept-edits");
 
-    const safePrompt = req.prompt.length > 26000 ? req.prompt.slice(0, 26000) : req.prompt;
-    args.push(`--print=${safePrompt}`);
+    const validImgs = (Array.isArray(req.images) ? req.images : []).filter((p) => p && fs.existsSync(p)).slice(0, 3);
+    const promptWithImgs =
+      validImgs.length > 0 && !validImgs.every((p) => req.prompt.includes(p))
+        ? `${req.prompt}\n\n[Ảnh đính kèm trên đĩa cục bộ để đối chiếu]:\n${validImgs.map((p) => `- ${p}`).join("\n")}`
+        : req.prompt;
+
+    let tmpPromptFile = "";
+    let cliPromptArg = promptWithImgs;
+    if (promptWithImgs.length > 22000) {
+      tmpPromptFile = path.join(os.tmpdir(), `nextai_agy_prompt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
+      fs.writeFileSync(tmpPromptFile, promptWithImgs, "utf-8");
+      cliPromptArg = `Đọc toàn bộ yêu cầu & ngữ cảnh trong tệp "${tmpPromptFile}" rồi trả lời trực tiếp bằng tiếng Việt đúng yêu cầu.`;
+    }
+    args.push(`--print=${cliPromptArg}`);
 
     return await new Promise<CliExecResponse>((resolve) => {
       const child = spawn(bin.path, args, { cwd, shell: false, windowsHide: true });
+      let stdout = "";
+      let stderr = "";
+      let done = false;
+      let wasCancelled = false;
+      const cleanup = () => {
+        if (tmpPromptFile) {
+          try { if (fs.existsSync(tmpPromptFile)) fs.unlinkSync(tmpPromptFile); } catch {}
+        }
+      };
+      activeLocalJobs.set(jobId, {
+        kill: () => {
+          wasCancelled = true;
+          try { child.kill("SIGKILL"); } catch {}
+        },
+      });
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          activeLocalJobs.delete(jobId);
+          try { child.kill("SIGKILL"); } catch {}
+          cleanup();
+          resolve({ ok: false, engine: `antigravity/${resolvedModel}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi agy CLI`, via_daemon: false });
+        }
+      }, timeoutMs);
+      child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
+      child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
+      child.on("error", (err) => {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
+          cleanup();
+          resolve({ ok: false, engine: `antigravity/${resolvedModel}`, error: err.message, via_daemon: false });
+        }
+      });
+      child.on("close", (code) => {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          activeLocalJobs.delete(jobId);
+          cleanup();
+          if (wasCancelled) {
+            resolve({ ok: false, cancelled: true, engine: `antigravity/${resolvedModel}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
+            return;
+          }
+          const text = stdout.trim();
+          if (code === 0 && text) {
+            resolve({ ok: true, text, engine: `antigravity/${resolvedModel} (LIVE CLI)`, via_daemon: false });
+          } else {
+            resolve({ ok: false, engine: `antigravity/${resolvedModel}`, error: cleanCliErrorOutput(stderr, text, `agy exit ${code}`), via_daemon: false });
+          }
+        }
+      });
+    });
+  }
+
+  if (req.cli_tool === "codex") {
+    const bin = await findCliBinary(["codex"]);
+    if (!bin.installed) {
+      return { ok: false, engine: `codex/${req.model}`, error: "Chưa cài đặt `codex` (OpenAI Codex CLI) trên máy.", via_daemon: false };
+    }
+    const resolvedModel = resolveCodexCliModel(req.model);
+    const tmpOut = path.join(os.tmpdir(), `nextai_codex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
+    const sandbox =
+      req.permission_mode === "full-access"
+        ? "danger-full-access"
+        : req.permission_mode === "standard"
+        ? "workspace-write"
+        : "read-only";
+    const safeEffort = ["low", "medium", "high", "xhigh"].includes(String(req.effort || "").toLowerCase())
+      ? String(req.effort).toLowerCase()
+      : "low";
+    const codexArgs = [
+      "exec",
+      "--skip-git-repo-check",
+      "--sandbox",
+      sandbox,
+      "-c",
+      `model_reasoning_effort=${safeEffort}`,
+      "-o",
+      tmpOut,
+    ];
+    if (resolvedModel) {
+      codexArgs.push("-m", resolvedModel);
+    }
+    for (const imgPath of Array.isArray(req.images) ? req.images.slice(0, 3) : []) {
+      if (imgPath && fs.existsSync(imgPath)) codexArgs.push("-i", imgPath);
+    }
+    codexArgs.push("-");
+
+    const isCmd = /\.cmd$/i.test(bin.path);
+    const spawnCmd = isCmd ? "cmd.exe" : bin.path;
+    const spawnArgs = isCmd ? ["/c", bin.path, ...codexArgs] : codexArgs;
+
+    return await new Promise<CliExecResponse>((resolve) => {
+      const child = spawn(spawnCmd, spawnArgs, { cwd, shell: false, windowsHide: true });
       let stdout = "";
       let stderr = "";
       let done = false;
@@ -292,7 +461,8 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
           done = true;
           activeLocalJobs.delete(jobId);
           try { child.kill("SIGKILL"); } catch {}
-          resolve({ ok: false, engine: `antigravity/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi agy CLI`, via_daemon: false });
+          try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
+          resolve({ ok: false, engine: `codex/${resolvedModel || req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi codex CLI`, via_daemon: false });
         }
       }, timeoutMs);
       child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
@@ -302,93 +472,7 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
           done = true;
           clearTimeout(timer);
           activeLocalJobs.delete(jobId);
-          resolve({ ok: false, engine: `antigravity/${req.model}`, error: err.message, via_daemon: false });
-        }
-      });
-      child.on("close", (code) => {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          activeLocalJobs.delete(jobId);
-          if (wasCancelled) {
-            resolve({ ok: false, cancelled: true, engine: `antigravity/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
-            return;
-          }
-          const text = stdout.trim();
-          if (code === 0 && text) {
-            resolve({ ok: true, text, engine: `antigravity/${req.model} (LIVE CLI)`, via_daemon: false });
-          } else {
-            resolve({ ok: false, engine: `antigravity/${req.model}`, error: stderr.trim() || text || `agy exit ${code}`, via_daemon: false });
-          }
-        }
-      });
-    });
-  }
-
-  if (req.cli_tool === "codex") {
-    const bin = await findCliBinary(["codex"]);
-    if (!bin.installed) {
-      return { ok: false, engine: `codex/${req.model}`, error: "Chưa cài đặt `codex` (OpenAI Codex CLI) trên máy.", via_daemon: false };
-    }
-    const tmpOut = path.join(os.tmpdir(), `nextai_codex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
-    const sandbox =
-      req.permission_mode === "full-access"
-        ? "danger-full-access"
-        : req.permission_mode === "standard"
-        ? "workspace-write"
-        : "read-only";
-    const safeEffort = ["low", "medium", "high", "xhigh", "max", "ultra"].includes(String(req.effort || "").toLowerCase())
-      ? String(req.effort).toLowerCase()
-      : "medium";
-    const codexArgs = [
-      "exec",
-      "--skip-git-repo-check",
-      "--sandbox",
-      sandbox,
-      "-c",
-      `model_reasoning_effort="${safeEffort}"`,
-      "-o",
-      tmpOut,
-    ];
-    if (req.model && !/^codex-oauth$/i.test(req.model)) {
-      codexArgs.push("-m", req.model);
-    }
-    for (const imgPath of Array.isArray(req.images) ? req.images.slice(0, 3) : []) {
-      if (imgPath && fs.existsSync(imgPath)) codexArgs.push("-i", imgPath);
-    }
-    codexArgs.push("-");
-
-    const isCmd = /\.cmd$/i.test(bin.path);
-    const spawnCmd = isCmd ? "cmd.exe" : bin.path;
-    const spawnArgs = isCmd ? ["/c", bin.path, ...codexArgs] : codexArgs;
-
-    return await new Promise<CliExecResponse>((resolve) => {
-      const child = spawn(spawnCmd, spawnArgs, { cwd, shell: false, windowsHide: true });
-      let stderr = "";
-      let done = false;
-      let wasCancelled = false;
-      activeLocalJobs.set(jobId, {
-        kill: () => {
-          wasCancelled = true;
-          try { child.kill("SIGKILL"); } catch {}
-        },
-      });
-      const timer = setTimeout(() => {
-        if (!done) {
-          done = true;
-          activeLocalJobs.delete(jobId);
-          try { child.kill("SIGKILL"); } catch {}
-          try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
-          resolve({ ok: false, engine: `codex/${req.model}`, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi codex CLI`, via_daemon: false });
-        }
-      }, timeoutMs);
-      child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
-      child.on("error", (err) => {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          activeLocalJobs.delete(jobId);
-          resolve({ ok: false, engine: `codex/${req.model}`, error: err.message, via_daemon: false });
+          resolve({ ok: false, engine: `codex/${resolvedModel || req.model}`, error: err.message, via_daemon: false });
         }
       });
       child.on("close", (code) => {
@@ -403,14 +487,17 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
               fs.unlinkSync(tmpOut);
             } catch {}
           }
+          if (!reply && code === 0 && stdout.trim()) {
+            reply = stdout.trim();
+          }
           if (wasCancelled) {
-            resolve({ ok: false, cancelled: true, engine: `codex/${req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
+            resolve({ ok: false, cancelled: true, engine: `codex/${resolvedModel || req.model}`, error: "Chủ tịch đã dừng phiên trả lời.", via_daemon: false });
             return;
           }
           if (code === 0 && reply) {
-            resolve({ ok: true, text: reply, engine: `codex/${req.model} (${safeEffort}) (LIVE CLI)`, via_daemon: false });
+            resolve({ ok: true, text: reply, engine: `codex/${resolvedModel || "default"} (${safeEffort}) (LIVE CLI)`, via_daemon: false });
           } else {
-            resolve({ ok: false, engine: `codex/${req.model}`, error: stderr.trim() || `codex exit ${code}`, via_daemon: false });
+            resolve({ ok: false, engine: `codex/${resolvedModel || req.model}`, error: cleanCliErrorOutput(stderr, stdout, `codex exit ${code}`), via_daemon: false });
           }
         }
       });
@@ -421,7 +508,7 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
     });
   }
 
-  // Claude CLI
+  // Claude CLI (strip ANTHROPIC_API_KEY so stale OS/User env key never blocks Claude OAuth login)
   const bin = await findCliBinary(["claude"]);
   if (!bin.installed) {
     return { ok: false, engine: `claude/${req.model}`, error: "Chưa cài đặt `claude` (Claude Code CLI) trên máy.", via_daemon: false };
@@ -435,9 +522,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
   const isCmd = /\.cmd$/i.test(bin.path);
   const spawnCmd = isCmd ? "cmd.exe" : bin.path;
   const spawnArgs = isCmd ? ["/c", bin.path, ...claudeArgs] : claudeArgs;
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.ANTHROPIC_API_KEY;
 
   return await new Promise<CliExecResponse>((resolve) => {
-    const child = spawn(spawnCmd, spawnArgs, { cwd, shell: false, windowsHide: true });
+    const child = spawn(spawnCmd, spawnArgs, { cwd, env: cleanEnv, shell: false, windowsHide: true });
     let stdout = "";
     let stderr = "";
     let done = false;
@@ -476,10 +565,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
           return;
         }
         const text = stdout.trim();
-        if (code === 0 && text && !/invalid api key/i.test(text)) {
+        const badAuthOrBilling = /invalid api key|credit balance is too low|unauthorized|please run.*login/i.test(`${text} ${stderr}`);
+        if (code === 0 && text && !badAuthOrBilling) {
           resolve({ ok: true, text, engine: `claude/${req.model} (LIVE CLI)`, via_daemon: false });
         } else {
-          resolve({ ok: false, engine: `claude/${req.model}`, error: text || stderr.trim() || `claude exit ${code}`, via_daemon: false });
+          resolve({ ok: false, engine: `claude/${req.model}`, error: cleanCliErrorOutput(stderr, text, `claude exit ${code}`), via_daemon: false });
         }
       }
     });

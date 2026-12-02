@@ -2,6 +2,39 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-014",
+      "timestamp": "2026-12-02 09:11:33",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-019-HoaiNam",
+      "task_id": "SPCN-CLI-ADS-02122026-01",
+      "lesson": "Mọi bộ chạy tác vụ nền của phòng ban phải dùng chung động cơ CLI/Daemon đã kiểm chứng với khung chat, không giữ bản sao spawn cũ; luôn lọc dòng log khởi động khi báo lỗi CLI và đối khớp 100% tổng cộng giữa bảng chi tiết với bảng tổng quan.",
+      "related_error": "agent-runner-service cũ bỏ qua agy CLI, timeout 95s trên codex khi chạy song song 3 việc, cắt đầu stderr làm lộ log skill thay vì lỗi thật, và không gỡ ANTHROPIC_API_KEY hỏng khi gọi claude CLI.",
+      "distilled_error_id": "ERR-014"
+    },
+    {
+      "lesson_id": "LSN-013",
+      "timestamp": "2026-12-02 08:59:25",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-015-Trọng Nghĩa",
+      "task_id": "WD-ADS_0730-2026-12-02",
+      "lesson": "Luôn kéo trực tiếp Meta Graph API LIVE (tất cả TK) × Pancake POS LIVE đúng kỳ báo cáo 2026-12-01 cho mọi khung giờ 07:30/12:00/20:00.",
+      "related_error": "Không kéo được Meta Graph API LIVE cho ngày 2026-12-01: Thiếu META_ADS_ACCESS_TOKEN hoặc META_AD_ACCOUNT_ID trong .env.local. | Không kéo được Pancake POS LIVE cho ngày 2026-12-01: Thiếu PANCAKE_SHOP_ID hoặc PANCAKE_API_TOKEN trong .env.local.",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-012",
+      "timestamp": "2026-12-02 08:37:14",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "NV-AI-SYS-Antigravity",
+      "task_id": "FIX-ADS-WATCHDOG-20261202",
+      "lesson": "Moi bao cao Watchdog 07h30/12h00/20h00 phai goi truc tiep Meta Graph API (time_range dung ky) x Pancake POS LIVE va khong bao gio am tham dung CSV cu lam so lieu hom qua.",
+      "related_error": "NONE",
+      "distilled_error_id": "ERR-013"
+    },
+    {
       "lesson_id": "LSN-011",
       "timestamp": "2026-12-01 21:41:05",
       "department_id": "orch-san-pham-cong-nghe",

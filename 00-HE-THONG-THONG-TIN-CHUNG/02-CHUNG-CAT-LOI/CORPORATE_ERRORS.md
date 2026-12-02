@@ -71,3 +71,13 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-01 21:41:05)
 - **Nguyên nhân gốc:** File agent_tasks.json giữ nguyên execution_stage='RUNNING' sau khi server khởi động lại hoặc từ dữ liệu seed, trong khi UI dịch mọi status IN_PROGRESS thành 'Đang làm' dù không có worker nào chạy.
 - **Rào chắn phòng ngừa:** Dùng live-execution-state.ts làm nguồn chân lý duy nhất: chỉ hiển thị WORKING / '● Đang chạy thực tế' khi worker đang sống; mọi đầu việc IN_PROGRESS chưa có worker sống phải tự quy về QUEUED và hiển thị 'Chờ chạy tiếp' / 'Chờ thực hiện'.
+
+### ERR-013 — Bao cao Watchdog Ads 07h30 do sai so lieu tu CSV cu do bo qua Meta API va sai ten bien env
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 08:37:14)
+- **Nguyên nhân gốc:** ads-watchdog-service.ts khoa liveMeta=null cho ADS_0730, doc sai bien META_ACCESS_TOKEN thay vi META_ADS_ACCESS_TOKEN, va khong goi Pancake POS API nen roi ve daily_account_history.csv cu (2026-11-30 sang, 1.32M) thay vi du lieu that 2026-12-01 (13.78M).
+- **Rào chắn phòng ngừa:** Bat buoc keo Meta Graph API LIVE (du META_AD_ACCOUNT_IDS voi fallback META_ADS_ACCESS_TOKEN/META_ACCESS_TOKEN) va Pancake POS LIVE theo time_range chinh xac (yesterday cho 07:30, today cho 12:00/20:00); neu API loi phai ghi ro canh bao ERR-003, cam am tham dung CSV cu.
+
+### ERR-014 — Agent Runner bỏ qua Antigravity CLI, timeout 95s trên Codex & nhiễm ANTHROPIC_API_KEY cũ vào Claude CLI
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 09:11:33)
+- **Nguyên nhân gốc:** agent-runner-service.ts vẫn dùng runCliWithStdin cũ (shell:true, timeout 95s, thiếu agy CLI, giữ nguyên ANTHROPIC_API_KEY hết hạn trong env và cắt 220 ký tự đầu của stderr).
+- **Rào chắn phòng ngừa:** Thống nhất toàn bộ thực thi tác vụ qua executeViaSelectedCli + NextAI Local Daemon (timeout 240-300s, shell:false, ánh xạ slug CLI thật, lọc nhiễu stderr, gỡ ANTHROPIC_API_KEY khi gọi claude, hàng đợi tối đa 2 CLI đồng thời).

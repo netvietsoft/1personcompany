@@ -1,7 +1,5 @@
 import fs from "fs";
-import os from "os";
 import path from "path";
-import { spawn } from "child_process";
 import {
   appendActivityLog,
   getCompanyConfig,
@@ -23,6 +21,8 @@ import {
 } from "./agent-runtime-base";
 import { getModelRoutingConfig } from "./autonomy-service";
 import { clearLiveTaskRunning, markLiveTaskRunning } from "./live-execution-state";
+import { executeViaSelectedCli } from "./nextai-daemon-service";
+import { getSystemSettings } from "./system-settings-service";
 import {
   type AgentTask,
   type CeoBoardStore,
@@ -33,6 +33,24 @@ import { generateDesignImagesForTask, isVisualDesignTask, type GeneratedDesignAs
 import { appendAgentDeliveryToChat } from "./ceo-chat-service";
 
 const RUNNING_TASK_IDS = new Set<string>();
+const MAX_CONCURRENT_CLI_TASKS = 2;
+let activeCliTaskCount = 0;
+const cliTaskWaitQueue: Array<() => void> = [];
+
+async function acquireCliExecutionSlot(): Promise<void> {
+  if (activeCliTaskCount < MAX_CONCURRENT_CLI_TASKS) {
+    activeCliTaskCount++;
+    return;
+  }
+  await new Promise<void>((resolve) => cliTaskWaitQueue.push(resolve));
+  activeCliTaskCount++;
+}
+
+function releaseCliExecutionSlot(): void {
+  activeCliTaskCount = Math.max(0, activeCliTaskCount - 1);
+  const next = cliTaskWaitQueue.shift();
+  if (next) next();
+}
 
 function nowStr(): string {
   const d = new Date();
@@ -168,14 +186,18 @@ async function fetchLiveMetaAdsContext(envMap: Record<string, string>): Promise<
   for (const actId of accountIds.slice(0, 3)) {
     try {
       const fields = "campaign_name,spend,impressions,reach,clicks,ctr,cpm,actions,action_values";
-      const url = `https://graph.facebook.com/${apiVer}/${encodeURIComponent(actId)}/insights?level=campaign&date_preset=this_month&limit=25&fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(token)}`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-      const resp = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!resp.ok) continue;
-      const json: any = await resp.json();
-      const rows = Array.isArray(json?.data) ? json.data : [];
+      const rows: any[] = [];
+      let nextUrl: string | null = `https://graph.facebook.com/${apiVer}/${encodeURIComponent(actId)}/insights?level=campaign&date_preset=this_month&limit=200&fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(token)}`;
+      for (let page = 0; page < 4 && nextUrl; page++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
+        const resp = await fetch(nextUrl, { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!resp.ok) break;
+        const json: any = await resp.json();
+        if (Array.isArray(json?.data)) rows.push(...json.data);
+        nextUrl = json?.paging?.next || null;
+      }
       if (rows.length === 0) continue;
 
       let totalSpend = 0;
@@ -226,14 +248,39 @@ function collectCorporateContext(task: AgentTask, dept: any): string {
     `KPI Tập đoàn hiện tại: ${execRep?.executive_kpis?.group_kpi_avg_pct ?? "N/A"}%`,
   ];
 
-  // Extract any explicitly referenced BUSINESS DATA paths from task description (e.g. files uploaded in Chat)
+  // Extract any explicitly referenced BUSINESS DATA paths (including URL-encoded portal export links!)
   const descText = `${task.title || ""}\n${task.description || ""}`;
   const explicitPaths: string[] = [];
+  const addExplicit = (rawPath: string) => {
+    const clean = rawPath.replace(/[.,;:]+$/, "").trim();
+    if (clean && !explicitPaths.includes(clean)) explicitPaths.push(clean);
+  };
   const pathRegex = /BUSINESS DATA\/[^\s)\]`"'<>]+/gi;
   let m: RegExpExecArray | null;
   while ((m = pathRegex.exec(descText)) !== null) {
-    const clean = m[0].replace(/[.,;:]+$/, "");
-    if (!explicitPaths.includes(clean)) explicitPaths.push(clean);
+    addExplicit(m[0]);
+  }
+  const urlPathRegex = /[?&]path=([^&\s)\]`"'<>]+)/gi;
+  while ((m = urlPathRegex.exec(descText)) !== null) {
+    try {
+      const decoded = decodeURIComponent(m[1]).replace(/\\/g, "/");
+      if (/^BUSINESS DATA\//i.test(decoded)) addExplicit(decoded);
+    } catch {}
+  }
+
+  // Inline key content of explicitly referenced markdown/text reports (e.g. linked via /api/deliverables/export?path=...)
+  const rootResolved = path.resolve(root);
+  for (const rel of explicitPaths) {
+    if (!/\.(?:md|txt|csv|json)$/i.test(rel)) continue;
+    const abs = path.resolve(root, rel.replace(/\\/g, "/").replace(/^\/+/, ""));
+    if (!abs.startsWith(rootResolved + path.sep) || !fs.existsSync(abs)) continue;
+    try {
+      const st = fs.statSync(abs);
+      if (st.isFile() && st.size > 0 && st.size <= 300_000) {
+        const snippet = fs.readFileSync(abs, "utf-8").slice(0, 7500);
+        parts.push(`### Nội dung tệp được Chủ tịch dẫn chiếu trực tiếp (${rel})\n${snippet}`);
+      }
+    } catch {}
   }
 
   // Scoped Fashion Supply Chain slice (strictly filtered by department to avoid burning tokens!)
@@ -293,50 +340,6 @@ function collectCorporateContext(task: AgentTask, dept: any): string {
   );
 
   return parts.join("\n\n");
-}
-
-function runCliWithStdin(cmd: string, args: string[], stdinText: string, timeoutMs = 95000, cwd?: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(cmd, args, {
-      cwd: cwd || os.tmpdir(),
-      stdio: ["pipe", "pipe", "pipe"],
-      shell: process.platform === "win32",
-      windowsHide: true,
-    });
-    let stdout = "";
-    let stderr = "";
-    let finished = false;
-
-    const timer = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        try { child.kill("SIGKILL"); } catch {}
-        resolve({ ok: false, stdout, stderr: `${stderr}\n[TIMEOUT ${Math.round(timeoutMs / 1000)}s]` });
-      }
-    }, timeoutMs);
-
-    child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
-    child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
-    child.on("error", (err) => {
-      if (!finished) {
-        finished = true;
-        clearTimeout(timer);
-        resolve({ ok: false, stdout, stderr: err.message });
-      }
-    });
-    child.on("close", (code) => {
-      if (!finished) {
-        finished = true;
-        clearTimeout(timer);
-        resolve({ ok: code === 0, stdout: stdout.trim(), stderr: stderr.trim() });
-      }
-    });
-
-    try {
-      child.stdin?.write(stdinText, "utf-8");
-      child.stdin?.end();
-    } catch {}
-  });
 }
 
 async function callGeminiApi(model: string, prompt: string, apiKey: string): Promise<{ ok: boolean; text: string; error?: string }> {
@@ -402,81 +405,158 @@ async function runLiveModelWithFailover(
   preferredProvider: string,
   preferredModel: string,
   prompt: string,
-  envMap: Record<string, string>
+  envMap: Record<string, string>,
+  opts: { departmentId?: string; taskId?: string; images?: string[] } = {}
 ): Promise<{ ok: boolean; content: string; executedModel: string; notes: string }> {
   const errors: string[] = [];
   const tried = new Set<string>();
-
-  const attempts: Array<{ id: string; label: string; run: () => Promise<{ ok: boolean; text: string; error?: string }> }> = [];
+  const attempts: Array<{ id: string; label: string; run: () => Promise<{ ok: boolean; text: string; engine?: string; error?: string }> }> = [];
 
   const geminiKey = getEnvVal("GEMINI_API_KEY", envMap);
   const anthropicKey = getEnvVal("ANTHROPIC_API_KEY", envMap);
   const openaiKey = getEnvVal("OPENAI_API_KEY", envMap);
+  const settings = getSystemSettings();
+  const preferDaemon = settings.execution_engine_mode !== "DIRECT_CLI_API";
+  const root = getGroupRoot();
+  const images = Array.isArray(opts.images) ? opts.images : [];
+  const isAuditDept = opts.departmentId === "orch-ban-giam-sat";
 
-  const pushProviderAttempts = (prov: string, mod: string) => {
-    if (prov === "google" && geminiKey && !tried.has("google-api")) {
-      tried.add("google-api");
-      attempts.push({ id: "google-api", label: `google/${mod}`, run: () => callGeminiApi(mod, prompt, geminiKey) });
+  const pushAgyAttempt = (id: string, model: string, effort: string) => {
+    if (tried.has(id)) return;
+    tried.add(id);
+    attempts.push({
+      id,
+      label: `antigravity/${model}`,
+      run: async () => {
+        const r = await executeViaSelectedCli({
+          job_id: opts.taskId ? `TASK-${opts.taskId}-${id}` : undefined,
+          cli_tool: "agy",
+          model,
+          effort,
+          permission_mode: "read-only",
+          prompt,
+          images,
+          cwd: root,
+          timeout_ms: 240000,
+          prefer_daemon: preferDaemon,
+        });
+        return r.ok && (r.text || "").trim().length > 20
+          ? { ok: true, text: r.text!.trim(), engine: r.engine }
+          : { ok: false, text: "", error: r.error || "agy CLI failed" };
+      },
+    });
+  };
+
+  const pushCodexAttempt = (model: string, effort = "low") => {
+    if (tried.has("codex-cli")) return;
+    tried.add("codex-cli");
+    attempts.push({
+      id: "codex-cli",
+      label: `codex/${model || "default"}`,
+      run: async () => {
+        const r = await executeViaSelectedCli({
+          job_id: opts.taskId ? `TASK-${opts.taskId}-codex` : undefined,
+          cli_tool: "codex",
+          model: model || "codex-oauth",
+          effort,
+          permission_mode: "read-only",
+          prompt,
+          images,
+          cwd: root,
+          timeout_ms: 300000,
+          prefer_daemon: preferDaemon,
+        });
+        return r.ok && (r.text || "").trim().length > 20
+          ? { ok: true, text: r.text!.trim(), engine: r.engine }
+          : { ok: false, text: "", error: r.error || "Codex CLI failed" };
+      },
+    });
+  };
+
+  const pushClaudeCliAttempt = (model: string) => {
+    if (tried.has("claude-cli")) return;
+    tried.add("claude-cli");
+    attempts.push({
+      id: "claude-cli",
+      label: `claude/${model}`,
+      run: async () => {
+        const r = await executeViaSelectedCli({
+          job_id: opts.taskId ? `TASK-${opts.taskId}-claude` : undefined,
+          cli_tool: "claude",
+          model,
+          effort: "medium",
+          permission_mode: "read-only",
+          prompt,
+          cwd: root,
+          timeout_ms: 240000,
+          prefer_daemon: preferDaemon,
+        });
+        return r.ok && (r.text || "").trim().length > 20
+          ? { ok: true, text: r.text!.trim(), engine: r.engine }
+          : { ok: false, text: "", error: r.error || "Claude CLI failed" };
+      },
+    });
+  };
+
+  const pushProviderAttempts = (provRaw: string, modRaw: string) => {
+    const prov = String(provRaw || "").toLowerCase();
+    const mod = String(modRaw || "").trim();
+
+    if (prov === "antigravity" || prov === "google") {
+      const agyTarget = mod && !/imagen|veo/i.test(mod) ? mod : "gemini-4-neon-medium";
+      pushAgyAttempt(`agy-${agyTarget}`, agyTarget, "medium");
+      if (geminiKey && !tried.has("google-api")) {
+        tried.add("google-api");
+        attempts.push({ id: "google-api", label: `google/${mod || "gemini-2.5-flash"}`, run: () => callGeminiApi(mod || "gemini-2.5-flash", prompt, geminiKey) });
+      }
+      return;
     }
-    if (prov === "anthropic" && anthropicKey && !tried.has("anthropic-api")) {
-      tried.add("anthropic-api");
-      attempts.push({ id: "anthropic-api", label: `anthropic/${mod}`, run: () => callAnthropicApi(mod, prompt, anthropicKey) });
+
+    if (prov === "openai" || prov === "codex") {
+      if (openaiKey && !tried.has("openai-api")) {
+        tried.add("openai-api");
+        attempts.push({ id: "openai-api", label: `openai/${mod || "gpt-4.1-mini"}`, run: () => callOpenAiApi(mod || "gpt-4.1-mini", prompt, openaiKey) });
+      }
+      pushCodexAttempt(mod, "low");
+      return;
     }
-    if (prov === "openai" && openaiKey && !tried.has("openai-api")) {
-      tried.add("openai-api");
-      attempts.push({ id: "openai-api", label: `openai/${mod}`, run: () => callOpenAiApi(mod, prompt, openaiKey) });
-    }
-    if (prov === "openai" && !tried.has("codex-cli")) {
-      tried.add("codex-cli");
-      attempts.push({
-        id: "codex-cli",
-        label: "openai/codex-cli (OAuth LIVE)",
-        run: async () => {
-          const r = await runCliWithStdin(
-            "codex",
-            ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'model_reasoning_effort="low"', "-"],
-            prompt,
-            95000,
-            os.tmpdir()
-          );
-          return r.ok && r.stdout.length > 40
-            ? { ok: true, text: r.stdout }
-            : { ok: false, text: "", error: (r.stderr || r.stdout || "Codex CLI exit non-zero").slice(0, 220) };
-        },
-      });
-    }
-    if (prov === "anthropic" && !tried.has("claude-cli")) {
-      tried.add("claude-cli");
-      attempts.push({
-        id: "claude-cli",
-        label: `anthropic/claude-cli (${mod})`,
-        run: async () => {
-          const r = await runCliWithStdin("claude", ["-p", "--output-format", "text"], prompt, 90000);
-          const badAuth = /invalid api key|login|unauthorized/i.test(`${r.stdout} ${r.stderr}`);
-          return r.ok && !badAuth && r.stdout.length > 40
-            ? { ok: true, text: r.stdout }
-            : { ok: false, text: "", error: (r.stdout || r.stderr || "Claude CLI failed").slice(0, 220) };
-        },
-      });
+
+    if (prov === "anthropic" || prov === "claude") {
+      const agyClaudeModel = /opus/i.test(mod) ? "claude-opus-5-5-medium" : "claude-sonnet-5-5-medium";
+      pushAgyAttempt(`agy-${agyClaudeModel}`, agyClaudeModel, "medium");
+      pushClaudeCliAttempt(mod || "claude-sonnet-4-6");
+      if (anthropicKey && !tried.has("anthropic-api")) {
+        tried.add("anthropic-api");
+        attempts.push({ id: "anthropic-api", label: `anthropic/${mod || "claude-sonnet-4-6"}`, run: () => callAnthropicApi(mod || "claude-sonnet-4-6", prompt, anthropicKey) });
+      }
+      return;
     }
   };
 
-  // 1. Try preferred provider first
+  // 1. Try preferred department/routing provider first
   pushProviderAttempts(preferredProvider, preferredModel);
-  // 2. Smart auto-failover order (prioritize working API keys, then live verified OAuth Codex CLI, then Claude CLI)
-  pushProviderAttempts("google", "gemini-3.1-pro-preview");
-  pushProviderAttempts("openai", "gpt-5-codex");
-  pushProviderAttempts("anthropic", "claude-sonnet-4-6");
+
+  // 2. Smart failover keeping Cross-Model Audit independence for Ban Giam Sat
+  if (isAuditDept) {
+    pushCodexAttempt("codex-oauth", "low");
+    pushAgyAttempt("agy-claude-opus-5-5-medium", "claude-opus-5-5-medium", "medium");
+    pushAgyAttempt("agy-gemini-4-neon-medium", "gemini-4-neon-medium", "medium");
+  } else {
+    pushAgyAttempt("agy-gemini-4-neon-medium", "gemini-4-neon-medium", "medium");
+    pushAgyAttempt("agy-claude-sonnet-5-5-medium", "claude-sonnet-5-5-medium", "medium");
+    pushCodexAttempt("codex-oauth", "low");
+  }
 
   for (const att of attempts) {
     const res = await att.run();
     if (res.ok && res.text.trim()) {
+      const usedEngine = res.engine || att.label;
       const failoverNote = errors.length > 0 ? ` (tự chuyển dự phòng sau khi: ${errors.join("; ")})` : "";
       return {
         ok: true,
         content: res.text.trim(),
-        executedModel: att.label,
-        notes: `Thực thi AI LIVE bằng ${att.label}${failoverNote}`,
+        executedModel: usedEngine,
+        notes: `Thực thi AI LIVE bằng ${usedEngine}${failoverNote}`,
       };
     }
     errors.push(`${att.label}: ${res.error || "failed"}`);
@@ -578,10 +658,22 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
             .join("\n")
         : "";
 
+    const imgPaths: string[] = [];
+    const rxImg = /BUSINESS DATA\/[^\s)\]`"'<>]+\.(?:png|jpe?g|webp|gif)/gi;
+    let imMatch: RegExpExecArray | null;
+    while ((imMatch = rxImg.exec(`${task.title}\n${task.description}`)) !== null) {
+      if (!imgPaths.includes(imMatch[0])) imgPaths.push(imMatch[0]);
+    }
+    const rootAbs = path.resolve(getGroupRoot());
+    const imgAbsPaths = imgPaths
+      .map((rel) => path.resolve(rootAbs, rel.replace(/\\/g, "/").replace(/^\/+/, "")))
+      .filter((abs) => abs.startsWith(rootAbs + path.sep) && fs.existsSync(abs))
+      .slice(0, 3);
+
     const prompt = [
       `Bạn là AI Agent chính thức của doanh nghiệp, tuân thủ tuyệt đối luật không báo cáo ảo (ERR-003) và LUẬT TỐC ĐỘ THỜI GIAN THỰC:`,
       `- TUYỆT ĐỐI KHÔNG hẹn ngày mai, KHÔNG hẹn 2–3 ngày sau, KHÔNG viết "em đề xuất sẽ làm vào ngày...". Toàn bộ nội dung sản phẩm/thiết kế PHẢI HOÀN THÀNH NGAY LẬP TỨC trong báo cáo này!`,
-      `- TUYỆT ĐỐI KHÔNG chạy lệnh shell, KHÔNG đọc thêm file ngoài — dùng đúng dữ liệu đã cung cấp sẵn bên dưới.`,
+      `- TUYỆT ĐỐI KHÔNG chạy lệnh shell, KHÔNG đọc thêm file ngoài — dùng đúng dữ liệu đã cung cấp sẵn bên dưới${imgAbsPaths.length > 0 ? " (chỉ được phép xem ảnh đính kèm đã chỉ định)" : ""}.`,
       `Nhiệm vụ cần hoàn thành NGAY:`,
       `- Mã việc: ${task.task_id}`,
       `- Tiêu đề: ${task.title}`,
@@ -595,7 +687,7 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       liveMetaBlock ? `\n=== DỮ LIỆU META ADS LIVE VỪA KÉO TRỰC TIẾP TỪ GRAPH API ===\n${liveMetaBlock}` : "",
       designContextBlock,
       ``,
-      `Hãy xuất BÁO CÁO / HỒ SƠ THÀNH PHẨM HOÀN CHỈNH bằng tiếng Việt (Markdown rõ ràng có bảng thông số/số liệu, phân tích chi tiết từng hạng mục/mẫu thiết kế, kiểm soát rủi ro và đề xuất bước ra rập/triển khai ngay cho Chủ tịch). Chỉ trả về nội dung Markdown hoàn chỉnh.`,
+      `Hãy xuất BÁO CÁO / HỒ SƠ THÀNH PHẨM HOÀN CHỈNH bằng tiếng Việt (Markdown rõ ràng có bảng thông số/số liệu, phân tích chi tiết từng hạng mục, đối chiếu lỗi sai nếu có, kiểm soát rủi ro và đề xuất phương án triển khai ngay cho Chủ tịch). Chỉ trả về nội dung Markdown hoàn chỉnh.`,
     ].join("\n");
 
     // FULL-TOOL PASEO ENGINE: Automatically route Chrome / DevTools / Playwright / LDPlayer / Code tasks to live Paseo Agent!
@@ -606,13 +698,6 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
         (rtCfg.execution_mode === "AUTO" && needsFullToolExecution(`${task.title} ${task.description}`)));
 
     if (shouldUsePaseo) {
-      const imgPaths: string[] = [];
-      const rxImg = /BUSINESS DATA\/[^\s)\]`"'<>]+\.(?:png|jpe?g|webp|gif)/gi;
-      let imMatch: RegExpExecArray | null;
-      while ((imMatch = rxImg.exec(`${task.title}\n${task.description}`)) !== null) {
-        if (!imgPaths.includes(imMatch[0])) imgPaths.push(imMatch[0]);
-      }
-
       const paseoRes = await launchPaseoFullToolAgent({
         title: `[PHONG-${dept.code}] ${task.title}`,
         prompt,
@@ -648,7 +733,17 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       }
     }
 
-    const aiRes = await runLiveModelWithFailover(prefProvider, prefModel, prompt, envMap);
+    let aiRes: { ok: boolean; content: string; executedModel: string; notes: string };
+    await acquireCliExecutionSlot();
+    try {
+      aiRes = await runLiveModelWithFailover(prefProvider, prefModel, prompt, envMap, {
+        departmentId: dept.id,
+        taskId: task.task_id,
+        images: imgAbsPaths,
+      });
+    } finally {
+      releaseCliExecutionSlot();
+    }
 
     const finalLoc = findTaskLocation(taskId);
     if (!finalLoc) throw new Error(`Đầu việc '${taskId}' bị thay đổi trong lúc chạy.`);

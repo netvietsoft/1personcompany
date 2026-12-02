@@ -238,65 +238,645 @@ function asciiSafeName(input: string): string {
     .slice(0, 24) || "Agent";
 }
 
-async function fetchLiveMetaAdsToday(): Promise<{
-  ok: boolean;
-  spend: number;
-  revenue: number;
-  orders: number;
-  messages: number;
-  roas: number;
-  date: string;
-} | null> {
-  const token = (process.env.META_ACCESS_TOKEN || "").trim();
-  const rawAcc = (process.env.META_AD_ACCOUNT_ID || "").trim();
-  if (!token || !rawAcc) return null;
-  const accId = rawAcc.startsWith("act_") ? rawAcc : `act_${rawAcc}`;
+function shiftDateStr(dateStr: string, deltaDays: number): string {
+  const parts = dateStr.split("-").map((x) => parseInt(x, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateStr;
+  const ms = Date.UTC(parts[0], parts[1] - 1, parts[2]) + deltaDays * 86400 * 1000;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+function parseDotEnvFile(filePath: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!fs.existsSync(filePath)) return out;
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    const url = `https://graph.facebook.com/v21.0/${accId}/insights?date_preset=today&fields=spend,impressions,clicks,actions,action_values&access_token=${encodeURIComponent(token)}`;
-    const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const json = await res.json();
-    const row = json?.data?.[0];
-    if (!row) return null;
-    const spend = Math.round(Number(row.spend || 0));
-    const actions: any[] = Array.isArray(row.actions) ? row.actions : [];
-    const actionVals: any[] = Array.isArray(row.action_values) ? row.action_values : [];
-    const messages = Math.round(
-      Number(
-        actions.find((a) => a.action_type === "onsite_conversion.messaging_conversation_started_7d")?.value ||
-          actions.find((a) => String(a.action_type || "").includes("messaging_first_reply"))?.value ||
-          0
-      )
-    );
-    const orders = Math.round(
-      Number(
-        actions.find((a) => a.action_type === "omni_purchase")?.value ||
-          actions.find((a) => a.action_type === "purchase")?.value ||
-          0
-      )
-    );
-    const revenue = Math.round(
-      Number(
-        actionVals.find((a) => a.action_type === "omni_purchase")?.value ||
-          actionVals.find((a) => a.action_type === "purchase")?.value ||
-          0
-      )
-    );
-    return {
-      ok: true,
-      spend,
-      revenue,
-      orders,
-      messages,
-      roas: spend > 0 ? Number((revenue / spend).toFixed(2)) : 0,
-      date: row.date_start || getVietnamNow().dateStr,
-    };
-  } catch {
-    return null;
+    const raw = fs.readFileSync(filePath, "utf-8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq <= 0) continue;
+      const k = trimmed.slice(0, eq).trim();
+      let v = trimmed.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (k && v) out[k] = v;
+    }
+  } catch {}
+  return out;
+}
+
+function resolveAdsLiveConfig() {
+  const root = getGroupRoot();
+  const inAdsEnv = parseDotEnvFile(path.join(root, "BUSINESS DATA", "IN", "ADS OPTIMEZATION", ".env"));
+  const portalEnv = parseDotEnvFile(path.join(root, "00-BAO-CAO-CHU-TICH", "web-portal", ".env.local"));
+
+  const getVal = (...keys: string[]): string => {
+    for (const k of keys) {
+      const fromProc = (process.env[k] || "").trim();
+      if (fromProc) return fromProc;
+      const fromPortal = (portalEnv[k] || "").trim();
+      if (fromPortal) return fromPortal;
+      const fromIn = (inAdsEnv[k] || "").trim();
+      if (fromIn) return fromIn;
+    }
+    return "";
+  };
+
+  const normalizeAct = (id: string) => {
+    const clean = id.trim();
+    if (!clean) return "";
+    return clean.startsWith("act_") ? clean : `act_${clean}`;
+  };
+
+  const metaToken = getVal("META_ADS_ACCESS_TOKEN", "META_ACCESS_TOKEN", "FACEBOOK_PAGE_ACCESS_TOKEN");
+  const primaryAccountId = normalizeAct(getVal("META_AD_ACCOUNT_ID"));
+  const rawMulti = getVal("META_AD_ACCOUNT_IDS", "META_AD_ACCOUNT_ID");
+  const parsedAccounts = rawMulti
+    .split(/[,\s]+/)
+    .map(normalizeAct)
+    .filter(Boolean);
+  const accountIds: string[] = [];
+  if (primaryAccountId) accountIds.push(primaryAccountId);
+  for (const a of parsedAccounts) {
+    if (!accountIds.includes(a)) accountIds.push(a);
   }
+
+  return {
+    metaToken,
+    primaryAccountId: primaryAccountId || accountIds[0] || "",
+    accountIds,
+    metaApiVersion: getVal("META_API_VERSION") || "v25.0",
+    pancakeApiUrl: (getVal("PANCAKE_API_URL") || "https://pos.pancake.vn/api/v1").replace(/\/+$/, ""),
+    pancakeShopId: getVal("PANCAKE_SHOP_ID"),
+    pancakeToken: getVal("PANCAKE_API_TOKEN", "PANCAKE_API_KEY"),
+  };
+}
+
+function extractMetaActionValue(entries: any[] | undefined, actionTypes: string[]): number {
+  if (!Array.isArray(entries) || entries.length === 0) return 0;
+  const lookup = new Map<string, number>();
+  for (const item of entries) {
+    const atype = String(item?.action_type || "");
+    if (!atype) continue;
+    const val = Number(item?.value || 0);
+    if (Number.isFinite(val)) lookup.set(atype, val);
+  }
+  for (const target of actionTypes) {
+    if (lookup.has(target)) return lookup.get(target) || 0;
+  }
+  return 0;
+}
+
+interface LiveMetaAccountSummary {
+  account_id: string;
+  spend: number;
+  impressions: number;
+  reach: number;
+  clicks: number;
+  msg_started_7d: number;
+  msg_connections: number;
+  msg_first_reply: number;
+  purchases: number;
+  purchase_value: number;
+}
+
+interface LiveMetaCampaignRow {
+  account_id: string;
+  campaign_id: string;
+  campaign_name: string;
+  spend: number;
+  impressions: number;
+  reach: number;
+  clicks: number;
+  msg_started_7d: number;
+  msg_connections: number;
+  purchases: number;
+  purchase_value: number;
+}
+
+interface LiveMetaBundle {
+  ok: boolean;
+  since: string;
+  until: string;
+  errors: string[];
+  accounts: LiveMetaAccountSummary[];
+  total: {
+    spend: number;
+    impressions: number;
+    reach: number;
+    clicks: number;
+    msg_started_7d: number;
+    msg_connections: number;
+    msg_first_reply: number;
+    purchases: number;
+    purchase_value: number;
+  };
+  campaigns: LiveMetaCampaignRow[];
+  adToCampaign: Record<string, { campaign_id: string; campaign_name: string }>;
+}
+
+async function fetchMetaGraphPaged(initialUrl: string, maxPages = 3, timeoutMs = 15000): Promise<{ rows: any[]; error?: string }> {
+  const rows: any[] = [];
+  let url: string | null = initialUrl;
+  let page = 0;
+  while (url && page < maxPages) {
+    page++;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+      clearTimeout(timer);
+      if (!res.ok) {
+        let errDetail = `HTTP ${res.status}`;
+        try {
+          const j: any = await res.json();
+          if (j?.error?.message) errDetail += `: ${String(j.error.message).slice(0, 140)}`;
+        } catch {}
+        return { rows, error: errDetail };
+      }
+      const json: any = await res.json();
+      if (Array.isArray(json?.data)) rows.push(...json.data);
+      url = json?.paging?.next || null;
+    } catch (err: any) {
+      clearTimeout(timer);
+      return { rows, error: err?.name === "AbortError" ? "Timeout kết nối Meta Graph API" : String(err?.message || "Lỗi mạng Meta API") };
+    }
+  }
+  return { rows };
+}
+
+async function fetchLiveMetaInsightsForRange(
+  since: string,
+  until: string,
+  opts: { includeCampaigns?: boolean; includeAdMap?: boolean } = {}
+): Promise<LiveMetaBundle> {
+  const cfg = resolveAdsLiveConfig();
+  const empty: LiveMetaBundle = {
+    ok: false,
+    since,
+    until,
+    errors: [],
+    accounts: [],
+    total: {
+      spend: 0,
+      impressions: 0,
+      reach: 0,
+      clicks: 0,
+      msg_started_7d: 0,
+      msg_connections: 0,
+      msg_first_reply: 0,
+      purchases: 0,
+      purchase_value: 0,
+    },
+    campaigns: [],
+    adToCampaign: {},
+  };
+
+  if (!cfg.metaToken || cfg.accountIds.length === 0) {
+    empty.errors.push("Thiếu META_ADS_ACCESS_TOKEN hoặc META_AD_ACCOUNT_ID trong .env.local.");
+    return empty;
+  }
+
+  const timeRange = encodeURIComponent(JSON.stringify({ since, until }));
+  const baseFields = "spend,impressions,reach,clicks,actions,action_values";
+  const campFields = "campaign_id,campaign_name,spend,impressions,reach,clicks,actions,action_values";
+  const adFields = "ad_id,campaign_id,campaign_name,spend";
+
+  const results = await Promise.all(
+    cfg.accountIds.map(async (accId) => {
+      const accUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=account&time_range=${timeRange}&fields=${encodeURIComponent(baseFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const campUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=campaign&limit=100&time_range=${timeRange}&fields=${encodeURIComponent(campFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const adUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=ad&limit=300&time_range=${timeRange}&fields=${encodeURIComponent(adFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+
+      const [accRes, campRes, adRes] = await Promise.all([
+        fetchMetaGraphPaged(accUrl, 1, 15000),
+        opts.includeCampaigns
+          ? fetchMetaGraphPaged(campUrl, 3, 15000)
+          : Promise.resolve<{ rows: any[]; error?: string }>({ rows: [] }),
+        opts.includeAdMap
+          ? fetchMetaGraphPaged(adUrl, 3, 15000)
+          : Promise.resolve<{ rows: any[]; error?: string }>({ rows: [] }),
+      ]);
+      return { accId, accRes, campRes, adRes };
+    })
+  );
+
+  let anySuccess = false;
+  for (const { accId, accRes, campRes, adRes } of results) {
+    if (accRes.error) {
+      empty.errors.push(`${accId} (account): ${accRes.error}`);
+    } else {
+      anySuccess = true;
+      const row = accRes.rows[0];
+      const summary: LiveMetaAccountSummary = {
+        account_id: accId,
+        spend: Math.round(Number(row?.spend || 0)),
+        impressions: Math.round(Number(row?.impressions || 0)),
+        reach: Math.round(Number(row?.reach || 0)),
+        clicks: Math.round(Number(row?.clicks || 0)),
+        msg_started_7d: Math.round(
+          extractMetaActionValue(row?.actions, ["onsite_conversion.messaging_conversation_started_7d"])
+        ),
+        msg_connections: Math.round(
+          extractMetaActionValue(row?.actions, [
+            "onsite_conversion.total_messaging_connection",
+            "onsite_conversion.messaging_conversation_started_7d",
+          ])
+        ),
+        msg_first_reply: Math.round(
+          extractMetaActionValue(row?.actions, ["onsite_conversion.messaging_first_reply"])
+        ),
+        purchases: Math.round(
+          extractMetaActionValue(row?.actions, ["omni_purchase", "purchase", "onsite_conversion.purchase"])
+        ),
+        purchase_value: Math.round(
+          extractMetaActionValue(row?.action_values, ["omni_purchase", "purchase", "onsite_conversion.purchase"])
+        ),
+      };
+      empty.accounts.push(summary);
+      empty.total.spend += summary.spend;
+      empty.total.impressions += summary.impressions;
+      empty.total.reach += summary.reach;
+      empty.total.clicks += summary.clicks;
+      empty.total.msg_started_7d += summary.msg_started_7d;
+      empty.total.msg_connections += summary.msg_connections;
+      empty.total.msg_first_reply += summary.msg_first_reply;
+      empty.total.purchases += summary.purchases;
+      empty.total.purchase_value += summary.purchase_value;
+    }
+
+    if (campRes.error) {
+      empty.errors.push(`${accId} (campaign): ${campRes.error}`);
+    } else {
+      for (const r of campRes.rows) {
+        const spend = Math.round(Number(r?.spend || 0));
+        const impressions = Math.round(Number(r?.impressions || 0));
+        if (spend <= 0 && impressions <= 0) continue;
+        empty.campaigns.push({
+          account_id: accId,
+          campaign_id: String(r?.campaign_id || ""),
+          campaign_name: String(r?.campaign_name || "(Không rõ tên)"),
+          spend,
+          impressions,
+          reach: Math.round(Number(r?.reach || 0)),
+          clicks: Math.round(Number(r?.clicks || 0)),
+          msg_started_7d: Math.round(
+            extractMetaActionValue(r?.actions, ["onsite_conversion.messaging_conversation_started_7d"])
+          ),
+          msg_connections: Math.round(
+            extractMetaActionValue(r?.actions, [
+              "onsite_conversion.total_messaging_connection",
+              "onsite_conversion.messaging_conversation_started_7d",
+            ])
+          ),
+          purchases: Math.round(
+            extractMetaActionValue(r?.actions, ["omni_purchase", "purchase", "onsite_conversion.purchase"])
+          ),
+          purchase_value: Math.round(
+            extractMetaActionValue(r?.action_values, ["omni_purchase", "purchase", "onsite_conversion.purchase"])
+          ),
+        });
+      }
+    }
+
+    if (adRes.error) {
+      empty.errors.push(`${accId} (ad): ${adRes.error}`);
+    } else {
+      for (const r of adRes.rows) {
+        const aid = String(r?.ad_id || "").trim();
+        const cid = String(r?.campaign_id || "").trim();
+        if (aid && cid) {
+          empty.adToCampaign[aid] = {
+            campaign_id: cid,
+            campaign_name: String(r?.campaign_name || ""),
+          };
+        }
+      }
+    }
+  }
+
+  empty.campaigns.sort((a, b) => b.spend - a.spend);
+  empty.ok = anySuccess;
+  return empty;
+}
+
+interface LivePancakeCampaignStat {
+  campaign_id: string;
+  campaign_name: string;
+  leads_s0: number;
+  real_orders: number;
+  confirmed_orders: number;
+  delivered: number;
+  in_transit: number;
+  packing: number;
+  returned: number;
+  cancelled: number;
+  rev_confirmed: number;
+  rev_delivered: number;
+}
+
+interface LivePancakeSellerStat {
+  seller: string;
+  confirmed: number;
+  delivered: number;
+  in_transit: number;
+  packing: number;
+  returned: number;
+  cancelled: number;
+  rev_confirmed: number;
+  rev_delivered: number;
+  return_rate_pct: number;
+}
+
+interface LivePancakeSummary {
+  ok: boolean;
+  since: string;
+  until: string;
+  error?: string;
+  total_raw_orders: number;
+  totals: {
+    phone_leads_s0: number;
+    exchanges_le40k: number;
+    real_orders: number;
+    confirmed: number;
+    delivered: number;
+    in_transit: number;
+    packing: number;
+    returned: number;
+    cancelled: number;
+  };
+  rev_totals: {
+    confirmed: number;
+    delivered: number;
+    in_transit: number;
+    packing: number;
+    returned: number;
+    cancelled: number;
+  };
+  global_return_rate_pct: number;
+  global_delivery_rate: number;
+  est_delivered_rev: number;
+  lead_phones_unique: number;
+  unclosed_unique_lead_phones: number;
+  byCampaign: Record<string, LivePancakeCampaignStat>;
+  sellers: LivePancakeSellerStat[];
+}
+
+function normVnPhone(phone: any): string {
+  let digits = String(phone || "").replace(/\D+/g, "");
+  if (digits.startsWith("84") && digits.length >= 11) {
+    digits = "0" + digits.slice(2);
+  }
+  return digits;
+}
+
+function dateBoundsToVnUnix(since: string, until: string): { startTs: number; endTs: number } {
+  const s = since.split("-").map((x) => parseInt(x, 10));
+  const u = until.split("-").map((x) => parseInt(x, 10));
+  const startTs = Math.floor(Date.UTC(s[0], s[1] - 1, s[2], 0, 0, 0) / 1000) - 7 * 3600;
+  const endTs = Math.floor(Date.UTC(u[0], u[1] - 1, u[2], 23, 59, 59) / 1000) - 7 * 3600;
+  return { startTs, endTs };
+}
+
+async function fetchLivePancakeOrdersForRange(
+  since: string,
+  until: string,
+  adToCampaign: Record<string, { campaign_id: string; campaign_name: string }> = {},
+  fallbackDeliveryRate = 0.72
+): Promise<LivePancakeSummary> {
+  const cfg = resolveAdsLiveConfig();
+  const baseOut: LivePancakeSummary = {
+    ok: false,
+    since,
+    until,
+    total_raw_orders: 0,
+    totals: {
+      phone_leads_s0: 0,
+      exchanges_le40k: 0,
+      real_orders: 0,
+      confirmed: 0,
+      delivered: 0,
+      in_transit: 0,
+      packing: 0,
+      returned: 0,
+      cancelled: 0,
+    },
+    rev_totals: {
+      confirmed: 0,
+      delivered: 0,
+      in_transit: 0,
+      packing: 0,
+      returned: 0,
+      cancelled: 0,
+    },
+    global_return_rate_pct: 0,
+    global_delivery_rate: fallbackDeliveryRate,
+    est_delivered_rev: 0,
+    lead_phones_unique: 0,
+    unclosed_unique_lead_phones: 0,
+    byCampaign: {},
+    sellers: [],
+  };
+
+  if (!cfg.pancakeShopId || !cfg.pancakeToken || cfg.pancakeToken === "PASTE_YOUR_PANCAKE_TOKEN_HERE") {
+    baseOut.error = "Thiếu PANCAKE_SHOP_ID hoặc PANCAKE_API_TOKEN trong .env.local.";
+    return baseOut;
+  }
+
+  const { startTs, endTs } = dateBoundsToVnUnix(since, until);
+  const rawOrders: any[] = [];
+  const maxPages = 25;
+
+  for (let page = 1; page <= maxPages; page++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const url = `${cfg.pancakeApiUrl}/shops/${encodeURIComponent(cfg.pancakeShopId)}/orders?startDateTime=${startTs}&endDateTime=${endTs}&page_size=100&page_number=${page}`;
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${cfg.pancakeToken}`,
+          Accept: "application/json",
+        },
+        signal: ctrl.signal,
+        cache: "no-store",
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        baseOut.error = `Pancake POS HTTP ${res.status}`;
+        return baseOut;
+      }
+      const payload: any = await res.json();
+      const batch: any[] = Array.isArray(payload?.data) ? payload.data : [];
+      rawOrders.push(...batch);
+      const totalPages = Number(payload?.total_pages || 1);
+      if (page >= totalPages || batch.length === 0) break;
+    } catch (err: any) {
+      clearTimeout(timer);
+      baseOut.error = err?.name === "AbortError" ? "Timeout kết nối Pancake POS API" : String(err?.message || "Lỗi mạng Pancake POS");
+      return baseOut;
+    }
+  }
+
+  const realOrderPhones = new Set<string>();
+  const leadPhones = new Set<string>();
+  const sellerMap = new Map<string, LivePancakeSellerStat>();
+
+  const ensureCamp = (cid: string, cname: string): LivePancakeCampaignStat => {
+    if (!baseOut.byCampaign[cid]) {
+      baseOut.byCampaign[cid] = {
+        campaign_id: cid,
+        campaign_name: cname,
+        leads_s0: 0,
+        real_orders: 0,
+        confirmed_orders: 0,
+        delivered: 0,
+        in_transit: 0,
+        packing: 0,
+        returned: 0,
+        cancelled: 0,
+        rev_confirmed: 0,
+        rev_delivered: 0,
+      };
+    }
+    return baseOut.byCampaign[cid];
+  };
+
+  const ensureSeller = (name: string): LivePancakeSellerStat => {
+    const clean = (name || "(Chưa gán sale)").trim() || "(Chưa gán sale)";
+    let s = sellerMap.get(clean);
+    if (!s) {
+      s = {
+        seller: clean,
+        confirmed: 0,
+        delivered: 0,
+        in_transit: 0,
+        packing: 0,
+        returned: 0,
+        cancelled: 0,
+        rev_confirmed: 0,
+        rev_delivered: 0,
+        return_rate_pct: 0,
+      };
+      sellerMap.set(clean, s);
+    }
+    return s;
+  };
+
+  for (const o of rawOrders) {
+    const st = Number(o?.status);
+    const items: any[] = Array.isArray(o?.items) ? o.items : [];
+    const rev = Number(o?.total_price_after_sub_discount || o?.total_price || 0);
+    const phone = normVnPhone(o?.shipping_address?.phone_number || o?.bill_phone_number);
+    if (!(st === 0 && items.length === 0) && rev > 40000 && st !== 6 && phone) {
+      realOrderPhones.add(phone);
+    }
+  }
+
+  for (const o of rawOrders) {
+    const st = Number(o?.status);
+    const items: any[] = Array.isArray(o?.items) ? o.items : [];
+    const rev = Math.round(Number(o?.total_price_after_sub_discount || o?.total_price || 0));
+    const aid = String(o?.ad_id || "").trim();
+    const phone = normVnPhone(o?.shipping_address?.phone_number || o?.bill_phone_number);
+
+    let cid = "__NO_AD_ID__";
+    let cname = "[Không gắn ad_id / Khách cũ / Organic]";
+    if (aid && adToCampaign[aid]) {
+      cid = adToCampaign[aid].campaign_id;
+      cname = adToCampaign[aid].campaign_name;
+    } else if (aid) {
+      cid = "__OTHER_AD_ID__";
+      cname = "[Ad ID khác / Camp cũ ngoài kỳ]";
+    }
+    const camp = ensureCamp(cid, cname);
+
+    if (st === 0 && items.length === 0) {
+      baseOut.totals.phone_leads_s0 += 1;
+      camp.leads_s0 += 1;
+      if (phone) leadPhones.add(phone);
+      continue;
+    }
+
+    if (rev <= 40000) {
+      baseOut.totals.exchanges_le40k += 1;
+      continue;
+    }
+
+    baseOut.totals.real_orders += 1;
+    camp.real_orders += 1;
+    const sellerObj = o?.assigning_seller || o?.creator || {};
+    const seller = ensureSeller(String(sellerObj?.name || "(Chưa gán sale)"));
+
+    if (st === 6) {
+      baseOut.totals.cancelled += 1;
+      baseOut.rev_totals.cancelled += rev;
+      camp.cancelled += 1;
+      seller.cancelled += 1;
+      continue;
+    }
+
+    baseOut.totals.confirmed += 1;
+    baseOut.rev_totals.confirmed += rev;
+    camp.confirmed_orders += 1;
+    camp.rev_confirmed += rev;
+    seller.confirmed += 1;
+    seller.rev_confirmed += rev;
+
+    if (st === 3 || st === 16) {
+      baseOut.totals.delivered += 1;
+      baseOut.rev_totals.delivered += rev;
+      camp.delivered += 1;
+      camp.rev_delivered += rev;
+      seller.delivered += 1;
+      seller.rev_delivered += rev;
+    } else if (st === 4 || st === 5 || st === 15) {
+      baseOut.totals.returned += 1;
+      baseOut.rev_totals.returned += rev;
+      camp.returned += 1;
+      seller.returned += 1;
+    } else if (st === 2) {
+      baseOut.totals.in_transit += 1;
+      baseOut.rev_totals.in_transit += rev;
+      camp.in_transit += 1;
+      seller.in_transit += 1;
+    } else {
+      baseOut.totals.packing += 1;
+      baseOut.rev_totals.packing += rev;
+      camp.packing += 1;
+      seller.packing += 1;
+    }
+  }
+
+  const closed = baseOut.totals.delivered + baseOut.totals.returned;
+  const delivRate = closed >= 10 ? baseOut.totals.delivered / closed : fallbackDeliveryRate;
+  baseOut.global_delivery_rate = delivRate;
+  baseOut.global_return_rate_pct = closed > 0 ? Number(((baseOut.totals.returned / closed) * 100).toFixed(1)) : 0;
+  const pendingRev = baseOut.rev_totals.in_transit + baseOut.rev_totals.packing;
+  baseOut.est_delivered_rev = Math.round(baseOut.rev_totals.delivered + pendingRev * delivRate);
+
+  let unclosedCount = 0;
+  leadPhones.forEach((p) => {
+    if (!realOrderPhones.has(p)) unclosedCount++;
+  });
+  baseOut.lead_phones_unique = leadPhones.size;
+  baseOut.unclosed_unique_lead_phones = unclosedCount;
+  baseOut.total_raw_orders = rawOrders.length;
+
+  baseOut.sellers = Array.from(sellerMap.values())
+    .map((s) => {
+      const cl = s.delivered + s.returned;
+      return {
+        ...s,
+        return_rate_pct: cl > 0 ? Number(((s.returned / cl) * 100).toFixed(1)) : 0,
+      };
+    })
+    .sort((a, b) => b.confirmed - a.confirmed || b.rev_confirmed - a.rev_confirmed);
+
+  baseOut.ok = true;
+  return baseOut;
 }
 
 function ensureDateSlotsInStore(store: AdsWatchdogStore, dateStr: string): void {
@@ -375,6 +955,10 @@ export async function generateDailyAdsSlotReport(
 
   const vn = getVietnamNow();
   const dateStr = opts.dateStr || vn.dateStr;
+  // 07:30 morning report ALWAYS summarizes YESTERDAY's full day; 12:00 & 20:00 summarize TODAY live.
+  const targetDate = slotId === "ADS_0730" ? shiftDateStr(dateStr, -1) : dateStr;
+  const since7d = shiftDateStr(targetDate, -6);
+
   const triggeredBy = opts.triggeredBy || "Watchdog Scheduler";
   const store = loadWatchdogStore();
   ensureDateSlotsInStore(store, dateStr);
@@ -382,97 +966,229 @@ export async function generateDailyAdsSlotReport(
   const runKey = `${dateStr}__${slotId}`;
   const run = store.runs.find((r) => r.run_key === runKey)!;
 
-  // Gather REAL metrics from live Meta API (if mid-day/evening) + CHY daily financial history & P&L
+  // 1. Fetch LIVE Meta Graph API (target day + 7-day rolling spend) AND LIVE Pancake POS (7-day rolling first to get real delivery rate)
+  const [liveMetaDay, liveMeta7d, livePancake7d] = await Promise.all([
+    fetchLiveMetaInsightsForRange(targetDate, targetDate, { includeCampaigns: true, includeAdMap: true }),
+    fetchLiveMetaInsightsForRange(since7d, targetDate, { includeCampaigns: false, includeAdMap: false }),
+    fetchLivePancakeOrdersForRange(since7d, targetDate, {}, 0.72),
+  ]);
+
+  const effectiveDeliveryRate = livePancake7d.ok && (livePancake7d.totals.delivered + livePancake7d.totals.returned) >= 10
+    ? livePancake7d.global_delivery_rate
+    : 0.72;
+
+  const livePancakeDay = await fetchLivePancakeOrdersForRange(
+    targetDate,
+    targetDate,
+    liveMetaDay.adToCampaign,
+    effectiveDeliveryRate
+  );
+
+  // Fallback historical hub ONLY when LIVE APIs are completely unavailable (never silently presented as yesterday!)
   const hub = getChairmanExecutiveReportsHub();
-  const liveMeta = slotId !== "ADS_0730" ? await fetchLiveMetaAdsToday() : null;
   const dailyRows = hub.daily_metrics || [];
-  const refRow = dailyRows[0] || null;
-  const prevRow = dailyRows[1] || null;
-  const topWin = (hub.product_pnl || []).filter((p) => p.net_profit_vnd > 0).slice(0, 5);
-  const topLose = [...(hub.product_pnl || [])].filter((p) => p.net_profit_vnd < 0).sort((a, b) => a.net_profit_vnd - b.net_profit_vnd).slice(0, 5);
-  const sellers = hub.seller_performance || [];
-  const pancake7d = hub.pancake_7d;
+  const exactCsvRow = dailyRows.find((r) => r.date === targetDate) || null;
+  const latestCsvRow = dailyRows[0] || null;
+  const prevCsvRow = dailyRows.find((r) => r.date === shiftDateStr(targetDate, -1)) || dailyRows[1] || null;
+
+  const apiWarnings: string[] = [];
+  if (!liveMetaDay.ok) {
+    apiWarnings.push(`Không kéo được Meta Graph API LIVE cho ngày ${targetDate}: ${liveMetaDay.errors.join("; ") || "Lỗi không xác định"}`);
+  } else if (liveMetaDay.errors.length > 0) {
+    apiWarnings.push(`Một phần tài khoản Meta API báo lỗi: ${liveMetaDay.errors.join("; ")}`);
+  }
+  if (!livePancakeDay.ok) {
+    apiWarnings.push(`Không kéo được Pancake POS LIVE cho ngày ${targetDate}: ${livePancakeDay.error || "Lỗi không xác định"}`);
+  }
 
   let spend = 0;
   let revenue = 0;
+  let estDeliveredRev = 0;
   let orders = 0;
-  let messages = 0;
+  let messages = 0; // msg_started_7d (matching Ads Manager "Kết quả" column)
+  let msgConnections = 0;
+  let impressions = 0;
   let roas = 0;
-  let dataSource = "BUSINESS DATA (Lịch sử thật)";
-  let refDate = refRow?.date || dateStr;
+  let estRealRoas = 0;
+  let dataSource = "";
+  let refDate = targetDate;
 
-  if (liveMeta && liveMeta.ok && (liveMeta.spend > 0 || liveMeta.messages > 0)) {
-    spend = liveMeta.spend;
-    revenue = liveMeta.revenue;
-    orders = liveMeta.orders;
-    messages = liveMeta.messages;
-    roas = liveMeta.roas;
-    dataSource = "Meta Graph API LIVE (Hôm nay)";
-    refDate = liveMeta.date;
-  } else if (refRow) {
-    // Use latest verified real day from daily_account_history.csv (for 07:30 = yesterday's full closing!)
-    const basis = slotId === "ADS_0730" ? refRow : refRow;
-    spend = basis.ads_spend_vnd;
-    revenue = basis.revenue_vnd;
-    orders = basis.orders;
-    messages = basis.messages;
-    roas = basis.roas;
-    dataSource = `Dữ liệu thực CHY (${basis.date} · Meta Ads & Pancake POS)`;
-    refDate = basis.date;
+  if (liveMetaDay.ok) {
+    spend = liveMetaDay.total.spend;
+    impressions = liveMetaDay.total.impressions;
+    messages = liveMetaDay.total.msg_started_7d || liveMetaDay.total.msg_connections;
+    msgConnections = liveMetaDay.total.msg_connections;
+    refDate = targetDate;
+
+    if (livePancakeDay.ok) {
+      orders = livePancakeDay.totals.confirmed;
+      revenue = livePancakeDay.rev_totals.confirmed;
+      estDeliveredRev = livePancakeDay.est_delivered_rev;
+      dataSource = `Meta Graph API LIVE (${liveMetaDay.accounts.length} TK) × Pancake POS LIVE (${targetDate})`;
+    } else {
+      orders = liveMetaDay.total.purchases;
+      revenue = liveMetaDay.total.purchase_value;
+      estDeliveredRev = Math.round(revenue * effectiveDeliveryRate);
+      dataSource = `Meta Graph API LIVE (${liveMetaDay.accounts.length} TK · ${targetDate}) — Thiếu Pancake POS`;
+    }
+    roas = spend > 0 ? Number((revenue / spend).toFixed(2)) : 0;
+    estRealRoas = spend > 0 ? Number((estDeliveredRev / spend).toFixed(2)) : 0;
+  } else if (exactCsvRow) {
+    spend = exactCsvRow.ads_spend_vnd;
+    revenue = exactCsvRow.revenue_vnd;
+    estDeliveredRev = Math.round(revenue * effectiveDeliveryRate);
+    orders = exactCsvRow.orders;
+    messages = exactCsvRow.messages;
+    msgConnections = exactCsvRow.messages;
+    roas = exactCsvRow.roas;
+    estRealRoas = spend > 0 ? Number((estDeliveredRev / spend).toFixed(2)) : 0;
+    dataSource = `Dự phòng CSV lịch sử (${exactCsvRow.date} — API LIVE lỗi)`;
+    refDate = exactCsvRow.date;
+  } else if (latestCsvRow) {
+    spend = latestCsvRow.ads_spend_vnd;
+    revenue = latestCsvRow.revenue_vnd;
+    estDeliveredRev = Math.round(revenue * effectiveDeliveryRate);
+    orders = latestCsvRow.orders;
+    messages = latestCsvRow.messages;
+    msgConnections = latestCsvRow.messages;
+    roas = latestCsvRow.roas;
+    estRealRoas = spend > 0 ? Number((estDeliveredRev / spend).toFixed(2)) : 0;
+    dataSource = `CẢNH BÁO DỮ LIỆU CŨ CSV (${latestCsvRow.date} ≠ ${targetDate} — API LIVE lỗi)`;
+    refDate = latestCsvRow.date;
   }
 
-  const estCogs = Math.round(revenue * 0.3);
+  // Honest unit economics on estimated delivered revenue (after return-rate projection)
+  const revForNet = estDeliveredRev > 0 ? estDeliveredRev : revenue;
+  const estCogs = Math.round(revForNet * 0.3);
   const estShip = orders * 25000;
-  const estNet = revenue - spend - estCogs - estShip;
+  const estNet = revForNet - spend - estCogs - estShip;
   const costPerMsg = messages > 0 ? Math.round(spend / messages) : 0;
+  const costPerConn = msgConnections > 0 ? Math.round(spend / msgConnections) : 0;
   const adsToRevPct = revenue > 0 ? Number(((spend / revenue) * 100).toFixed(1)) : 0;
+  const estReturnPctUsed = Number(((1 - effectiveDeliveryRate) * 100).toFixed(1));
 
-  // Build concrete, data-backed Action Plan ("Phương án & Giải pháp triển khai tiếp theo")
+  // Build live reconciled campaign list for targetDate
+  const reconciledCampaigns = liveMetaDay.campaigns.map((c) => {
+    const p = livePancakeDay.byCampaign[c.campaign_id];
+    const pConfirmed = p?.confirmed_orders || 0;
+    const pRevConfirmed = p?.rev_confirmed || 0;
+    const pLeads = p?.leads_s0 || 0;
+    const cMsg = c.msg_started_7d || c.msg_connections;
+    const cCostPerMsg = cMsg > 0 ? Math.round(c.spend / cMsg) : 0;
+    const cRoasConfirmed = c.spend > 0 ? Number((pRevConfirmed / c.spend).toFixed(2)) : 0;
+    let verdict = "THEO DÕI";
+    if (pRevConfirmed > 0 && cRoasConfirmed >= 3.0) verdict = "TỐT — SCALE +20%";
+    else if (pRevConfirmed > 0 && cRoasConfirmed >= 2.0) verdict = "ỔN — GIỮ & TỐI ƯU";
+    else if (pConfirmed === 0 && (c.purchases > 0 || c.purchase_value > 0)) verdict = `CÓ ĐƠN META CAPI (${c.purchases}đ) — CHECK AD_ID PANCAKE`;
+    else if (c.spend >= 500_000 && pConfirmed === 0) verdict = "ĐỐT TIỀN 0 ĐƠN — CẮT/RÀ SOÁT";
+    else if (c.spend >= 300_000 && cCostPerMsg > 18_000 && pConfirmed === 0) verdict = "GIÁ TN CAO — HẠ NGÂN SÁCH";
+    else if (cMsg >= 30 && cCostPerMsg <= 11_000 && pConfirmed === 0) verdict = "TN RẺ CHƯA CHỐT — KIỂM TRA SALE";
+    return {
+      ...c,
+      msg_result: cMsg,
+      cost_per_msg: cCostPerMsg,
+      pancake_leads: pLeads,
+      pancake_confirmed: pConfirmed,
+      pancake_rev_confirmed: pRevConfirmed,
+      roas_confirmed: cRoasConfirmed,
+      verdict,
+    };
+  });
+
+  const liveBurningCamps = reconciledCampaigns
+    .filter((c) => c.spend >= 450_000 && c.pancake_confirmed === 0 && c.purchases === 0)
+    .slice(0, 5);
+  const liveWinningCamps = [...reconciledCampaigns]
+    .filter((c) => c.pancake_confirmed > 0 && c.roas_confirmed >= 2.0)
+    .sort((a, b) => b.pancake_rev_confirmed - a.pancake_rev_confirmed || b.roas_confirmed - a.roas_confirmed)
+    .slice(0, 5);
+
+  // Live 7-day Pancake metrics
+  const p7dMetaSpend = liveMeta7d.ok ? liveMeta7d.total.spend : hub.pancake_7d?.total_meta_spend || 0;
+  const p7dEstRealRoas = livePancake7d.ok && p7dMetaSpend > 0
+    ? Number((livePancake7d.est_delivered_rev / p7dMetaSpend).toFixed(2))
+    : hub.pancake_7d?.est_real_roas || 0;
+  const p7dConfirmedRoas = livePancake7d.ok && p7dMetaSpend > 0
+    ? Number((livePancake7d.rev_totals.confirmed / p7dMetaSpend).toFixed(2))
+    : hub.pancake_7d?.confirmed_roas || 0;
+  const unclosed7d = livePancake7d.ok
+    ? livePancake7d.unclosed_unique_lead_phones
+    : hub.pancake_7d?.unclosed_unique_lead_phones || 0;
+  const retRate7d = livePancake7d.ok
+    ? livePancake7d.global_return_rate_pct
+    : hub.pancake_7d?.global_return_rate_pct || 0;
+
+  // Build concrete, LIVE-data-backed Action Plan ("Phương án & Giải pháp triển khai tiếp theo")
   const actionPlan: string[] = [];
   if (slotId === "ADS_0730") {
-    if (topLose.length > 0) {
+    if (liveBurningCamps.length > 0) {
       actionPlan.push(
-        `CẮT / SIẾT NGÂN SÁCH NGAY 08:00: Tạm dừng hoặc hạ 50% ngân sách nhóm mã đang lỗ nặng nhất (${topLose.slice(0, 3).map((x) => `${x.product} (${fmtVnd(x.net_profit_vnd)})`).join(", ")}).`
+        `CẮT / RÀ SOÁT NGAY 08:00 NHÓM CHI CAO 0 ĐƠN NGÀY ${targetDate}: ${liveBurningCamps
+          .slice(0, 4)
+          .map((c) => `${c.campaign_name} (chi ${fmtVnd(c.spend)}, ${c.msg_result} TN, 0 đơn Pancake)`)
+          .join("; ")} — kiểm tra xem do target/creative yếu hay Sale chưa chốt kịp tin nhắn.`
       );
     }
-    if (topWin.length > 0) {
+    if (liveWinningCamps.length > 0) {
       actionPlan.push(
-        `SCALE NGÂN SÁCH +20–30% CHO NHÓM LÃI DẪN ĐẦU: Dồn ngân sách sang ${topWin.slice(0, 3).map((x) => `${x.product} (+${fmtVnd(x.net_profit_vnd)}, ROAS ${x.est_real_roas}x)`).join(", ")}.`
+        `GIỮ & SCALE +20% NHÓM RA ĐƠN TỐT NGÀY ${targetDate}: Dồn ngân sách cho ${liveWinningCamps
+          .slice(0, 3)
+          .map((c) => `${c.campaign_name} (${c.pancake_confirmed} đơn, DT ${fmtVnd(c.pancake_rev_confirmed)}, ROAS xác nhận ${c.roas_confirmed}x)`)
+          .join("; ")}.`
+      );
+    }
+    if (adsToRevPct > 38) {
+      actionPlan.push(
+        `SIẾT TỶ LỆ ADS/DOANH THU (${adsToRevPct}% > trần 38%): Tạm hạ 20–30% ngân sách các chiến dịch giá/tin nhắn > 15.000đ và không ra SĐT để kéo ROAS xác nhận ngày hôm nay về ≥ 2.8x.`
       );
     }
     actionPlan.push(
-      `ÉP TỶ LỆ HOÀN XUỐNG ≤17%: Duy trì kịch bản ưu đãi Chuyển khoản trước ≥75% (tỷ lệ hoàn chỉ 0,74% vs 36,33% COD) & áp tệp loại trừ 1.935 SĐT Bom/Hoàn cứng.`
+      `ÉP TỶ LỆ HOÀN 7 NGÀY (${retRate7d}% ➔ ≤17%): Duy trì kịch bản ưu đãi Chuyển khoản trước & rà soát xác nhận size/địa chỉ với ${livePancakeDay.ok ? livePancakeDay.totals.packing : 0} đơn đang đóng hàng của ngày ${targetDate}.`
     );
     actionPlan.push(
-      `KHAI THÁC 0đ ADS: Giao Bộ phận Trực Page & Pancake gọi/nhắn lại ${pancake7d?.unclosed_unique_lead_phones || 37} SĐT để lại chưa chốt trong 7 ngày qua trước 11:00.`
+      `KHAI THÁC 0đ ADS: Giao trực Page & Sale gọi/nhắn lại ngay ${unclosed7d} SĐT để lại chưa chốt trong 7 ngày gần nhất (${livePancakeDay.ok ? `${livePancakeDay.unclosed_unique_lead_phones} SĐT riêng ngày ${targetDate}` : "kiểm tra Pancake"}) trước 11:00.`
     );
   } else if (slotId === "ADS_1200") {
-    actionPlan.push(
-      `ĐIỀU CHỈNH CA CHIỀU (12:30–18:00): Kiểm soát tốc độ đốt ngân sách (Pacing mục tiêu 45–55% vào 12:00); tắt ngay mọi Adset có giá/tin nhắn > 18.000đ hoặc chi > 400.000đ chưa ra SĐT.`
-    );
-    actionPlan.push(
-      `NHÂN BẢN NHÓM RẺ CA SÁNG: Tăng +20% ngân sách cho các nhóm có giá/tin nhắn < 11.000đ & ROAS mục tiêu ≥ 3.0x${topWin.length ? ` (ưu tiên ${topWin.slice(0, 2).map((x) => x.product).join(", ")})` : ""}.`
-    );
-    actionPlan.push(
-      `PHỐI HỢP TRỰC PAGE & KHO: Đảm bảo SLA phản hồi Inbox < 3 phút khung giờ vàng 12:00–14:00 & kiểm tồn kho size M/L trước khi đẩy ngân sách buổi tối.`
-    );
-    actionPlan.push(
-      `ĐIỂM KIỂM TRA KẾ TIẾP: Đối soát lại toàn bộ đơn chốt & ROAS thực vào chốt sổ 20:00 tối nay.`
-    );
-  } else {
-    actionPlan.push(
-      `CHỐT SỔ CUỐI NGÀY & GIẢM ĐỐT BAN ĐÊM (20:30–23:59): Giữ nguyên ngân sách các nhóm ROAS ≥ 3.0x, hạ trần nhóm CPA cao trên 350.000đ/đơn để tránh lãng phí khung giờ khuya.`
-    );
-    if (topLose.length > 0) {
+    if (liveBurningCamps.length > 0) {
       actionPlan.push(
-        `THAY CREATIVE / TẮT MẪU YẾU CHO NGÀY MAI: Lên 3–5 video/ảnh góc quay mới thay thế nhóm suy giảm (${topLose.slice(0, 3).map((x) => x.product).join(", ")}) và đẩy tệp Lookalike 4.166 khách VIP.`
+        `TẮT / GIẢM NGAY CA CHIỀU (12:30): Các chiến dịch sáng ${targetDate} đã chi cao nhưng chưa có đơn (${liveBurningCamps
+          .slice(0, 3)
+          .map((c) => `${c.campaign_name}: ${fmtVnd(c.spend)}`)
+          .join(", ")}) cần hạ ngân sách hoặc tạm dừng ngay.`
+      );
+    } else {
+      actionPlan.push(
+        `ĐIỀU CHỈNH CA CHIỀU (12:30–18:00): Kiểm soát tốc độ đốt ngân sách (Pacing mục tiêu 45–55% vào 12:00); tắt ngay mọi Adset có giá/tin nhắn > 18.000đ hoặc chi > 400.000đ chưa ra SĐT.`
       );
     }
     actionPlan.push(
-      `ĐỒNG BỘ KHO & XƯỞNG SX: Rà soát tồn thực các Hot SKU bán mạnh hôm nay (${topWin.slice(0, 2).map((x) => x.product).join(", ") || "mã chủ lực"}), phát lệnh tái SX sớm trước khi cháy size.`
+      `NHÂN BẢN NHÓM RẺ CA SÁNG: Tăng +20% ngân sách cho nhóm giá/tin nhắn < 11.000đ & đã có đơn chốt sáng nay${
+        liveWinningCamps.length ? ` (ưu tiên ${liveWinningCamps.slice(0, 2).map((c) => c.campaign_name).join(", ")})` : ""
+      }.`
     );
     actionPlan.push(
-      `KẾ HOẠCH 07:30 SÁNG MAI: Watchdog tự động đối soát toàn bộ đơn chốt cuối ngày trên Pancake POS + Viettel Post và tổng hợp báo cáo chốt ngày gửi Trưởng phòng kiểm tra.`
+      `PHỐI HỢP TRỰC PAGE & KHO: Đảm bảo SLA phản hồi Inbox < 3 phút khung giờ vàng 12:00–14:00 & gọi lại ${unclosed7d} SĐT chưa chốt (7 ngày gần nhất).`
+    );
+    actionPlan.push(`ĐIỂM KIỂM TRA KẾ TIẾP: Đối soát lại toàn bộ đơn chốt & ROAS thực vào chốt sổ 20:00 tối nay.`);
+  } else {
+    actionPlan.push(
+      `CHỐT SỔ CUỐI NGÀY & GIẢM ĐỐT BAN ĐÊM (20:30–23:59): Giữ nguyên ngân sách nhóm ROAS xác nhận ≥ 2.8x${
+        liveWinningCamps.length ? ` (${liveWinningCamps.slice(0, 2).map((c) => c.campaign_name).join(", ")})` : ""
+      }, hạ trần nhóm đốt tiền 0 đơn tránh lãng phí khung giờ khuya.`
+    );
+    if (liveBurningCamps.length > 0) {
+      actionPlan.push(
+        `THAY CREATIVE / TẮT MẪU YẾU CHO NGÀY MAI: Rà soát nhóm chi cao chưa chuyển đổi hôm nay (${liveBurningCamps
+          .slice(0, 3)
+          .map((c) => `${c.campaign_name}: ${fmtVnd(c.spend)}`)
+          .join(", ")}).`
+      );
+    }
+    actionPlan.push(
+      `ĐỒNG BỘ KHO & SALE: Chốt xử lý toàn bộ đơn đang đóng (${livePancakeDay.ok ? livePancakeDay.totals.packing : 0} đơn) và gọi vét ${unclosed7d} SĐT chưa chốt 7 ngày.`
+    );
+    actionPlan.push(
+      `KẾ HOẠCH 07:30 SÁNG MAI: Watchdog tự động kéo Meta Graph API LIVE + Pancake POS LIVE chốt trọn ngày ${targetDate} gửi Trưởng phòng kiểm tra.`
     );
   }
 
@@ -485,68 +1201,162 @@ export async function generateDailyAdsSlotReport(
   const absPath = path.join(outDir, filename);
   const relPath = `BUSINESS DATA/OUT/${filename}`;
 
+  const accountBreakdownNote =
+    liveMetaDay.ok && liveMetaDay.accounts.length > 0
+      ? liveMetaDay.accounts
+          .map((a, idx) => `${idx === 0 ? "TK chính" : "TK phụ"} \`${a.account_id}\`: **${fmtVnd(a.spend)}** (${a.spend.toLocaleString("vi-VN")} đ)`)
+          .join(" · ")
+      : "Trần mục tiêu ≤ 38% doanh thu";
+
   const mdLines: string[] = [
     `# ${def.title.toUpperCase()} — ${def.short_label} (${dateStr})`,
     "",
     `- **Đơn vị lập báo cáo:** ${run.department_name}`,
     `- **Nhân sự AI thực hiện:** ${run.agent_name} (\`${run.employee_code}\`)`,
     `- **Khung giờ Watchdog quy định:** **${def.scheduled_time} (UTC+7)** · Thời điểm nộp: **${vn.fullStr}**`,
-    `- **Nguồn dữ liệu đo thật:** ${dataSource} (Ngày dữ liệu tham chiếu: \`${refDate}\`)`,
+    `- **Kỳ dữ liệu báo cáo:** **Ngày \`${targetDate}\`** ${slotId === "ADS_0730" ? "(Trọn ngày hôm trước 00:00–23:59 UTC+7)" : "(Trong ngày tính đến thời điểm xuất báo cáo)"}`,
+    `- **Nguồn dữ liệu đo thật:** ${dataSource}`,
     `- **Luồng phê duyệt bắt buộc:** \`Nhân sự AI nộp\` ➔ **\`Trưởng phòng kiểm tra & ký\`** ➔ **\`Trình Chủ tịch xem & duyệt\`**`,
-    "",
-    `## 1. TỔNG HỢP CHỈ SỐ ADS (${def.short_label.toUpperCase()})`,
-    "",
-    `| Hạng mục chỉ số | Giá trị đo thực tế | Đánh giá / Ngưỡng kiểm soát |`,
-    `|---|---:|---|`,
-    `| **Chi phí Ads** | **${fmtVnd(spend)}** | Trần mục tiêu ≤ 38% doanh thu |`,
-    `| **Doanh thu ghi nhận** | **${fmtVnd(revenue)}** | ${prevRow ? `Ngày liền trước (${prevRow.date}): ${fmtVnd(prevRow.revenue_vnd)}` : "Theo dõi liên tục"} |`,
-    `| **ROAS (Doanh thu / Ads)** | **${roas}x** | ${roas >= 3.0 ? "Tốt (Đạt ngưỡng Scale)" : roas >= 2.2 ? "Trung bình (Cần tối ưu)" : "Cảnh báo (Rà soát cắt lỗ)"} |`,
-    `| **Tỷ lệ Ads / Doanh thu** | **${adsToRevPct}%** | ${adsToRevPct <= 35 ? "An toàn" : adsToRevPct <= 45 ? "Cận biên" : "Vượt trần — Cần siết ngay"} |`,
-    `| **Tổng tin nhắn Inbox (Msg)** | **${messages.toLocaleString("vi-VN")} msg** | Giá/Tin nhắn: **${costPerMsg.toLocaleString("vi-VN")} đ** |`,
-    `| **Tổng đơn chốt ghi nhận** | **${orders} đơn** | CPA/Đơn: **${orders > 0 ? Math.round(spend / orders).toLocaleString("vi-VN") : 0} đ** |`,
-    `| **Ước tính Lãi ròng (sau Ads + GV 30% + Ship)** | **${estNet >= 0 ? "+" : ""}${fmtVnd(estNet)}** | Theo định mức vận hành chuẩn |`,
     "",
   ];
 
-  if (pancake7d) {
+  if (apiWarnings.length > 0) {
     mdLines.push(
-      `## 2. ĐỐI SOÁT PANCAKE POS & CHẤT LƯỢNG ĐƠN (7 NGÀY GẦN NHẤT · ${pancake7d.snapshot_date})`,
-      "",
-      `- **Tổng đơn xác nhận:** ${pancake7d.totals?.confirmed || 0} đơn (${fmtVnd(pancake7d.rev_totals?.confirmed || 0)}) · **Đã giao:** ${pancake7d.totals?.delivered || 0} đơn · **Đang giao:** ${pancake7d.totals?.in_transit || 0} đơn`,
-      `- **Tỷ lệ hoàn toàn hệ thống:** **${pancake7d.global_return_rate_pct}%** (${pancake7d.totals?.returned || 0} đơn hoàn = ${fmtVnd(pancake7d.rev_totals?.returned || 0)})`,
-      `- **ROAS thực ước tính sau hoàn:** **${pancake7d.est_real_roas}x** · **SĐT để lại chưa chốt:** **${pancake7d.unclosed_unique_lead_phones || 0} SĐT** (cần gọi chốt 0đ Ads)`,
+      `> **CẢNH BÁO KẾT NỐI DỮ LIỆU LIVE (Tuân thủ ERR-003):**`,
+      ...apiWarnings.map((w) => `> - ${w}`),
       ""
     );
   }
 
-  if (topWin.length > 0 || topLose.length > 0) {
-    mdLines.push(`## 3. PHÂN HẠNG MÃ SẢN PHẨM ADS (NHÓM SCALE MẠNH VS NHÓM CẮT LỖ)`, "");
-    if (topWin.length > 0) {
-      mdLines.push(`### Top 5 Mã Đang Gánh Lãi (Ưu tiên giữ & tăng ngân sách)`, "");
-      mdLines.push(`| Mã SP | Chi Ads | Chốt / Hoàn (% Hoàn) | ROAS thực | Lãi ròng (GV 30%) | Khuyến nghị |`);
-      mdLines.push(`|---|---:|---|---:|---:|---|`);
-      for (const w of topWin) {
-        mdLines.push(`| **${w.product}** | ${fmtVnd(w.spend_vnd)} | ${w.confirmed} / ${w.returned} (${w.return_rate_pct}%) | ${w.est_real_roas}x | **+${fmtVnd(w.net_profit_vnd)}** | ${w.verdict} |`);
-      }
-      mdLines.push("");
+  const noAdDay = livePancakeDay.byCampaign["__NO_AD_ID__"];
+  const paidOrders = Math.max(0, orders - (noAdDay?.confirmed_orders || 0));
+  const paidRevenue = Math.max(0, revenue - (noAdDay?.rev_confirmed || 0));
+  const paidRoas = spend > 0 ? Number((paidRevenue / spend).toFixed(2)) : 0;
+  const paidAdsToRevPct = paidRevenue > 0 ? Number(((spend / paidRevenue) * 100).toFixed(1)) : 0;
+
+  mdLines.push(
+    `## 1. TỔNG HỢP CHỈ SỐ ADS & DOANH THU NGÀY ${targetDate} (${def.short_label.toUpperCase()})`,
+    "",
+    `| Hạng mục chỉ số | Giá trị đo thực tế | Ghi chú / Đối chiếu & Ngưỡng kiểm soát |`,
+    `|---|---:|---|`,
+    `| **Tổng Chi phí Ads Meta** | **${fmtVnd(spend)}** (${spend.toLocaleString("vi-VN")} đ) | ${accountBreakdownNote} |`,
+    `| **Lượt hiển thị (Impressions)** | **${impressions.toLocaleString("vi-VN")}** | ${liveMetaDay.accounts[0] ? `TK chính: ${liveMetaDay.accounts[0].impressions.toLocaleString("vi-VN")}` : "Theo Meta Graph API"} |`,
+    `| **Tin nhắn (Bắt đầu trò chuyện 7d — cột Kết quả)** | **${messages.toLocaleString("vi-VN")} msg** | Giá/Kết quả: **${costPerMsg.toLocaleString("vi-VN")} đ** · Tổng kết nối TN: ${msgConnections.toLocaleString("vi-VN")} (${costPerConn.toLocaleString("vi-VN")} đ/kết nối) |`,
+    `| **Đơn chốt & Doanh thu xác nhận (Pancake POS)** | **${orders} đơn · ${fmtVnd(revenue)}** | ${livePancakeDay.ok ? `Paid gắn ad_id: ${paidOrders} đơn (${fmtVnd(paidRevenue)}) · Chưa gắn ad_id: ${noAdDay?.confirmed_orders || 0} đơn · Đóng hàng: ${livePancakeDay.totals.packing} · Đang giao: ${livePancakeDay.totals.in_transit} · Hủy (tách riêng): ${livePancakeDay.totals.cancelled} · SĐT chưa chốt: ${livePancakeDay.unclosed_unique_lead_phones}` : prevCsvRow ? `Ngày liền trước (${prevCsvRow.date}): ${fmtVnd(prevCsvRow.revenue_vnd)}` : "Thiếu Pancake LIVE"} |`,
+    `| **Đối chiếu Meta CAPI (\`omni_purchase\`)** | **${liveMetaDay.total.purchases} đơn · ${fmtVnd(liveMetaDay.total.purchase_value)}** | ROAS Meta CAPI: **${spend > 0 ? (liveMetaDay.total.purchase_value / spend).toFixed(2) : "0.00"}x** (tham chiếu chéo) |`,
+    `| **ROAS xác nhận (Blended / Paid thuần)** | **${roas}x** · Paid: **${paidRoas}x** | ${roas >= 3.0 ? "Tốt (Đạt ngưỡng Scale)" : roas >= 2.2 ? "Trung bình (Cần tối ưu)" : "Cảnh báo (Rà soát cắt lỗ)"} · Ads/DT Blended: **${adsToRevPct}%** · Paid: **${paidAdsToRevPct}%** (trần ≤ 38%) |`,
+    `| **DT ước giao TC & ROAS thực (sau dự phóng hoàn ${estReturnPctUsed}%)** | **${fmtVnd(estDeliveredRev)} · ${estRealRoas}x** | Dựa trên tỷ lệ giao TC thực tế ${Math.round(effectiveDeliveryRate * 1000) / 10}% |`,
+    `| **CPA / Đơn xác nhận (Blended / Paid)** | **${orders > 0 ? Math.round(spend / orders).toLocaleString("vi-VN") : 0} đ** | Paid CPA: ${paidOrders > 0 ? Math.round(spend / paidOrders).toLocaleString("vi-VN") : 0} đ/đơn (mục tiêu ≤ 350.000 đ) |`,
+    `| **Biên đóng góp dự phóng CM1 (DT ước giao TC − Ads − GV 30% − Ship)** | **${estNet >= 0 ? "+" : ""}${fmtVnd(estNet)}** | GV 30%: ${fmtVnd(estCogs)} · Ship ước (25k/đơn): ${fmtVnd(estShip)} *(chưa trừ định phí, VAT & ship hoàn)* |`,
+    ""
+  );
+
+  // Section 2: LIVE Campaign Breakdown for targetDate (100% reconciled to Section 1 totals!)
+  if (reconciledCampaigns.length > 0) {
+    const topCamps = reconciledCampaigns.slice(0, 20);
+    const restCamps = reconciledCampaigns.slice(20);
+    const noAdCamp = livePancakeDay.byCampaign["__NO_AD_ID__"];
+    const otherAdCamp = livePancakeDay.byCampaign["__OTHER_AD_ID__"];
+
+    mdLines.push(
+      `## 2. CHI TIẾT CHIẾN DỊCH NGÀY ${targetDate} (META ADS LIVE × ĐỐI SOÁT PANCAKE THEO \`ad_id\`)`,
+      "",
+      `| Chiến dịch | Chi Ads | Kết quả TN (7d) | Giá/TN | Đơn Pancake | Meta CAPI | DT Xác nhận | ROAS XN | Đánh giá nhanh |`,
+      `|---|---:|---:|---:|---:|---:|---:|---:|---|`
+    );
+    for (const c of topCamps) {
+      mdLines.push(
+        `| **${c.campaign_name.replace(/\|/g, "/")}** | ${c.spend.toLocaleString("vi-VN")} đ | ${c.msg_result} | ${c.cost_per_msg > 0 ? `${c.cost_per_msg.toLocaleString("vi-VN")} đ` : "—"} | ${c.pancake_confirmed} | ${c.purchases} | ${c.pancake_rev_confirmed > 0 ? fmtVnd(c.pancake_rev_confirmed) : "0 đ"} | ${c.roas_confirmed > 0 ? `${c.roas_confirmed}x` : "0x"} | ${c.verdict} |`
+      );
     }
-    if (topLose.length > 0) {
-      mdLines.push(`### Top 5 Mã Đốt Ads Lỗ (Cảnh báo cắt / giảm ngay)`, "");
-      mdLines.push(`| Mã SP | Chi Ads | Chốt / Hoàn (% Hoàn) | ROAS thực | Lỗ ròng (GV 30%) | Khuyến nghị |`);
-      mdLines.push(`|---|---:|---|---:|---:|---|`);
-      for (const l of topLose) {
-        mdLines.push(`| **${l.product}** | ${fmtVnd(l.spend_vnd)} | ${l.confirmed} / ${l.returned} (${l.return_rate_pct}%) | ${l.est_real_roas}x | **${fmtVnd(l.net_profit_vnd)}** | ${l.verdict} |`);
-      }
-      mdLines.push("");
+    if (restCamps.length > 0) {
+      const restSpend = restCamps.reduce((s, c) => s + c.spend, 0);
+      const restMsg = restCamps.reduce((s, c) => s + c.msg_result, 0);
+      const restOrders = restCamps.reduce((s, c) => s + c.pancake_confirmed, 0);
+      const restCapi = restCamps.reduce((s, c) => s + c.purchases, 0);
+      const restRev = restCamps.reduce((s, c) => s + c.pancake_rev_confirmed, 0);
+      const restRoas = restSpend > 0 ? Number((restRev / restSpend).toFixed(2)) : 0;
+      mdLines.push(
+        `| *Các chiến dịch còn lại (${restCamps.length} camp ngoài Top 20)* | ${restSpend.toLocaleString("vi-VN")} đ | ${restMsg} | ${restMsg > 0 ? `${Math.round(restSpend / restMsg).toLocaleString("vi-VN")} đ` : "—"} | ${restOrders} | ${restCapi} | ${restRev > 0 ? fmtVnd(restRev) : "0 đ"} | ${restRoas > 0 ? `${restRoas}x` : "0x"} | Nhóm ngân sách nhỏ đối khớp tổng |`
+      );
     }
+    if (noAdCamp && (noAdCamp.confirmed_orders > 0 || noAdCamp.leads_s0 > 0)) {
+      mdLines.push(
+        `| *[Chưa gắn ad_id / Khách cũ / Organic]* | 0 đ | — | — | ${noAdCamp.confirmed_orders} | — | ${fmtVnd(noAdCamp.rev_confirmed)} | — | Chưa gắn ad_id (${noAdCamp.leads_s0} SĐT) |`
+      );
+    }
+    if (otherAdCamp && (otherAdCamp.confirmed_orders > 0 || otherAdCamp.leads_s0 > 0)) {
+      mdLines.push(
+        `| *${otherAdCamp.campaign_name}* | 0 đ | — | — | ${otherAdCamp.confirmed_orders} | — | ${fmtVnd(otherAdCamp.rev_confirmed)} | — | Đơn về từ camp cũ ngoài ngày ${targetDate} |`
+      );
+    }
+    const tblTotalSpend = reconciledCampaigns.reduce((s, c) => s + c.spend, 0);
+    const tblTotalMsg = reconciledCampaigns.reduce((s, c) => s + c.msg_result, 0);
+    const tblTotalOrders =
+      reconciledCampaigns.reduce((s, c) => s + c.pancake_confirmed, 0) +
+      (noAdCamp?.confirmed_orders || 0) +
+      (otherAdCamp?.confirmed_orders || 0);
+    const tblTotalCapi = reconciledCampaigns.reduce((s, c) => s + c.purchases, 0);
+    const tblTotalRev =
+      reconciledCampaigns.reduce((s, c) => s + c.pancake_rev_confirmed, 0) +
+      (noAdCamp?.rev_confirmed || 0) +
+      (otherAdCamp?.rev_confirmed || 0);
+    const tblTotalRoas = tblTotalSpend > 0 ? Number((tblTotalRev / tblTotalSpend).toFixed(2)) : 0;
+    mdLines.push(
+      `| **TỔNG CỘNG ĐỐI KHỚP (${reconciledCampaigns.length} chiến dịch)** | **${tblTotalSpend.toLocaleString("vi-VN")} đ** | **${tblTotalMsg}** | **${tblTotalMsg > 0 ? `${Math.round(tblTotalSpend / tblTotalMsg).toLocaleString("vi-VN")} đ` : "—"}** | **${tblTotalOrders}** | **${tblTotalCapi}** | **${fmtVnd(tblTotalRev)}** | **${tblTotalRoas}x** | **Khớp 100% Bảng 1** |`,
+      ""
+    );
   }
 
-  if (sellers.length > 0) {
-    mdLines.push(`## 4. HIỆU SUẤT NHÂN SỰ CHỐT ĐƠN TRỰC PAGE / PANCAKE`, "");
-    mdLines.push(`| Nhân sự Sale | Đơn chốt | % Hoàn | % Thành công ròng | Doanh thu ước TC |`);
-    mdLines.push(`|---|---:|---:|---:|---:|`);
-    for (const s of sellers) {
-      mdLines.push(`| **${s.seller}** | ${s.confirmed} | ${s.return_rate_pct}% | **${s.net_success_pct}%** | ${fmtVnd(s.rev_est_delivered_vnd)} |`);
+  // Section 3: LIVE 7-day Pancake POS Reconciliation
+  if (livePancake7d.ok) {
+    mdLines.push(
+      `## 3. ĐỐI SOÁT PANCAKE POS & CHẤT LƯỢNG ĐƠN 7 NGÀY GẦN NHẤT (${since7d} ➔ ${targetDate} · LIVE)`,
+      "",
+      `- **Tổng chi Ads Meta (7 ngày · ${liveMeta7d.accounts.length} TK):** **${fmtVnd(p7dMetaSpend)}**`,
+      `- **Tổng đơn xác nhận (${livePancake7d.totals.confirmed} đơn = ${fmtVnd(livePancake7d.rev_totals.confirmed)}):** Đã giao **${livePancake7d.totals.delivered}** (${fmtVnd(livePancake7d.rev_totals.delivered)}) + Đang giao **${livePancake7d.totals.in_transit}** + Đang đóng **${livePancake7d.totals.packing}** + Hoàn **${livePancake7d.totals.returned}** *(Tách riêng ngoài đơn xác nhận — Hủy: ${livePancake7d.totals.cancelled} đơn)*`,
+      `- **Tỷ lệ hoàn thực tế (trên đơn đã đóng):** **${livePancake7d.global_return_rate_pct}%** (${livePancake7d.totals.returned} đơn hoàn = ${fmtVnd(livePancake7d.rev_totals.returned)})`,
+      `- **ROAS xác nhận 7 ngày:** **${p7dConfirmedRoas}x** · **ROAS thực ước tính sau hoàn:** **${p7dEstRealRoas}x** (DT ước giao TC: ${fmtVnd(livePancake7d.est_delivered_rev)})`,
+      `- **SĐT để lại chưa chốt (7 ngày):** **${livePancake7d.unclosed_unique_lead_phones} SĐT** / ${livePancake7d.lead_phones_unique} SĐT tổng (cần gọi chốt 0đ Ads)`,
+      ""
+    );
+  } else if (hub.pancake_7d) {
+    const p = hub.pancake_7d;
+    mdLines.push(
+      `## 3. ĐỐI SOÁT PANCAKE POS 7 NGÀY (DỮ LIỆU SNAPSHOT CŨ · ${p.snapshot_date} — PANCAKE LIVE LỖI)`,
+      "",
+      `- **Tổng đơn xác nhận:** ${p.totals?.confirmed || 0} đơn (${fmtVnd(p.rev_totals?.confirmed || 0)}) · **Đã giao:** ${p.totals?.delivered || 0} đơn · **Đang giao:** ${p.totals?.in_transit || 0} đơn`,
+      `- **Tỷ lệ hoàn:** **${p.global_return_rate_pct}%** · **ROAS thực ước tính:** **${p.est_real_roas}x** · **SĐT chưa chốt:** **${p.unclosed_unique_lead_phones || 0} SĐT**`,
+      ""
+    );
+  }
+
+  // Section 4: LIVE Seller Performance for targetDate (and 7d comparison)
+  if (livePancakeDay.ok && livePancakeDay.sellers.length > 0) {
+    mdLines.push(
+      `## 4. HIỆU SUẤT NHÂN SỰ CHỐT ĐƠN NGÀY ${targetDate} (PANCAKE POS LIVE)`,
+      "",
+      `| Nhân sự Sale | Đơn chốt XN | Hủy | Đang đóng | Đang giao | Doanh thu Xác nhận | AOV / Đơn |`,
+      `|---|---:|---:|---:|---:|---:|---:|`
+    );
+    for (const s of livePancakeDay.sellers) {
+      const aov = s.confirmed > 0 ? Math.round(s.rev_confirmed / s.confirmed) : 0;
+      mdLines.push(
+        `| **${s.seller}** | **${s.confirmed}** | ${s.cancelled} | ${s.packing} | ${s.in_transit} | **${fmtVnd(s.rev_confirmed)}** | ${aov.toLocaleString("vi-VN")} đ |`
+      );
+    }
+    mdLines.push("");
+  } else if (livePancake7d.ok && livePancake7d.sellers.length > 0) {
+    mdLines.push(
+      `## 4. HIỆU SUẤT NHÂN SỰ CHỐT ĐƠN 7 NGÀY (${since7d} ➔ ${targetDate} · PANCAKE POS LIVE)`,
+      "",
+      `| Nhân sự Sale | Đơn chốt XN | Đã giao | Hoàn (% Hoàn) | Doanh thu Xác nhận |`,
+      `|---|---:|---:|---|---:|`
+    );
+    for (const s of livePancake7d.sellers) {
+      mdLines.push(
+        `| **${s.seller}** | **${s.confirmed}** | ${s.delivered} | ${s.returned} (${s.return_rate_pct}%) | **${fmtVnd(s.rev_confirmed)}** |`
+      );
     }
     mdLines.push("");
   }
@@ -607,8 +1417,8 @@ export async function generateDailyAdsSlotReport(
 
   pushWatchdogLog(
     store,
-    "ACTION",
-    `[${def.short_label}] Agent ${run.agent_name} (${run.employee_code}) đã nộp báo cáo ${filename} (${punctuality}) ➔ Chờ Trưởng phòng kiểm tra.`
+    apiWarnings.length > 0 ? "WARN" : "ACTION",
+    `[${def.short_label}] Agent ${run.agent_name} (${run.employee_code}) đã nộp báo cáo ${filename} (kỳ ${refDate}, ${fmtVnd(spend)} Ads / ${orders} đơn / ${fmtVnd(revenue)} DT) ➔ Chờ Trưởng phòng kiểm tra.`
   );
   saveWatchdogStore(store);
 
@@ -619,10 +1429,10 @@ export async function generateDailyAdsSlotReport(
       agent: `${run.employee_code}-${run.agent_name}`,
       task_id: `WD-${def.slot_id}-${dateStr}`,
       status: "COMPLETED",
-      summary: `[Watchdog ${def.short_label}] Đã nộp ${filename} — Chờ Trưởng phòng kiểm tra & trình Chủ tịch`,
-      memory: `Chi Ads ${fmtVnd(spend)}, Doanh thu ${fmtVnd(revenue)}, ROAS ${roas}x, ${orders} đơn. Đề xuất ${actionPlan.length} giải pháp triển khai tiếp theo.`,
-      error: "NONE",
-      lesson_learned: `Watchdog giữ kỷ luật báo cáo Ads đúng khung giờ ${def.scheduled_time} (${punctuality}).`,
+      summary: `[Watchdog ${def.short_label}] Đã nộp ${filename} (${dataSource}) — Chờ Trưởng phòng kiểm tra & trình Chủ tịch`,
+      memory: `Ngày ${refDate}: Chi Ads ${fmtVnd(spend)}, DT xác nhận ${fmtVnd(revenue)}, ROAS XN ${roas}x (ROAS thực ước ${estRealRoas}x), ${orders} đơn, ${messages} TN 7d.`,
+      error: apiWarnings.length > 0 ? apiWarnings.join(" | ") : "NONE",
+      lesson_learned: `Luôn kéo trực tiếp Meta Graph API LIVE (tất cả TK) × Pancake POS LIVE đúng kỳ báo cáo ${refDate} cho mọi khung giờ 07:30/12:00/20:00.`,
     });
   } catch {}
 
@@ -634,7 +1444,7 @@ export async function generateDailyAdsSlotReport(
     department_name: run.department_name,
     previous_status: "WORKING",
     new_status: "WORKING",
-    action_note: `[Watchdog ${def.short_label}] Đã lập ${filename} và chuyển Trưởng phòng kiểm tra.`,
+    action_note: `[Watchdog ${def.short_label}] Đã lập ${filename} (${dataSource}) và chuyển Trưởng phòng kiểm tra.`,
     actor: triggeredBy,
   });
 

@@ -3,6 +3,27 @@
   "department_id": "orch-san-pham-cong-nghe",
   "tasks": [
     {
+      "task_id": "SPCN-CLI-ADS-02122026-01",
+      "ceo_assignment_id": null,
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent_id": "AG-SPCN-01",
+      "employee_code": "NV-AI-019",
+      "agent_display_name": "Hoài Nam",
+      "title": "Vá lõi thực thi đa CLI (agy/codex/claude), NextAI Daemon & đối khớp 100% Báo cáo Ads 07h30",
+      "description": "Chuyển agent-runner-service sang executeViaSelectedCli + NextAI Local Daemon (:4789), lọc stderr nhiễu, bỏ ANTHROPIC_API_KEY hết hạn khỏi claude CLI, giải mã path URL-encoded + đính ảnh kiểm toán, và đối khớp 100% Bảng 1-2-3 trên ads-watchdog-service.",
+      "task_type": "ONE_TIME",
+      "priority": "URGENT",
+      "status": "COMPLETED",
+      "execution_stage": "SUCCEEDED",
+      "progress_pct": 100,
+      "deadline": "2026-12-02",
+      "data_origin": "LIVE",
+      "updated_at": "2026-12-02 09:11:33",
+      "executed_model": "",
+      "output_summary": "Đã vá triệt để lỗi Tất cả model/CLI đều không phản hồi trên agent-runner-service & NextAI Daemon, chạy lại thành công 3/3 việc BGS-T-002/MKT-T-002/SPCN-T-001 và đối khớp 100% Báo cáo Ads 07h30."
+    },
+    {
       "task_id": "SPCN-PORTAL-01122026-03",
       "ceo_assignment_id": null,
       "department_id": "orch-san-pham-cong-nghe",

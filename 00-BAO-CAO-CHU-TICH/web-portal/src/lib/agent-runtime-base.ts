@@ -264,8 +264,10 @@ async function runDriverJson(driverArgs: string[], timeoutMs = 60000): Promise<a
  */
 export function needsFullToolExecution(text: string): boolean {
   const low = (text || "").toLowerCase();
+  // Strip local portal URLs (127.0.0.1 / localhost) so pasting an internal report link does NOT trigger an external browser/Paseo run!
+  const cleaned = low.replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?[^\s)'"`<>]*/gi, " ");
   return /(chrome|devtool|playwright|trình duyệt|trinh duyet|mở web|mo web|mở trang|mo trang|chụp màn hình|chup man hinh|screenshot|ldplayer|giả lập|gia lap|adb|android|paseo|scrape|cào dữ liệu|cao du lieu|auto click|đăng nhập|dang nhap|ads manager|adsmanager|shopee seller|banhang\.shopee|seller-vn\.tiktok|pancake\.vn|https?:\/\/|mở app|mo app|chạy script|chay script|sửa code|sua code|github|clone repo|cài skill|cai skill)/i.test(
-    low
+    cleaned
   );
 }
 

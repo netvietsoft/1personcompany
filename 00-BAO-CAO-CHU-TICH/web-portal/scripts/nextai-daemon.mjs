@@ -81,11 +81,73 @@ async function resolveBinary(names) {
   return "";
 }
 
-async function execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs }) {
+function cleanCliError(stderr, stdout, fallback) {
+  const noiseRx =
+    /^(?:[0-9T:.\-Z]+\s+(?:ERROR|WARN)\s+(?:codex_skills_extension|codex_core::session|rmcp::transport)|warning:\s*Exceeded skills context budget|OpenAI Codex v|-{4,}|(?:workdir|model|provider|approval|sandbox|reasoning effort|reasoning summaries|session id):|hook:\s|tokens used$|\d[\d,]*$|Reading additional input)/i;
+  const pickMeaningful = (raw) =>
+    String(raw || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !noiseRx.test(l))
+      .slice(-6)
+      .join(" | ");
+  const fromErr = pickMeaningful(stderr);
+  const fromOut = pickMeaningful(stdout);
+  return (fromErr || fromOut || fallback || "CLI execution failed").slice(0, 420);
+}
+
+function getCodexCachedSlugs() {
+  try {
+    const p = path.join(os.homedir(), ".codex", "models_cache.json");
+    if (!fs.existsSync(p)) return [];
+    const raw = JSON.parse(fs.readFileSync(p, "utf-8"));
+    const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.models) ? raw.models : [];
+    return arr
+      .filter((m) => m && m.slug && (!m.visibility || m.visibility === "list"))
+      .map((m) => String(m.slug));
+  } catch {
+    return [];
+  }
+}
+
+function resolveCodexModel(requested) {
+  const clean = String(requested || "").trim();
+  const cached = getCodexCachedSlugs();
+  if (!clean || /^codex-oauth$/i.test(clean)) return cached[0] || "";
+  if (cached.length === 0) {
+    // Avoid passing legacy OpenAI API-only slugs like o3 / gpt-5-codex / gpt-4.1-mini to Codex OAuth CLI
+    if (/^(o1|o3|o4|gpt-4|gpt-5$|gpt-5-codex)/i.test(clean)) return "";
+    return clean;
+  }
+  const exact = cached.find((s) => s.toLowerCase() === clean.toLowerCase());
+  if (exact) return exact;
+  return cached[0] || "";
+}
+
+function resolveAgyModel(requested, effort) {
+  const clean = String(requested || "").trim().toLowerCase();
+  const eff = ["low", "medium", "high", "xhigh"].includes(String(effort || "").toLowerCase())
+    ? String(effort).toLowerCase()
+    : "medium";
+  if (!clean) return `gemini-4-neon-${eff}`;
+  if (/^(?:gemini-4-(?:neon|carbon|hydrogen)|claude-(?:opus|sonnet)-5-5)-(?:low|medium|high|xhigh)$/.test(clean)) {
+    return clean;
+  }
+  if (/^gemini-pro-orchestrator/.test(clean)) return clean;
+  if (/claude.*opus/.test(clean)) return `claude-opus-5-5-${eff === "xhigh" ? "high" : eff}`;
+  if (/claude|sonnet|haiku/.test(clean)) return `claude-sonnet-5-5-${eff === "xhigh" ? "high" : eff}`;
+  if (/carbon/.test(clean)) return `gemini-4-carbon-${eff === "xhigh" ? "high" : eff}`;
+  if (/hydrogen/.test(clean)) return `gemini-4-hydrogen-${eff}`;
+  if (/argon|flash|2\.5|3\.|gemini-4-neon/.test(clean)) return `gemini-4-neon-${eff}`;
+  return clean;
+}
+
+async function execAgy({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs }) {
   const bin = await resolveBinary(["agy", "antigravity"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `agy` (Antigravity CLI) trên máy.", engine: `antigravity/${model}` };
 
-  const args = ["--model", model, "--disable-slash-commands", "--output-format", "text"];
+  const resolvedModel = resolveAgyModel(model, effort);
+  const args = ["--model", resolvedModel, "--disable-slash-commands", "--output-format", "text"];
   if (permissionMode === "full-access") {
     args.push("--dangerously-skip-permissions");
   } else if (permissionMode === "read-only") {
@@ -93,13 +155,128 @@ async function execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs })
   } else {
     args.push("--mode", "accept-edits");
   }
+  const validImgs = (Array.isArray(images) ? images : []).filter((p) => p && fs.existsSync(p)).slice(0, 3);
+  const promptWithImgs =
+    validImgs.length > 0 && !validImgs.every((p) => prompt.includes(p))
+      ? `${prompt}\n\n[Ảnh đính kèm trên đĩa cục bộ để đối chiếu]:\n${validImgs.map((p) => `- ${p}`).join("\n")}`
+      : prompt;
   // Safe cap under Windows CreateProcess 32767-char limit
-  const safePrompt = prompt.length > 26000 ? prompt.slice(0, 26000) : prompt;
-  args.push(`--print=${safePrompt}`);
+  let tmpPromptFile = "";
+  let cliPromptArg = promptWithImgs;
+  if (promptWithImgs.length > 22000) {
+    tmpPromptFile = path.join(os.tmpdir(), `nextai_agy_prompt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
+    fs.writeFileSync(tmpPromptFile, promptWithImgs, "utf-8");
+    cliPromptArg = `Đọc toàn bộ yêu cầu & ngữ cảnh trong tệp "${tmpPromptFile}" rồi trả lời trực tiếp bằng tiếng Việt đúng yêu cầu.`;
+  }
+  args.push(`--print=${cliPromptArg}`);
   const limitMs = timeoutMs || 360000;
 
   return await new Promise((resolve) => {
     const child = spawn(bin, args, {
+      cwd: cwd && fs.existsSync(cwd) ? cwd : os.tmpdir(),
+      shell: false,
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let done = false;
+    let cancelled = false;
+    const cleanup = () => {
+      if (tmpPromptFile) {
+        try { if (fs.existsSync(tmpPromptFile)) fs.unlinkSync(tmpPromptFile); } catch {}
+      }
+    };
+    if (jobId) {
+      activeProcs.set(jobId, () => {
+        cancelled = true;
+        try { child.kill("SIGKILL"); } catch {}
+      });
+    }
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        if (jobId) activeProcs.delete(jobId);
+        try { child.kill("SIGKILL"); } catch {}
+        cleanup();
+        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi agy/${resolvedModel}`, engine: `antigravity/${resolvedModel}` });
+      }
+    }, limitMs);
+
+    child.stdout?.on("data", (d) => { stdout += d.toString("utf-8"); });
+    child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
+    child.on("error", (err) => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
+        cleanup();
+        resolve({ ok: false, error: err.message, engine: `antigravity/${resolvedModel}` });
+      }
+    });
+    child.on("close", (code) => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        if (jobId) activeProcs.delete(jobId);
+        cleanup();
+        if (cancelled) {
+          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `antigravity/${resolvedModel}` });
+          return;
+        }
+        const out = stdout.trim();
+        if (code === 0 && out) {
+          resolve({ ok: true, text: out, engine: `antigravity/${resolvedModel} (LIVE · NextAI Daemon)` });
+        } else {
+          resolve({ ok: false, error: cleanCliError(stderr, out, `agy exit code ${code}`), engine: `antigravity/${resolvedModel}` });
+        }
+      }
+    });
+  });
+}
+
+async function execCodex({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs }) {
+  const bin = await resolveBinary(["codex"]);
+  if (!bin) return { ok: false, error: "Không tìm thấy lệnh `codex` (OpenAI Codex CLI) trên máy.", engine: `codex/${model}` };
+
+  const resolvedModel = resolveCodexModel(model);
+  const tmpOut = path.join(os.tmpdir(), `nextai_codex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
+  const sandbox =
+    permissionMode === "full-access"
+      ? "danger-full-access"
+      : permissionMode === "standard"
+      ? "workspace-write"
+      : "read-only";
+  const safeEffort = ["low", "medium", "high", "xhigh"].includes(String(effort || "").toLowerCase())
+    ? String(effort).toLowerCase()
+    : "low";
+  const limitMs = timeoutMs || 360000;
+
+  const codexArgs = [
+    "exec",
+    "--skip-git-repo-check",
+    "--sandbox",
+    sandbox,
+    "-c",
+    `model_reasoning_effort=${safeEffort}`,
+    "-o",
+    tmpOut,
+  ];
+  if (resolvedModel) {
+    codexArgs.push("-m", resolvedModel);
+  }
+  for (const imgPath of Array.isArray(images) ? images.slice(0, 3) : []) {
+    if (imgPath && fs.existsSync(imgPath)) {
+      codexArgs.push("-i", imgPath);
+    }
+  }
+  codexArgs.push("-");
+
+  const isCmd = /\.cmd$/i.test(bin);
+  const spawnCmd = isCmd ? "cmd.exe" : bin;
+  const spawnArgs = isCmd ? ["/c", bin, ...codexArgs] : codexArgs;
+
+  return await new Promise((resolve) => {
+    const child = spawn(spawnCmd, spawnArgs, {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.tmpdir(),
       shell: false,
       windowsHide: true,
@@ -119,7 +296,8 @@ async function execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs })
         done = true;
         if (jobId) activeProcs.delete(jobId);
         try { child.kill("SIGKILL"); } catch {}
-        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi agy/${model}`, engine: `antigravity/${model}` });
+        try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
+        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi codex/${resolvedModel || "default"}`, engine: `codex/${resolvedModel || model}` });
       }
     }, limitMs);
 
@@ -130,101 +308,7 @@ async function execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs })
         done = true;
         clearTimeout(timer);
         if (jobId) activeProcs.delete(jobId);
-        resolve({ ok: false, error: err.message, engine: `antigravity/${model}` });
-      }
-    });
-    child.on("close", (code) => {
-      if (!done) {
-        done = true;
-        clearTimeout(timer);
-        if (jobId) activeProcs.delete(jobId);
-        if (cancelled) {
-          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `antigravity/${model}` });
-          return;
-        }
-        const out = stdout.trim();
-        if (code === 0 && out) {
-          resolve({ ok: true, text: out, engine: `antigravity/${model} (LIVE · NextAI Daemon)` });
-        } else {
-          resolve({ ok: false, error: stderr.trim() || out || `agy exit code ${code}`, engine: `antigravity/${model}` });
-        }
-      }
-    });
-  });
-}
-
-async function execCodex({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs }) {
-  const bin = await resolveBinary(["codex"]);
-  if (!bin) return { ok: false, error: "Không tìm thấy lệnh `codex` (OpenAI Codex CLI) trên máy.", engine: `codex/${model}` };
-
-  const tmpOut = path.join(os.tmpdir(), `nextai_codex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
-  const sandbox =
-    permissionMode === "full-access"
-      ? "danger-full-access"
-      : permissionMode === "standard"
-      ? "workspace-write"
-      : "read-only";
-  const safeEffort = ["low", "medium", "high", "xhigh", "max", "ultra"].includes(String(effort || "").toLowerCase())
-    ? String(effort).toLowerCase()
-    : "medium";
-  const limitMs = timeoutMs || 360000;
-
-  const codexArgs = [
-    "exec",
-    "--skip-git-repo-check",
-    "--sandbox",
-    sandbox,
-    "-c",
-    `model_reasoning_effort="${safeEffort}"`,
-    "-o",
-    tmpOut,
-  ];
-  if (model && !/^codex-oauth$/i.test(model)) {
-    codexArgs.push("-m", model);
-  }
-  for (const imgPath of Array.isArray(images) ? images.slice(0, 3) : []) {
-    if (imgPath && fs.existsSync(imgPath)) {
-      codexArgs.push("-i", imgPath);
-    }
-  }
-  codexArgs.push("-");
-
-  const isCmd = /\.cmd$/i.test(bin);
-  const spawnCmd = isCmd ? "cmd.exe" : bin;
-  const spawnArgs = isCmd ? ["/c", bin, ...codexArgs] : codexArgs;
-
-  return await new Promise((resolve) => {
-    const child = spawn(spawnCmd, spawnArgs, {
-      cwd: cwd && fs.existsSync(cwd) ? cwd : os.tmpdir(),
-      shell: false,
-      windowsHide: true,
-    });
-    let stderr = "";
-    let done = false;
-    let cancelled = false;
-    if (jobId) {
-      activeProcs.set(jobId, () => {
-        cancelled = true;
-        try { child.kill("SIGKILL"); } catch {}
-      });
-    }
-    const timer = setTimeout(() => {
-      if (!done) {
-        done = true;
-        if (jobId) activeProcs.delete(jobId);
-        try { child.kill("SIGKILL"); } catch {}
-        try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
-        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi codex/${model}`, engine: `codex/${model}` });
-      }
-    }, limitMs);
-
-    child.stderr?.on("data", (d) => { stderr += d.toString("utf-8"); });
-    child.on("error", (err) => {
-      if (!done) {
-        done = true;
-        clearTimeout(timer);
-        if (jobId) activeProcs.delete(jobId);
-        resolve({ ok: false, error: err.message, engine: `codex/${model}` });
+        resolve({ ok: false, error: err.message, engine: `codex/${resolvedModel || model}` });
       }
     });
     child.on("close", (code) => {
@@ -239,14 +323,17 @@ async function execCodex({ jobId, model, effort, prompt, permissionMode, images,
             fs.unlinkSync(tmpOut);
           } catch {}
         }
+        if (!reply && code === 0 && stdout.trim()) {
+          reply = stdout.trim();
+        }
         if (cancelled) {
-          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `codex/${model}` });
+          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `codex/${resolvedModel || model}` });
           return;
         }
         if (code === 0 && reply) {
-          resolve({ ok: true, text: reply, engine: `codex/${model || "default"} (${safeEffort}) (LIVE · NextAI Daemon)` });
+          resolve({ ok: true, text: reply, engine: `codex/${resolvedModel || "default"} (${safeEffort}) (LIVE · NextAI Daemon)` });
         } else {
-          resolve({ ok: false, error: stderr.trim() || `codex exit code ${code}`, engine: `codex/${model}` });
+          resolve({ ok: false, error: cleanCliError(stderr, stdout, `codex exit code ${code}`), engine: `codex/${resolvedModel || model}` });
         }
       }
     });
@@ -274,9 +361,14 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
   const spawnArgs = isCmd ? ["/c", bin, ...args] : args;
   const limitMs = timeoutMs || 360000;
 
+  // Strip ANTHROPIC_API_KEY so stale OS/User env keys never block Claude Code OAuth login
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.ANTHROPIC_API_KEY;
+
   return await new Promise((resolve) => {
     const child = spawn(spawnCmd, spawnArgs, {
       cwd: cwd && fs.existsSync(cwd) ? cwd : os.tmpdir(),
+      env: cleanEnv,
       shell: false,
       windowsHide: true,
     });
@@ -319,10 +411,11 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
           return;
         }
         const out = stdout.trim();
-        if (code === 0 && out && !/invalid api key/i.test(out)) {
+        const badAuthOrBilling = /invalid api key|credit balance is too low|unauthorized|please run.*login/i.test(`${out} ${stderr}`);
+        if (code === 0 && out && !badAuthOrBilling) {
           resolve({ ok: true, text: out, engine: `claude/${model} (LIVE · NextAI Daemon)` });
         } else {
-          resolve({ ok: false, error: out || stderr.trim() || `claude exit code ${code}`, engine: `claude/${model}` });
+          resolve({ ok: false, error: cleanCliError(stderr, out, `claude exit code ${code}`), engine: `claude/${model}` });
         }
       }
     });
@@ -437,7 +530,7 @@ const server = http.createServer(async (req, res) => {
       } else if (cliTool === "claude") {
         result = await execClaude({ jobId, model, effort, prompt, permissionMode, cwd, timeoutMs });
       } else {
-        result = await execAgy({ jobId, model, prompt, permissionMode, cwd, timeoutMs });
+        result = await execAgy({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs });
       }
 
       activeJobs.delete(jobId);
