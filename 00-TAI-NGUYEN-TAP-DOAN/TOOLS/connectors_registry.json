@@ -223,6 +223,100 @@
       "last_checked_at": "2026-11-30 12:51:05",
       "last_status": "READY_LOCAL",
       "last_message": "CLI Paseo sẵn sàng trên Windows."
+    },
+    {
+      "connector_id": "ads-meta-realtime",
+      "name": "Meta / Facebook Ads Graph API (Watchdog 1h)",
+      "kind": "REST_API",
+      "category": "Ads Networks · Phòng Marketing",
+      "endpoint_or_command": "https://graph.facebook.com/v25.0",
+      "env_token_key": "META_ADS_ACCESS_TOKEN",
+      "capabilities": [
+        "Kéo chi tiêu, tin nhắn, chuyển đổi realtime theo từng giờ (Account/Campaign/Adset/Ad)",
+        "Đối soát đơn thật với Pancake POS theo ad_id",
+        "Phát hiện nhóm quảng cáo đang lỗ / giá tin nhắn cao để cảnh báo tắt hoặc điều chỉnh"
+      ],
+      "assigned_departments": [
+        "orch-marketing",
+        "orch-tai-chinh",
+        "orch-ban-giam-sat"
+      ],
+      "enabled": true,
+      "auto_pull_schedule": "Watchdog tự thức tỉnh mỗi 1 giờ (60 phút)",
+      "description": "Kết nối Meta Marketing API cho Nhóm Quảng Cáo & Nhóm RnD phân tích tới từng Adset/Target.",
+      "last_checked_at": "2026-12-02 22:20:41",
+      "last_status": "READY_CHECK",
+      "last_message": "Tự động kiểm tra META_ADS_ACCESS_TOKEN & META_AD_ACCOUNT_IDS trong .env.local."
+    },
+    {
+      "connector_id": "ads-google-realtime",
+      "name": "Google Ads REST API (Search · Shopping · PMax · Watchdog 1h)",
+      "kind": "REST_API",
+      "category": "Ads Networks · Phòng Marketing",
+      "endpoint_or_command": "https://googleads.googleapis.com/v18",
+      "env_token_key": "GOOGLE_ADS_ACCESS_TOKEN",
+      "capabilities": [
+        "Kéo chi phí, clicks, CTR, conversions, ROAS cấp Campaign & Ad Group theo từng giờ",
+        "Cảnh báo nhóm từ khóa/chiến dịch đốt tiền không ra chuyển đổi",
+        "Hỗ trợ Nhóm RnD tối ưu từ khóa, tệp tìm kiếm & đối tượng"
+      ],
+      "assigned_departments": [
+        "orch-marketing",
+        "orch-tai-chinh"
+      ],
+      "enabled": true,
+      "auto_pull_schedule": "Watchdog tự thức tỉnh mỗi 1 giờ (60 phút)",
+      "description": "Kết nối Google Ads API cho Nhóm Quảng Cáo (cần GOOGLE_ADS_DEVELOPER_TOKEN, GOOGLE_ADS_ACCESS_TOKEN, GOOGLE_ADS_CUSTOMER_ID).",
+      "last_checked_at": "2026-12-02 22:20:41",
+      "last_status": "NEEDS_TOKEN",
+      "last_message": "Nạp GOOGLE_ADS_DEVELOPER_TOKEN + GOOGLE_ADS_ACCESS_TOKEN + GOOGLE_ADS_CUSTOMER_ID vào .env.local để kích hoạt LIVE."
+    },
+    {
+      "connector_id": "ads-tiktok-realtime",
+      "name": "TikTok Marketing API (TikTok Ads · GMV Max · Watchdog 1h)",
+      "kind": "REST_API",
+      "category": "Ads Networks · Phòng Marketing",
+      "endpoint_or_command": "https://business-api.tiktok.com/open_api/v1.3",
+      "env_token_key": "TIKTOK_ADS_ACCESS_TOKEN",
+      "capabilities": [
+        "Kéo chi phí, CPM, CTR, chuyển đổi & doanh thu cấp Campaign/Ad Group mỗi 1 giờ",
+        "Cảnh báo nhóm quảng cáo TikTok chi cao 0 đơn hoặc ROAS thấp cần tắt/giảm ngay",
+        "Cung cấp dữ liệu hook/creative cho Nhóm RnD & Nhóm Media"
+      ],
+      "assigned_departments": [
+        "orch-marketing",
+        "orch-tai-chinh"
+      ],
+      "enabled": true,
+      "auto_pull_schedule": "Watchdog tự thức tỉnh mỗi 1 giờ (60 phút)",
+      "description": "Kết nối TikTok Business API cho Nhóm Quảng Cáo (cần TIKTOK_ADS_ACCESS_TOKEN & TIKTOK_ADVERTISER_ID).",
+      "last_checked_at": "2026-12-02 22:20:41",
+      "last_status": "NEEDS_TOKEN",
+      "last_message": "Nạp TIKTOK_ADS_ACCESS_TOKEN + TIKTOK_ADVERTISER_ID vào .env.local để kích hoạt LIVE."
+    },
+    {
+      "connector_id": "ads-zalo-realtime",
+      "name": "Zalo Ads Open API (OA · Form · Tin nhắn · Watchdog 1h)",
+      "kind": "REST_API",
+      "category": "Ads Networks · Phòng Marketing",
+      "endpoint_or_command": "https://openapi.zalo.me/v2.0/ads",
+      "env_token_key": "ZALO_ADS_ACCESS_TOKEN",
+      "capabilities": [
+        "Kéo dữ liệu chi phí, lượt nhấn, lead/form & OA message theo từng giờ",
+        "Cảnh báo nhóm chiến dịch Zalo Ads giá lead cao hoặc kém hiệu quả",
+        "Đồng bộ đối tượng tệp khách hàng Zalo cho Nhóm RnD"
+      ],
+      "assigned_departments": [
+        "orch-marketing",
+        "orch-tai-chinh"
+      ],
+      "enabled": true,
+      "auto_pull_schedule": "Watchdog tự thức tỉnh mỗi 1 giờ (60 phút)",
+      "description": "Kết nối Zalo Ads API cho Nhóm Quảng Cáo (cần ZALO_ADS_ACCESS_TOKEN & ZALO_ADS_ACCOUNT_ID).",
+      "last_checked_at": "2026-12-02 22:20:41",
+      "last_status": "NEEDS_TOKEN",
+      "last_message": "Nạp ZALO_ADS_ACCESS_TOKEN + ZALO_ADS_ACCOUNT_ID vào .env.local để kích hoạt LIVE."
     }
-  ]
+  ],
+  "updated_at": "2026-12-02 22:20:41"
 }

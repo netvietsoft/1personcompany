@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin, getSystemControlState } from "@/lib/corp-service";
 import {
+  acknowledgeHourlyAdsAlert,
   approveDailyAdsReportByChairman,
   generateDailyAdsSlotReport,
   getAdsWatchdogOverview,
   reviewDailyAdsReportByHead,
   runAdsWatchdogTick,
+  runHourlyAdsWatchdogCycle,
+  updateHourlyWatchdogConfig,
   updateWatchdogConfig,
   type AdsSlotId,
 } from "@/lib/ads-watchdog-service";
@@ -35,6 +38,35 @@ export async function POST(req: Request) {
     if (action === "TICK_NOW") {
       const tick = await runAdsWatchdogTick("MANUAL_TICK");
       return NextResponse.json({ ok: true, tick, data: getAdsWatchdogOverview() });
+    }
+
+    if (action === "RUN_HOURLY_NOW") {
+      const hourlyRun = await runHourlyAdsWatchdogCycle({
+        triggeredBy: body.actor ? String(body.actor) : "Chủ tịch / Giám đốc MKT kích quét 1h ngay",
+        forceWriteReport: body.force_write_report !== false,
+      });
+      return NextResponse.json({ ok: true, hourly_run: hourlyRun, data: getAdsWatchdogOverview() });
+    }
+
+    if (action === "UPDATE_HOURLY_CONFIG") {
+      const hourlyConfig = updateHourlyWatchdogConfig({
+        enabled: body.enabled,
+        interval_minutes: body.interval_minutes,
+        auto_escalate_critical_loss: body.auto_escalate_critical_loss,
+        auto_notify_rnd: body.auto_notify_rnd,
+        thresholds: body.thresholds,
+      });
+      return NextResponse.json({ ok: true, hourly_config: hourlyConfig, data: getAdsWatchdogOverview() });
+    }
+
+    if (action === "ACKNOWLEDGE_ALERT") {
+      const alert = acknowledgeHourlyAdsAlert({
+        alert_id: String(body.alert_id || ""),
+        status: String(body.status || "RESOLVED") as "SENT_TO_RND" | "APPROVED_PAUSE" | "RESOLVED",
+        note: body.note ? String(body.note) : "",
+        actor: body.actor ? String(body.actor) : undefined,
+      });
+      return NextResponse.json({ ok: true, alert, data: getAdsWatchdogOverview() });
     }
 
     if (action === "RUN_SLOT_NOW") {

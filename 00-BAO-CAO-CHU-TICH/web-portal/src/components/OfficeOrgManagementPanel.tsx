@@ -54,6 +54,7 @@ interface FormEmployeeDraft {
   employee_code?: string;
   display_name: string;
   job_title: string;
+  team: string;
   functions: string;
   duties: string;
   skillsText: string;
@@ -86,6 +87,7 @@ function emptyEmployee(): FormEmployeeDraft {
   return {
     display_name: "",
     job_title: "",
+    team: "",
     functions: "",
     duties: "",
     skillsText: "",
@@ -114,6 +116,7 @@ function emptyForm(): DeptFormState {
       {
         display_name: "",
         job_title: "Chuyên viên AI",
+        team: "",
         functions: "",
         duties: "",
         skillsText: "Phân tích dữ liệu, Tự động hóa tác vụ, Báo cáo chuẩn 6 hạng mục",
@@ -148,6 +151,7 @@ function deptToForm(d: OfficeDepartmentView): DeptFormState {
       employee_code: e.employee_code,
       display_name: e.display_name || "",
       job_title: e.job_title || "",
+      team: e.team || d.name,
       functions: e.functions || "",
       duties: e.duties || "",
       skillsText: (e.skills || []).join(", "),
@@ -227,7 +231,7 @@ export default function OfficeOrgManagementPanel({
     if (!search.trim()) return departments;
     const q = search.toLowerCase();
     return departments.filter((d) => {
-      const empStr = d.employees.map((e) => `${e.display_name} ${e.job_title} ${e.functions} ${e.duties} ${e.skills.join(" ")}`).join(" ");
+      const empStr = d.employees.map((e) => `${e.display_name} ${e.job_title} ${e.team || ""} ${e.functions} ${e.duties} ${e.skills.join(" ")}`).join(" ");
       const blob = `${d.name} ${d.code} ${d.description} ${d.director.display_name} ${d.director.job_title} ${d.director.authority} ${d.director.duties} ${d.director.skills.join(" ")} ${empStr}`.toLowerCase();
       return blob.includes(q);
     });
@@ -305,6 +309,7 @@ export default function OfficeOrgManagementPanel({
           employee_code: emp.employee_code,
           display_name: emp.display_name.trim(),
           job_title: emp.job_title.trim() || `Chuyên viên ${form.name.trim()}`,
+          team: emp.team.trim() || form.name.trim(),
           functions: emp.functions.trim(),
           duties: emp.duties.trim(),
           skills: parseSkillsText(emp.skillsText),
@@ -574,11 +579,16 @@ export default function OfficeOrgManagementPanel({
                   )}
                 </div>
 
-                {/* Employees Box */}
-                <div style={{ display: "grid", gap: 6 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                {/* Employees Box (Grouped by Sub-Team / Nhóm chuyên môn) */}
+                <div style={{ display: "grid", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
                     <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#475569" }}>
-                      <Users size={13} style={{ verticalAlign: "-2px" }} /> Nhân viên phòng ({d.employees.length})
+                      <Users size={13} style={{ verticalAlign: "-2px" }} /> Nhân sự phòng ({d.employees.length})
+                      {Array.isArray(d.teams_summary) && d.teams_summary.length > 1 && (
+                        <span className="pill" style={{ marginLeft: 6, fontSize: "0.69rem" }}>
+                          {d.teams_summary.length} nhóm chuyên môn
+                        </span>
+                      )}
                     </span>
                     <span className="muted" style={{ fontSize: "0.74rem" }}>
                       Báo cáo: {d.reports_to}
@@ -588,42 +598,75 @@ export default function OfficeOrgManagementPanel({
                     <div className="muted" style={{ fontSize: "0.78rem", fontStyle: "italic" }}>
                       Chưa có nhân viên bổ sung — bấm <b>Sửa</b> để thêm nhân viên phòng.
                     </div>
-                  ) : (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {d.employees.map((emp, eIdx) => (
-                        <div
-                          key={emp.agent_id || eIdx}
-                          style={{
-                            border: "1px solid #e2e8f0",
-                            borderRadius: 9,
-                            padding: "8px 10px",
-                            background: "#ffffff",
-                            fontSize: "0.79rem",
-                            display: "grid",
-                            gap: 3,
-                          }}
-                        >
-                          <div className="row-head" style={{ alignItems: "center" }}>
-                            <div>
-                              <b>{emp.display_name}</b>{" "}
-                              {emp.employee_code && <code>{emp.employee_code}</code>}{" "}
-                              <span className="muted">· {emp.job_title}</span>
-                            </div>
-                            <span className="pill" style={{ fontSize: "0.69rem" }}>{emp.ai_model || "gemini-2.5-flash"}</span>
+                  ) : (() => {
+                    const grouped = new Map<string, typeof d.employees>();
+                    for (const emp of d.employees) {
+                      const t = (emp.team || d.name).trim() || d.name;
+                      if (!grouped.has(t)) grouped.set(t, []);
+                      grouped.get(t)!.push(emp);
+                    }
+                    const showTeamHeaders = grouped.size > 1;
+                    return (
+                      <div style={{ display: "grid", gap: 8 }}>
+                        {Array.from(grouped.entries()).map(([teamName, members]) => (
+                          <div
+                            key={teamName}
+                            style={{
+                              display: "grid",
+                              gap: 5,
+                              ...(showTeamHeaders
+                                ? {
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: 10,
+                                    padding: "8px 10px",
+                                    background: "#f8fafc",
+                                  }
+                                : {}),
+                            }}
+                          >
+                            {showTeamHeaders && (
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                <b style={{ fontSize: "0.79rem", color: "#0f172a" }}>{teamName}</b>
+                                <span className="pill" style={{ fontSize: "0.68rem" }}>{members.length} nhân sự</span>
+                              </div>
+                            )}
+                            {members.map((emp, eIdx) => (
+                              <div
+                                key={emp.agent_id || eIdx}
+                                style={{
+                                  border: "1px solid #e2e8f0",
+                                  borderRadius: 9,
+                                  padding: "8px 10px",
+                                  background: "#ffffff",
+                                  fontSize: "0.79rem",
+                                  display: "grid",
+                                  gap: 3,
+                                }}
+                              >
+                                <div className="row-head" style={{ alignItems: "center" }}>
+                                  <div>
+                                    <b>{emp.display_name}</b>{" "}
+                                    {emp.employee_code && <code>{emp.employee_code}</code>}{" "}
+                                    <span className="muted">· {emp.job_title}</span>
+                                  </div>
+                                  <span className="pill" style={{ fontSize: "0.69rem" }}>{emp.ai_model || "gemini-2.5-flash"}</span>
+                                </div>
+                                <div><b>Chức năng:</b> {emp.functions || "Chuyên trách mảng nghiệp vụ"}</div>
+                                <div><b>Nhiệm vụ:</b> {emp.duties || "Thực thi tác vụ & nộp báo cáo"}</div>
+                                {emp.skills && emp.skills.length > 0 && (
+                                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 2 }}>
+                                    {emp.skills.map((s, si) => (
+                                      <span key={si} className="pill" style={{ fontSize: "0.68rem" }}>{s}</span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
-                          <div><b>Chức năng:</b> {emp.functions || "Chuyên trách mảng nghiệp vụ"}</div>
-                          <div><b>Nhiệm vụ:</b> {emp.duties || "Thực thi tác vụ & nộp báo cáo"}</div>
-                          {emp.skills && emp.skills.length > 0 && (
-                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 2 }}>
-                              {emp.skills.map((s, si) => (
-                                <span key={si} className="pill" style={{ fontSize: "0.68rem" }}>{s}</span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Sync Metadata Footer */}
@@ -895,14 +938,24 @@ export default function OfficeOrgManagementPanel({
                             </label>
                           </div>
 
-                          <label className="org-form-field">
-                            <span>Kỹ năng nhân viên (cách nhau bằng dấu phẩy)</span>
-                            <input
-                              placeholder="VD: Rà soát hợp đồng, Pháp lý thương mại điện tử, Soạn công văn, Báo cáo 6 hạng mục"
-                              value={emp.skillsText}
-                              onChange={(e) => updateEmployeeField(idx, "skillsText", e.target.value)}
-                            />
-                          </label>
+                          <div className="org-grid-2">
+                            <label className="org-form-field">
+                              <span>Nhóm chuyên môn</span>
+                              <input
+                                placeholder="VD: Nhóm Quảng Cáo, Nhóm Nghiên Cứu & Tìm Kiếm (RnD), Nhóm Làm Content..."
+                                value={emp.team}
+                                onChange={(e) => updateEmployeeField(idx, "team", e.target.value)}
+                              />
+                            </label>
+                            <label className="org-form-field">
+                              <span>Kỹ năng nhân viên (cách nhau bằng dấu phẩy)</span>
+                              <input
+                                placeholder="VD: Meta/Google/TikTok/Zalo Ads, Phân tích Adset, Báo cáo 6 hạng mục"
+                                value={emp.skillsText}
+                                onChange={(e) => updateEmployeeField(idx, "skillsText", e.target.value)}
+                              />
+                            </label>
+                          </div>
                         </div>
                       ))}
                     </div>

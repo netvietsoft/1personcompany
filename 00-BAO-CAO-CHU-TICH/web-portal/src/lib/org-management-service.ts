@@ -27,6 +27,7 @@ export interface OrgEmployeeInput {
   employee_code?: string;
   display_name: string;
   job_title: string;
+  team?: string;
   functions: string;
   duties: string;
   skills: string[];
@@ -63,6 +64,7 @@ export interface OfficeDepartmentView {
   rule_file_rel: string;
   director: OrgDirectorInput & { work_status?: string };
   employees: Array<OrgEmployeeInput & { work_status?: string }>;
+  teams_summary?: Array<{ team: string; count: number }>;
   total_staff: number;
   updated_at: string;
 }
@@ -712,6 +714,7 @@ export function listOfficeDepartmentsWithStaff(): {
         employee_code: ea.employee_code,
         display_name: ea.display_name || ea.name,
         job_title: ea.job_title || ea.role || "Chuyên viên AI",
+        team: ea.team || mp.team || d.name,
         functions: ea.functions || mp.functions || ea.team || `Chuyên trách mảng ${ea.role || d.name}`,
         duties: ea.duties || mp.duties || ea.task || ea.current_task || "Thực thi công việc được giao và nộp báo cáo chuẩn 6 hạng mục.",
         skills: normalizeSkills(ea.skills || mp.skills || ["Tự động hóa tác vụ", "Phân tích dữ liệu", "Báo cáo chuẩn"]),
@@ -720,6 +723,13 @@ export function listOfficeDepartmentsWithStaff(): {
         work_status: ea.work_status || "WORKING",
       };
     });
+
+    const teamCounter = new Map<string, number>();
+    for (const emp of employees) {
+      const tName = (emp.team || d.name).trim() || d.name;
+      teamCounter.set(tName, (teamCounter.get(tName) || 0) + 1);
+    }
+    const teamsSummary = Array.from(teamCounter.entries()).map(([team, count]) => ({ team, count }));
 
     const ruleFileRel = `Rule_for_Agents/departments/PHONG_${String(d.code || "DEPT").toUpperCase()}_RULES.md`;
 
@@ -740,6 +750,7 @@ export function listOfficeDepartmentsWithStaff(): {
       rule_file_rel: ruleFileRel,
       director,
       employees,
+      teams_summary: teamsSummary,
       total_staff: deptAgents.length,
       updated_at: manifest.updated_at || cfg.updated_at || "",
     };
@@ -830,6 +841,7 @@ export async function createOfficeDepartment(input: OfficeDepartmentInput): Prom
         employee_code: empCode,
         display_name: e.display_name.trim(),
         job_title: (e.job_title || `Chuyên viên ${name}`).trim(),
+        team: (e.team || name).trim() || name,
         functions: (e.functions || `Phụ trách nghiệp vụ chuyên môn ${name}`).trim(),
         duties: (e.duties || `Thực thi tác vụ đúng hạn & nộp báo cáo chuẩn 6 hạng mục`).trim(),
         skills: empSkills.length > 0 ? empSkills : ["Phân tích nghiệp vụ", "Thực thi nhanh", "Báo cáo chuẩn"],
@@ -843,7 +855,7 @@ export async function createOfficeDepartment(input: OfficeDepartmentInput): Prom
       id: normalizedDirector.agent_id,
       name: `${normalizedDirector.display_name} (${normalizedDirector.job_title})`,
       role: normalizedDirector.job_title,
-      team: name,
+      team: `Ban Chỉ Huy ${name}`,
       model_tier: "Opus / GPT-5.4",
       status: "ACTIVE",
       task: normalizedDirector.duties,
@@ -870,7 +882,7 @@ export async function createOfficeDepartment(input: OfficeDepartmentInput): Prom
       id: emp.agent_id,
       name: `${emp.display_name} (${emp.job_title})`,
       role: emp.job_title,
-      team: name,
+      team: emp.team || name,
       model_tier: "Sonnet / Flash",
       status: "ACTIVE",
       task: `${emp.functions} — ${emp.duties}`,
@@ -1235,6 +1247,7 @@ export async function updateOfficeDepartment(
         employee_code: empCode,
         display_name: e.display_name.trim(),
         job_title: (e.job_title || `Chuyên viên ${name}`).trim(),
+        team: (e.team || prevEmp?.team || name).trim() || name,
         functions: (e.functions || "").trim(),
         duties: (e.duties || "").trim(),
         skills: normalizeSkills(e.skills),
@@ -1249,7 +1262,7 @@ export async function updateOfficeDepartment(
       id: normalizedDirector.agent_id,
       name: `${normalizedDirector.display_name} (${normalizedDirector.job_title})`,
       role: normalizedDirector.job_title,
-      team: name,
+      team: prevDir?.team || `Ban Chỉ Huy ${name}`,
       model_tier: prevDir?.model_tier || "Opus / GPT-5.4",
       status: "ACTIVE",
       task: normalizedDirector.duties,
@@ -1279,7 +1292,7 @@ export async function updateOfficeDepartment(
         id: emp.agent_id,
         name: `${emp.display_name} (${emp.job_title})`,
         role: emp.job_title,
-        team: name,
+        team: emp.team || prevEmp?.team || name,
         model_tier: prevEmp?.model_tier || "Sonnet / Flash",
         status: "ACTIVE",
         task: `${emp.functions} — ${emp.duties}`,

@@ -165,10 +165,243 @@ export default function AdsWatchdogPanel({
   const historyRuns = data?.history_runs || [];
   const logs = data?.watchdog_logs || [];
   const summary = data?.summary || {};
+  const hourly = data?.hourly || {};
+  const latestHourly = hourly?.latest_run || null;
+  const hourlyAlerts = Array.isArray(hourly?.active_alerts) ? hourly.active_alerts : [];
+  const mktTeams = data?.marketing_teams || null;
+
+  const ALERT_STYLE: Record<string, { cls: string; bg: string; border: string }> = {
+    CRITICAL_PAUSE: { cls: "pill-danger", bg: "#fef2f2", border: "#fecaca" },
+    WARN_ADJUST: { cls: "pill-warn", bg: "#fffbeb", border: "#fde68a" },
+    RND_OPTIMIZE: { cls: "pill-blue", bg: "#eff6ff", border: "#bfdbfe" },
+    SCALE_UP: { cls: "pill-ok", bg: "#f0fdf4", border: "#bbf7d0" },
+  };
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      {/* WATCHDOG LIVE STATUS & CONTROLS */}
+      {/* HOURLY REALTIME ADS WATCHDOG (1H SELF-WAKEUP · META · GOOGLE · TIKTOK · ZALO) */}
+      <div className="card">
+        <div className="card-head">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+              <AlertTriangle size={18} color="#b45309" /> Watchdog Ads Realtime (1 giờ/lần)
+            </h2>
+            <span className={`pill ${hourly?.enabled ? "pill-ok" : "pill-danger"}`}>
+              {hourly?.enabled ? `Tự thức tỉnh mỗi ${hourly?.interval_minutes || 60}p · ${hourly?.next_run_countdown_label || ""}` : "Đã tắt Watchdog 1h"}
+            </span>
+          </div>
+          <div className="btn-row">
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={busyKey === "hourly-now"}
+              onClick={() =>
+                callAction(
+                  { action: "RUN_HOURLY_NOW", force_write_report: true },
+                  "hourly-now",
+                  "Nhóm Quảng Cáo đã thức tỉnh quét realtime 4 Ads Network và cập nhật cảnh báo."
+                )
+              }
+            >
+              <Play size={13} /> {busyKey === "hourly-now" ? "Đang quét 4 kênh..." : "Quét Realtime 1h ngay"}
+            </button>
+            <button
+              className={`btn btn-sm ${hourly?.enabled ? "btn-secondary" : "btn-primary"}`}
+              disabled={busyKey === "hourly-cfg"}
+              onClick={() =>
+                callAction(
+                  { action: "UPDATE_HOURLY_CONFIG", enabled: !hourly?.enabled },
+                  "hourly-cfg",
+                  !hourly?.enabled ? "Đã bật Watchdog Ads tự thức tỉnh mỗi 1 tiếng." : "Đã tạm tắt Watchdog Ads 1 giờ/lần."
+                )
+              }
+            >
+              {hourly?.enabled ? "Watchdog 1h: BẬT" : "Watchdog 1h: TẮT"}
+            </button>
+          </div>
+        </div>
+
+        {/* Marketing 5-team coordination bar */}
+        {mktTeams && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 12, fontSize: "0.76rem" }}>
+            <span className="pill" style={{ fontWeight: 700 }}>GĐ Marketing: {mktTeams.director}</span>
+            <span className="pill pill-warn">Ads Lead: {mktTeams.ads_lead}</span>
+            <span className="pill pill-blue">RnD Lead: {mktTeams.rnd_lead}</span>
+            {(mktTeams.teams || []).map((t: any) => (
+              <span key={t.team} className="pill" style={{ fontSize: "0.72rem" }}>
+                {t.team} ({t.count})
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* 4 Ads Networks Realtime Strip */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: 10, marginBottom: 12 }}>
+          {(latestHourly?.networks || [
+            { network: "meta", label: "Facebook / Meta Ads", status: "NEEDS_TOKEN", spend_vnd: 0, orders: 0, roas: 0, campaigns_count: 0, adsets_count: 0 },
+            { network: "google", label: "Google Ads", status: "NEEDS_TOKEN", spend_vnd: 0, orders: 0, roas: 0, campaigns_count: 0, adsets_count: 0 },
+            { network: "tiktok", label: "TikTok Ads", status: "NEEDS_TOKEN", spend_vnd: 0, orders: 0, roas: 0, campaigns_count: 0, adsets_count: 0 },
+            { network: "zalo", label: "Zalo Ads", status: "NEEDS_TOKEN", spend_vnd: 0, orders: 0, roas: 0, campaigns_count: 0, adsets_count: 0 },
+          ]).map((net: any) => (
+            <div
+              key={net.network}
+              style={{
+                border: "1px solid var(--border-hairline)",
+                borderRadius: 10,
+                padding: "10px 12px",
+                background: net.status === "LIVE_CONNECTED" ? "#f0fdf4" : "#f8fafc",
+                display: "grid",
+                gap: 4,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <b style={{ fontSize: "0.84rem" }}>{net.label}</b>
+                <span className={`pill ${net.status === "LIVE_CONNECTED" ? "pill-ok" : net.status === "API_ERROR" ? "pill-danger" : ""}`} style={{ fontSize: "0.68rem" }}>
+                  {net.status === "LIVE_CONNECTED" ? "LIVE" : net.status === "API_ERROR" ? "Lỗi API" : "Chưa có Token"}
+                </span>
+              </div>
+              {net.status === "LIVE_CONNECTED" ? (
+                <div style={{ fontSize: "0.78rem", color: "#0f172a" }}>
+                  Chi: <b>{fmtVnd(net.spend_vnd)}</b> · Đơn: <b>{net.orders}</b> · ROAS: <b>{net.roas}x</b>
+                  <div className="muted" style={{ fontSize: "0.72rem" }}>
+                    {net.campaigns_count} chiến dịch · {net.adsets_count} nhóm QC
+                  </div>
+                </div>
+              ) : (
+                <div className="muted" style={{ fontSize: "0.73rem" }}>
+                  {net.error || "Chưa nạp API token"}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Latest Hourly Adjustment Plan & Report Link */}
+        {latestHourly && (
+          <div style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px", background: "#ffffff", marginBottom: 12 }}>
+            <div className="row-head" style={{ alignItems: "center", marginBottom: 6 }}>
+              <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
+                Phiên gần nhất ({latestHourly.executed_at}) · {latestHourly.agent_name} ({latestHourly.employee_code})
+              </div>
+              <div className="btn-row">
+                <span className="pill pill-danger">Tắt ngay: {latestHourly.alerts_summary?.critical_pause || 0}</span>
+                <span className="pill pill-warn">Điều chỉnh: {latestHourly.alerts_summary?.warn_adjust || 0}</span>
+                <span className="pill pill-blue">RnD: {latestHourly.alerts_summary?.rnd_optimize || 0}</span>
+                <span className="pill pill-ok">Scale: {latestHourly.alerts_summary?.scale_up || 0}</span>
+                {latestHourly.report_relative_path && (
+                  <a
+                    className="btn btn-secondary btn-sm"
+                    href={`/api/deliverables/export?path=${encodeURIComponent(latestHourly.report_relative_path)}&format=docs&inline=1`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Eye size={12} /> Xem báo cáo giờ
+                  </a>
+                )}
+              </div>
+            </div>
+            {(latestHourly.adjustment_plan || []).length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.8rem", lineHeight: 1.5 }}>
+                {latestHourly.adjustment_plan.map((item: string, idx: number) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Active Hourly Loss & Inefficient Campaign/Adset Alerts */}
+        {hourlyAlerts.length > 0 ? (
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: "0.83rem", color: "#991b1b" }}>
+              Cảnh báo Chiến dịch / Nhóm QC ({hourlyAlerts.length})
+            </div>
+            {hourlyAlerts.slice(0, 12).map((a: any) => {
+              const st = ALERT_STYLE[a.severity] || ALERT_STYLE.WARN_ADJUST;
+              return (
+                <div
+                  key={a.alert_id}
+                  style={{
+                    border: `1px solid ${st.border}`,
+                    background: st.bg,
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    display: "grid",
+                    gap: 5,
+                    fontSize: "0.8rem",
+                  }}
+                >
+                  <div className="row-head" style={{ alignItems: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span className={`pill ${st.cls}`} style={{ fontWeight: 700 }}>{a.action_label}</span>
+                      <span className="pill">{a.network_label}</span>
+                      <b>{a.adset_name ? `${a.campaign_name} › ${a.adset_name}` : a.campaign_name}</b>
+                    </div>
+                    <span className="pill" style={{ fontSize: "0.7rem" }}>
+                      {a.assigned_team} · {a.status}
+                    </span>
+                  </div>
+                  <div>
+                    <b>Chi:</b> {fmtVnd(a.spend_vnd)} · <b>TN:</b> {a.messages} ({(a.cost_per_msg_vnd || 0).toLocaleString("vi-VN")}đ) · <b>Đơn:</b> {a.orders} · <b>ROAS:</b> {a.roas}x · <b>CTR:</b> {a.ctr_pct}%
+                  </div>
+                  <div style={{ color: "#334155" }}>{a.reason} <b>➔ {a.recommended_action}</b></div>
+                  {a.status === "OPEN" && (
+                    <div className="btn-row">
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={busyKey === `alt-rnd-${a.alert_id}`}
+                        onClick={() =>
+                          callAction(
+                            { action: "ACKNOWLEDGE_ALERT", alert_id: a.alert_id, status: "SENT_TO_RND", note: "Giao Nhóm RnD phân tích sâu Adset/Target" },
+                            `alt-rnd-${a.alert_id}`,
+                            `Đã chuyển ${a.adset_name || a.campaign_name} sang Nhóm RnD tối ưu.`
+                          )
+                        }
+                      >
+                        Chuyển RnD
+                      </button>
+                      {(a.severity === "CRITICAL_PAUSE" || a.severity === "WARN_ADJUST") && (
+                        <button
+                          className="btn btn-danger btn-sm"
+                          disabled={busyKey === `alt-pause-${a.alert_id}`}
+                          onClick={() =>
+                            callAction(
+                              { action: "ACKNOWLEDGE_ALERT", alert_id: a.alert_id, status: "APPROVED_PAUSE", note: "Duyệt tắt / hạ ngân sách" },
+                              `alt-pause-${a.alert_id}`,
+                              `Đã xác nhận duyệt tắt/điều chỉnh ${a.adset_name || a.campaign_name}.`
+                            )
+                          }
+                        >
+                          Duyệt Tắt / Hạ NS
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={busyKey === `alt-ok-${a.alert_id}`}
+                        onClick={() =>
+                          callAction(
+                            { action: "ACKNOWLEDGE_ALERT", alert_id: a.alert_id, status: "RESOLVED", note: "Đã xử lý" },
+                            `alt-ok-${a.alert_id}`,
+                            `Đã đóng cảnh báo ${a.alert_id}.`
+                          )
+                        }
+                      >
+                        <Check size={12} /> Đã xử lý
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="muted" style={{ fontSize: "0.8rem" }}>
+            {latestHourly ? "Không có cảnh báo chiến dịch lỗ trong phiên gần nhất." : "Bấm 'Quét Realtime 1h ngay' để kích hoạt phiên đầu tiên."}
+          </div>
+        )}
+      </div>
+
+      {/* WATCHDOG LIVE STATUS & CONTROLS (3 DAILY SLOTS) */}
       <div className="card">
         <div className="card-head">
           <div>

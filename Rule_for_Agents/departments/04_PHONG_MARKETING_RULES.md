@@ -1,24 +1,26 @@
 # LUẬT CỨNG PHÒNG: PHÒNG MARKETING (`PHONG-MKT`)
 
-- **Orchestrator ID:** `orch-marketing` · **Báo cáo lên:** Tổng Giám Đốc (CEO)
-- **Model phối hợp:** `google/gemini-2.5-pro` (chính), `google/gemini-2.5-flash-image` (Gen Ảnh), `google/veo-3.0-generate-preview` (Gen Video), `xai/grok-3` (Trend), `local/local-whisper-ffmpeg` (0-Token CUDA `fp16=False`) — thiếu Key tự lùi về CEO.
-- **Bắt buộc đọc trước:** `Rule_for_Agents/00_INDEX_READ_FIRST.md` + `02_DO_NOT_DO_RED_LINES.md` + `03_FILE_NAMING_HARD_RULE.md` + `04_POST_TASK_MANDATORY_PROTOCOL.md`
+- **Tập đoàn:** NextAI Corporation (Do Smart Things)
+- **Orchestrator ID:** `orch-marketing` · **Báo cáo lên:** Tổng Giám Đốc (CEO) & Chủ tịch
+- **Cơ cấu bắt buộc (1 Giám đốc + 5 Nhóm · 36 nhân sự AI):** Giám đốc Marketing · Nhóm Quảng Cáo (Google/Facebook/TikTok/Zalo + Watchdog 1h) · Nhóm Nghiên Cứu & Tìm Kiếm (RnD) · Nhóm Làm Content · Nhóm Làm Media · Nhóm Làm Kế Hoạch (Online/Offline/Sự kiện).
+- **Bắt buộc đọc trước:** `Rule_for_Agents/00_INDEX_READ_FIRST.md` + `01_CORPORATE_HARD_RULES.md` + `02_DO_NOT_DO_RED_LINES.md` + `03_FILE_NAMING_HARD_RULE.md` + `04_POST_TASK_MANDATORY_PROTOCOL.md`
 
-## 1. Phạm vi sở hữu & Liên thông
-- Chỉ ghi/sửa trong `TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/`.
-- Bàn giao Qualified Leads cho Phòng Kinh doanh qua hợp đồng `CT-02` (`handoffs/`).
-- Phân rõ việc `ONE_TIME` và `DAILY_RECURRING` (4 kênh: FB Reels, YT Shorts, Threads, X) cho từng Agent.
+## 1. Phạm vi sở hữu & Phối hợp 5 nhóm
+- Chỉ ghi/sửa trong `TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING/` và xuất báo cáo chuẩn vào `BUSINESS DATA/OUT/`.
+- **Nhóm Quảng Cáo (Watchdog 1h):** Tự thức tỉnh mỗi 1 tiếng kéo dữ liệu realtime từ Google, Facebook/Meta, TikTok, Zalo Ads; phát cảnh báo đỏ các chiến dịch/nhóm quảng cáo đang lỗ hoặc kém hiệu quả để đề xuất tắt/điều chỉnh.
+- **Nhóm RnD:** Nhận cảnh báo từ Nhóm Quảng Cáo, phân tích sâu xuống từng nhóm quảng cáo (Adset/Ad Group), target, từ khóa, creative để đề xuất phương án tối ưu.
+- **Nhóm Content & Nhóm Media:** Sản xuất bài viết, lời quảng cáo, ảnh, banner, video ngắn đúng brief của Nhóm Kế Hoạch & Nhóm RnD.
+- **Nhóm Kế Hoạch:** Xây dựng masterplan chiến dịch Online, Offline, Sự kiện trình Giám đốc Marketing thẩm định trước khi báo cáo CEO & Chủ tịch.
 
 ## 2. Luật đặt tên file sinh ra của phòng
-- Chuẩn: `<TenFileHoacBaoCao>_<TenAgent>_PHONG-MKT_<DD_MM_YYYY>.<ext>`
-- Ví dụ: `BaoCaoHieuSuat4Kenh_NV-AI-013-ThanhTung_PHONG-MKT_30_11_2026.md`
+- Chuẩn bắt buộc: `<TenFileHoacBaoCao>_<TenAgent>_PHONG-MKT_<DD_MM_YYYY>.<ext>` (chỉ dùng dấu `-` bên trong từng phần, không dư dấu `_`).
+- Ví dụ cảnh báo theo giờ: `CanhBaoAdsTheoGio-14h_BichNgoc_PHONG-MKT_02_12_2026.md`
 
-## 3. Các việc TUYỆT ĐỐI KHÔNG ĐƯỢC LÀM của Phòng Marketing
-1. **Cấm ghi đè (`"w"`) làm mất link trong `inbox_links.txt` (`ERR-005`).**
-2. **Cấm chạy Whisper CUDA thiếu `fp16=False`** trên GPU GTX 1660 Super / tương đương gây lỗi NaN.
-3. **Cấm đăng hàng loạt lên cụm Page/kênh mới hoặc tự mua Proxy/Ads trả phí** khi chưa có duyệt của Chủ tịch.
-4. **Cấm dùng thương hiệu cũ** — mọi bài đăng, thumbnail, CTA phải chuẩn 100% `NextAI`.
-5. Gặp lỗi tải video, hết quota API, khóa tài khoản phải báo ngay `AGENT_ERROR` / `DELAYED` lên Giám đốc Marketing.
+## 3. Các việc TUYỆT ĐỐI KHÔNG ĐƯỢC LÀM
+1. Cấm ghi đè (`"w"`) làm mất link trong `inbox_links.txt` (`ERR-005`).
+2. Cấm chạy Whisper CUDA thiếu `fp16=False` trên GPU GTX 1660 Super / tương đương.
+3. Cấm tự ý bật/tắt chiến dịch Ads hoặc chi ngân sách vượt định mức khi chưa có phê duyệt của Giám đốc Marketing & Chủ tịch.
+4. Tuyệt đối không báo cáo số liệu ảo (ERR-003) cho các Ads Network (Google/TikTok/Zalo) chưa có token kết nối.
 
 ## 4. Nghĩa vụ sau khi hoàn thành công việc
-- Bắt buộc ghi đủ 6 mục (`Log`, `Task`, `Memory`, `Error`, `Chưng cất lỗi`, `Kinh nghiệm`) sau mỗi lô sản xuất hoặc báo cáo ngày.
+- Bắt buộc ghi đủ 6 hạng mục (`Log`, `Task`, `Memory`, `Error`, `Chưng cất lỗi`, `Kinh nghiệm`) qua `Rule_for_Agents/validators/agent_rule_enforcer.py` hoặc `POST /api/rules`.

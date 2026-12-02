@@ -66,6 +66,11 @@ import {
   createIsolatedWorkspace,
 } from "../src/lib/runtime/workspace-service";
 import { closeAllPools } from "../src/lib/db";
+import {
+  DEFAULT_HOURLY_THRESHOLDS,
+  evaluateAdsLossAndAdjustmentAlerts,
+  runHourlyAdsWatchdogCycle,
+} from "../src/lib/ads-watchdog-service";
 import { HARD_FILENAME_REGEX } from "../src/lib/rules-service";
 import { createDepartmentAgentTask, getDepartmentTasks, updateAgentTaskAction } from "../src/lib/work-service";
 
@@ -5387,6 +5392,170 @@ describe("NextAI Runtime Coordinator v2 — AC & Codex Audit Hardening Suite", (
         "R2-HIGH-03: ALREADY_APPLIED retry MUST still write missing department POST_TASK_LOGS.jsonl entry!"
       );
     } finally {
+      if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
+      else process.env.NEXTAI_GROUP_ROOT = origRoot;
+    }
+  });
+
+  test("V24-11: Hourly Multi-Network Ads Watchdog (Meta/Google/TikTok/Zalo) loss classifier, RnD routing & honest ERR-003 NEEDS_TOKEN behavior", async () => {
+    // 1. Pure classifier covers CRITICAL_PAUSE (burn 0 orders + low ROAS), WARN_ADJUST (high msg cost), RND_OPTIMIZE (cheap msg 0 orders), SCALE_UP
+    const alerts = evaluateAdsLossAndAdjustmentAlerts(
+      [
+        {
+          network: "meta",
+          network_label: "Facebook / Meta Ads",
+          level: "ADSET",
+          account_id: "act_1",
+          campaign_id: "c1",
+          campaign_name: "Camp Meta Burn",
+          adset_id: "as1",
+          adset_name: "Adset Burn 0 Don",
+          spend_vnd: 520_000,
+          impressions: 12000,
+          clicks: 240,
+          ctr_pct: 2.0,
+          messages: 18,
+          cost_per_msg_vnd: 28889,
+          orders: 0,
+          revenue_vnd: 0,
+          roas: 0,
+        },
+        {
+          network: "google",
+          network_label: "Google Ads",
+          level: "ADSET",
+          account_id: "123",
+          campaign_id: "g1",
+          campaign_name: "Google Search Lo",
+          adset_id: "ag1",
+          adset_name: "AdGroup ROAS 1.1x",
+          spend_vnd: 800_000,
+          impressions: 9000,
+          clicks: 310,
+          ctr_pct: 3.44,
+          messages: 0,
+          cost_per_msg_vnd: 0,
+          orders: 2,
+          revenue_vnd: 900_000,
+          roas: 1.13,
+        },
+        {
+          network: "tiktok",
+          network_label: "TikTok Ads",
+          level: "ADSET",
+          account_id: "tt1",
+          campaign_id: "t1",
+          campaign_name: "TikTok Expensive Msg",
+          adset_id: "ta1",
+          adset_name: "AdGroup Msg 30k",
+          spend_vnd: 300_000,
+          impressions: 8000,
+          clicks: 120,
+          ctr_pct: 1.5,
+          messages: 10,
+          cost_per_msg_vnd: 30_000,
+          orders: 0,
+          revenue_vnd: 0,
+          roas: 0,
+        },
+        {
+          network: "zalo",
+          network_label: "Zalo Ads",
+          level: "CAMPAIGN",
+          account_id: "z1",
+          campaign_id: "z1",
+          campaign_name: "Zalo Cheap Msg 0 Don",
+          spend_vnd: 220_000,
+          impressions: 15000,
+          clicks: 350,
+          ctr_pct: 2.33,
+          messages: 25,
+          cost_per_msg_vnd: 8_800,
+          orders: 0,
+          revenue_vnd: 0,
+          roas: 0,
+        },
+        {
+          network: "meta",
+          network_label: "Facebook / Meta Ads",
+          level: "CAMPAIGN",
+          account_id: "act_1",
+          campaign_id: "c_win",
+          campaign_name: "Camp Scale Winner",
+          spend_vnd: 500_000,
+          impressions: 18000,
+          clicks: 450,
+          ctr_pct: 2.5,
+          messages: 60,
+          cost_per_msg_vnd: 8_333,
+          orders: 5,
+          revenue_vnd: 2_200_000,
+          roas: 4.4,
+        },
+      ],
+      DEFAULT_HOURLY_THRESHOLDS,
+      "WDH-TEST-01",
+      "2026-12-02 22:00:00"
+    );
+
+    assert.equal(alerts.length, 5);
+    assert.equal(alerts.filter((a) => a.severity === "CRITICAL_PAUSE").length, 2, "Must detect 2 CRITICAL_PAUSE alerts (Meta burn + Google low ROAS)");
+    assert.equal(alerts.filter((a) => a.severity === "WARN_ADJUST").length, 1, "Must detect 1 WARN_ADJUST alert (TikTok expensive msg)");
+    const rndAlert = alerts.find((a) => a.severity === "RND_OPTIMIZE");
+    assert.ok(rndAlert, "Must detect 1 RND_OPTIMIZE alert for Zalo cheap msg 0 orders");
+    assert.equal(rndAlert.assigned_team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)");
+    assert.equal(alerts.filter((a) => a.severity === "SCALE_UP").length, 1, "Must detect 1 SCALE_UP alert (ROAS 4.4x)");
+
+    // 2. End-to-end hourly cycle on isolated fixture with zero tokens -> ERR-003 honest NEEDS_TOKEN (0 fake spend) & hard-named MD file
+    const env = makeFixtureEnv("v24-11-watchdog");
+    cleanups.push(env.cleanup);
+    const origRoot = process.env.NEXTAI_GROUP_ROOT;
+    const savedTokens: Record<string, string | undefined> = {};
+    const tokenKeys = [
+      "META_ADS_ACCESS_TOKEN",
+      "META_ACCESS_TOKEN",
+      "FACEBOOK_PAGE_ACCESS_TOKEN",
+      "META_AD_ACCOUNT_ID",
+      "META_AD_ACCOUNT_IDS",
+      "GOOGLE_ADS_DEVELOPER_TOKEN",
+      "GOOGLE_ADS_ACCESS_TOKEN",
+      "GOOGLE_ADS_CUSTOMER_ID",
+      "TIKTOK_ADS_ACCESS_TOKEN",
+      "TIKTOK_ADVERTISER_ID",
+      "ZALO_ADS_ACCESS_TOKEN",
+      "ZALO_ADS_ACCOUNT_ID",
+    ];
+    for (const k of tokenKeys) {
+      savedTokens[k] = process.env[k];
+      delete process.env[k];
+    }
+    process.env.NEXTAI_GROUP_ROOT = env.root;
+    try {
+      const hRun = await runHourlyAdsWatchdogCycle({
+        triggeredBy: "TEST_HOURLY_WAKEUP",
+        forceWriteReport: true,
+      });
+      assert.equal(hRun.networks.length, 4, "Must probe all 4 Ads Networks (Meta, Google, TikTok, Zalo)");
+      assert.deepEqual(
+        hRun.networks.map((n) => n.network),
+        ["meta", "google", "tiktok", "zalo"]
+      );
+      assert.ok(
+        hRun.networks.every((n) => n.status === "NEEDS_TOKEN" && n.spend_vnd === 0 && n.orders === 0),
+        "ERR-003: Unconfigured networks MUST report NEEDS_TOKEN with 0 fabricated spend/orders!"
+      );
+      assert.ok(hRun.report_filename && hRun.report_relative_path);
+      assert.match(
+        hRun.report_filename,
+        /^[A-Za-z0-9-]+_[A-Za-z0-9-]+_PHONG-MKT_(0[1-9]|[12][0-9]|3[01])_(0[1-9]|1[0-2])_[0-9]{4}\.md$/,
+        `Hourly report filename MUST comply with corporate hard naming rule: ${hRun.report_filename}`
+      );
+      assert.ok(fs.existsSync(path.join(env.root, hRun.report_relative_path)));
+    } finally {
+      for (const k of tokenKeys) {
+        if (savedTokens[k] === undefined) delete process.env[k];
+        else process.env[k] = savedTokens[k];
+      }
       if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
       else process.env.NEXTAI_GROUP_ROOT = origRoot;
     }

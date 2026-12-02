@@ -104,6 +104,7 @@ let projectedTotal = 0;
 let staleWritesRejected = 0;
 let lastError = "";
 let cycleRunning = false;
+let lastWatchdogPingMs = 0;
 
 function genId(prefix) {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
@@ -1639,6 +1640,17 @@ async function runCoordinatorCycle(isStartupRecovery = false) {
     if (spawnBackgroundVerifier(item)) {
       summary.verifiersSpawned += 1;
     }
+  }
+
+  // Hourly Ads Watchdog durable wake-up ping: nudge local Web Portal every 10 minutes so the
+  // 1-hour Ads Watchdog scheduler stays awake even when no browser tab is open!
+  const portalUrl = String(process.env.NEXTAI_PORTAL_URL || "").trim();
+  if (portalUrl && Date.now() - lastWatchdogPingMs >= 10 * 60 * 1000) {
+    lastWatchdogPingMs = Date.now();
+    fetch(`${portalUrl.replace(/\/+$/, "")}/api/watchdog`, {
+      method: "GET",
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => {});
   }
   return summary;
 }
