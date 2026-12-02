@@ -16,7 +16,9 @@ import type { AgentRecord } from "./types";
 import { getModelRoutingConfig } from "./autonomy-service";
 import { recordPostTaskCompliance } from "./rules-service";
 import { isLiveTaskRunning } from "./live-execution-state";
+import { RuntimeApiError } from "./runtime/contracts";
 import { withFileLock } from "./runtime/event-projector";
+import { getRuntimeStore } from "./runtime/store";
 
 export type TaskFrequency = "ONE_TIME" | "DAILY_RECURRING";
 export type AgentTaskStatus =
@@ -69,6 +71,7 @@ export interface CeoAssignment {
 export type ExecutionStage =
   | "QUEUED"
   | "RUNNING"
+  | "PENDING_ACCEPTANCE"
   | "SUCCEEDED"
   | "FAILED"
   | "BLOCKED_CAPABILITY"
@@ -94,6 +97,15 @@ export interface AgentTask {
   deadline: string;
   status: AgentTaskStatus;
   execution_stage?: ExecutionStage;
+  execution_engine?: "managed_v2" | "legacy";
+  task_revision?: number;
+  criteria_version?: number;
+  required_checks?: string[];
+  required_artifact_roles?: string[];
+  last_projected_run_id?: string;
+  last_projected_attempt_no?: number;
+  last_projected_task_revision?: number;
+  last_acceptance_id?: string;
   is_live_running?: boolean;
   run_id?: string;
   requested_model?: string;
@@ -108,6 +120,38 @@ export interface AgentTask {
   escalated_level: "NONE" | "DIRECTOR" | "CEO" | "CHAIRMAN";
   created_at: string;
   updated_at: string;
+}
+
+export function inferDefaultTaskGovernance(
+  departmentId: string,
+  title = "",
+  taskKind?: "report" | "code"
+): {
+  task_revision: number;
+  criteria_version: number;
+  required_checks: string[];
+  required_artifact_roles: string[];
+} {
+  const isCode =
+    taskKind === "code" ||
+    (departmentId === "orch-san-pham-cong-nghe" &&
+      /(^|[\s([\-_/])(code|api|app|backend|frontend|build|test|fix|bug|runtime|portal|kotlin|next\.?js|typescript|sql|migration|refactor|daemon|cli|apk|orchestrator|webhook)([\s)\]\-_/.:,]|$)|(\.(ts|tsx|mjs|js)\b)|(kiểm\s*thử|live-execution-state)/i.test(
+        title
+      ));
+  if (isCode) {
+    return {
+      task_revision: 1,
+      criteria_version: 1,
+      required_checks: ["typecheck_pass", "unit_tests_pass", "manual_review"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+    };
+  }
+  return {
+    task_revision: 1,
+    criteria_version: 1,
+    required_checks: ["manual_review"],
+    required_artifact_roles: ["primary_report"],
+  };
 }
 
 export interface CeoBoardStore {
@@ -901,8 +945,9 @@ export async function createChairmanRequest(payload: {
       const specialist = deptAgents[1] || deptAgents[0];
       const tPath = getDeptTasksPath(dept.path);
       const task = withFileLock(tPath, () => {
-        const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
-        const runId = `RUN-${Date.now().toString(36).toUpperCase()}-${dept.code}`;
+        const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
+        // MED-04: Do NOT pre-write a fake synthetic run_id before Runtime Coordinator v2 actually creates one!
+        const gov = inferDefaultTaskGovernance(dept.id, reqObj.title);
         const createdTask: AgentTask = {
           task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
           ceo_assignment_id: asg.assignment_id,
@@ -920,7 +965,12 @@ export async function createChairmanRequest(payload: {
           deadline: reqObj.deadline,
           status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
           execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
-          run_id: runId,
+          execution_engine: "managed_v2",
+          task_revision: gov.task_revision,
+          criteria_version: gov.criteria_version,
+          required_checks: gov.required_checks,
+          required_artifact_roles: gov.required_artifact_roles,
+          run_id: "",
           requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
           planned_model: isBlockedCap ? "" : plannedModelStr,
           executed_model: "",
@@ -993,39 +1043,54 @@ export async function ceoCascadeAssignmentToAgents(assignmentId: string): Promis
 
   const tPath = getDeptTasksPath(dept.path);
   const now = nowStr();
-  const picked = deptAgents.slice(0, Math.min(2, deptAgents.length));
+  // CRIT-04: Make cascade idempotent per assignment_id (reuse active tasks on retry, create 1 canonical primary task without orphans!)
+  const primaryAgent = deptAgents[1] || deptAgents[0];
   const created = withFileLock(tPath, () => {
-    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
-    const list: AgentTask[] = [];
-    picked.forEach((ag, idx) => {
-      const t: AgentTask = {
-        task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
-        ceo_assignment_id: asg.assignment_id,
-        department_id: dept.id,
-        department_name: dept.name,
-        agent_id: ag.id,
-        employee_code: ag.employee_code,
-        agent_display_name: ag.display_name,
-        title: idx === 0 ? `[CEO gọi phân công] Điều phối: ${asg.title}` : `[CEO gọi phân công] Thực thi & kiểm chứng: ${asg.title}`,
-        description: `Được CEO tự động phân công từ ${asg.assignment_id}. Model thực chạy: ${runtimeLabel}.`,
-        task_type: "ONE_TIME",
-        schedule_label: "CEO tự phân công",
-        priority: asg.priority,
-        progress_pct: 0,
-        deadline: asg.deadline,
-        status: "IN_PROGRESS",
-        issue_reason: "",
-        reported_to_director: false,
-        director_action_note: "",
-        escalated_level: "NONE",
-        created_at: now,
-        updated_at: now,
-      };
-      store.tasks.unshift(t);
-      list.push(t);
-    });
+    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
+    const existingActive = (store.tasks || []).filter(
+      (x) =>
+        x.ceo_assignment_id === asg.assignment_id &&
+        x.status !== "COMPLETED" &&
+        x.status !== "DIRECTOR_RESOLVED"
+    );
+    if (existingActive.length > 0) {
+      return existingActive;
+    }
+    const taskTitle = `[CEO gọi phân công] Thực thi & kiểm chứng: ${asg.title}`;
+    const gov = inferDefaultTaskGovernance(dept.id, taskTitle);
+    const t: AgentTask = {
+      task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
+      ceo_assignment_id: asg.assignment_id,
+      department_id: dept.id,
+      department_name: dept.name,
+      agent_id: primaryAgent.id,
+      employee_code: primaryAgent.employee_code,
+      agent_display_name: primaryAgent.display_name,
+      title: taskTitle,
+      description: `Được CEO tự động phân công từ ${asg.assignment_id}. Model thực chạy: ${runtimeLabel}.`,
+      task_type: "ONE_TIME",
+      schedule_label: "CEO tự phân công",
+      priority: asg.priority,
+      progress_pct: 0,
+      deadline: asg.deadline,
+      status: "IN_PROGRESS",
+      execution_stage: "QUEUED",
+      execution_engine: "managed_v2",
+      task_revision: gov.task_revision,
+      criteria_version: gov.criteria_version,
+      required_checks: gov.required_checks,
+      required_artifact_roles: gov.required_artifact_roles,
+      run_id: "",
+      issue_reason: "",
+      reported_to_director: false,
+      director_action_note: "",
+      escalated_level: "NONE",
+      created_at: now,
+      updated_at: now,
+    };
+    store.tasks.unshift(t);
     writeJsonSafe(tPath, store);
-    return list;
+    return [t];
   });
   await syncWorkTablesToMySql();
   return { assignment: asg, tasks_created: created, runtime_label: runtimeLabel };
@@ -1315,6 +1380,10 @@ export async function createDepartmentAgentTask(payload: {
   schedule_label?: string;
   priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   deadline?: string;
+  task_kind?: "report" | "code";
+  required_checks?: string[];
+  required_artifact_roles?: string[];
+  criteria_version?: number;
 }): Promise<AgentTask> {
   seedDefaultWorkIfMissing();
   const sysCtrl = getSystemControlState();
@@ -1331,9 +1400,16 @@ export async function createDepartmentAgentTask(payload: {
   const tPath = getDeptTasksPath(dept.path);
   const now = nowStr();
   const tType: TaskFrequency = payload.task_type || "ONE_TIME";
+  const defaultGov = inferDefaultTaskGovernance(dept.id, payload.title, payload.task_kind);
+  const reqChecks = Array.isArray(payload.required_checks) && payload.required_checks.length > 0
+    ? Array.from(new Set(payload.required_checks.map((s) => String(s || "").trim()).filter(Boolean)))
+    : defaultGov.required_checks;
+  const reqRoles = Array.isArray(payload.required_artifact_roles) && payload.required_artifact_roles.length > 0
+    ? Array.from(new Set(payload.required_artifact_roles.map((s) => String(s || "").trim()).filter(Boolean)))
+    : defaultGov.required_artifact_roles;
 
   const task = withFileLock(tPath, () => {
-    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.0.0", department_id: dept.id, tasks: [] });
+    const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.1.0", department_id: dept.id, tasks: [] });
     const created: AgentTask = {
       task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
       ceo_assignment_id: payload.ceo_assignment_id || null,
@@ -1350,6 +1426,15 @@ export async function createDepartmentAgentTask(payload: {
       progress_pct: 0,
       deadline: payload.deadline || (tType === "DAILY_RECURRING" ? "Hằng ngày" : "2026-12-15"),
       status: "IN_PROGRESS",
+      execution_stage: "QUEUED",
+      execution_engine: "managed_v2",
+      task_revision: 1,
+      criteria_version:
+        payload.criteria_version && Number(payload.criteria_version) >= 1
+          ? Math.floor(Number(payload.criteria_version))
+          : defaultGov.criteria_version,
+      required_checks: reqChecks,
+      required_artifact_roles: reqRoles,
       issue_reason: "",
       reported_to_director: false,
       director_action_note: "",
@@ -1391,6 +1476,9 @@ export async function updateAgentTaskAction(
     output_artifact_path?: string;
     output_summary?: string;
     executed_model?: string;
+    required_checks?: string[];
+    required_artifact_roles?: string[];
+    criteria_version?: number;
   }
 ): Promise<{ task: AgentTask; escalation_created?: any }> {
   seedDefaultWorkIfMissing();
@@ -1425,23 +1513,99 @@ export async function updateAgentTaskAction(
   }
 
   const task = { ...foundStore.tasks[idx] };
+  const defaultGov = inferDefaultTaskGovernance(foundDept.id, task.title);
+  if (!task.task_revision || task.task_revision < 1) task.task_revision = defaultGov.task_revision;
+  if (!task.criteria_version || task.criteria_version < 1) task.criteria_version = defaultGov.criteria_version;
+  if (!Array.isArray(task.required_checks) || task.required_checks.length === 0) task.required_checks = defaultGov.required_checks;
+  if (!Array.isArray(task.required_artifact_roles) || task.required_artifact_roles.length === 0) {
+    task.required_artifact_roles = defaultGov.required_artifact_roles;
+  }
   const prevStatus = task.status;
   const mode = payload.action_mode || "UPDATE_STATUS";
   let createdEsc: any = null;
 
+  // CRIT-04: Block direct completion bypass (COMPLETED / DIRECTOR_RESOLVED / DIRECTOR_RESOLVE)
+  // on any managed_v2 task (including default managed_v2 when NEXTAI_WORK_USE_RUNTIME_V2 !== "0") OR active Runtime v2 claim!
+  const attemptsDirectCompletion =
+    mode === "DIRECTOR_RESOLVE" ||
+    payload.status === "COMPLETED" ||
+    payload.status === "DIRECTOR_RESOLVED";
+  if (attemptsDirectCompletion) {
+    const managedByDefault = String(process.env.NEXTAI_WORK_USE_RUNTIME_V2 ?? "1").trim() !== "0";
+    const isManagedTask =
+      task.execution_engine === "managed_v2" || (!task.execution_engine && managedByDefault);
+    let activeClaimRunId = "";
+    try {
+      const claim = getRuntimeStore().getTaskClaim(taskId);
+      if (claim) activeClaimRunId = claim.run_id;
+    } catch {
+      if (isManagedTask) {
+        throw new RuntimeApiError(
+          409,
+          "POLICY_BLOCKED",
+          `Không thể xác minh claim của đầu việc managed_v2 '${taskId}' — chặn đánh dấu hoàn tất trực tiếp (fail-closed).`
+        );
+      }
+    }
+    if (isManagedTask || activeClaimRunId) {
+      throw new RuntimeApiError(
+        409,
+        "POLICY_BLOCKED",
+        `Đầu việc '${taskId}' đang quản trị qua Runtime Coordinator v2${activeClaimRunId ? ` (claim: ${activeClaimRunId})` : ""} — cấm đánh dấu COMPLETED/DIRECTOR_RESOLVED trực tiếp qua PATCH. Bắt buộc hoàn tất qua cổng nghiệm thu /api/runtime/v1/runs/{run_id}/acceptance.`
+      );
+    }
+  }
+
   if (mode === "EDIT_DETAILS") {
-    if (payload.title !== undefined && payload.title.trim()) task.title = payload.title.trim();
-    if (payload.description !== undefined) task.description = payload.description.trim();
+    let revisionBumped = false;
+    let criteriaBumped = false;
+    if (payload.title !== undefined && payload.title.trim() && payload.title.trim() !== task.title) {
+      task.title = payload.title.trim();
+      revisionBumped = true;
+    }
+    if (payload.description !== undefined && payload.description.trim() !== task.description) {
+      task.description = payload.description.trim();
+      revisionBumped = true;
+    }
     if (payload.task_type) task.task_type = payload.task_type;
     if (payload.schedule_label !== undefined) task.schedule_label = payload.schedule_label.trim();
     if (payload.priority) task.priority = payload.priority;
-    if (payload.deadline !== undefined) task.deadline = payload.deadline.trim();
+    if (payload.deadline !== undefined && payload.deadline.trim() !== task.deadline) {
+      task.deadline = payload.deadline.trim();
+      revisionBumped = true;
+    }
     if (payload.new_agent_id && payload.new_agent_id !== task.agent_id) {
-      const newAg = allAgents.find((a) => a.id === payload.new_agent_id);
-      if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}'`);
+      const newAg = allAgents.find((a) => a.id === payload.new_agent_id && a.department_id === foundDept.id);
+      if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}' thuộc phòng ${foundDept.name}`);
       task.agent_id = newAg.id;
       task.employee_code = newAg.employee_code;
       task.agent_display_name = newAg.display_name;
+      revisionBumped = true;
+    }
+    if (Array.isArray(payload.required_checks)) {
+      const cleaned = Array.from(new Set(payload.required_checks.map((s) => String(s || "").trim()).filter(Boolean)));
+      if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_checks)) {
+        task.required_checks = cleaned;
+        criteriaBumped = true;
+        revisionBumped = true;
+      }
+    }
+    if (Array.isArray(payload.required_artifact_roles)) {
+      const cleaned = Array.from(new Set(payload.required_artifact_roles.map((s) => String(s || "").trim()).filter(Boolean)));
+      if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_artifact_roles)) {
+        task.required_artifact_roles = cleaned;
+        criteriaBumped = true;
+        revisionBumped = true;
+      }
+    }
+    if (payload.criteria_version && Number(payload.criteria_version) > Number(task.criteria_version || 1)) {
+      task.criteria_version = Math.floor(Number(payload.criteria_version));
+      revisionBumped = true;
+    } else if (criteriaBumped) {
+      task.criteria_version = Number(task.criteria_version || 1) + 1;
+    }
+    if (revisionBumped) {
+      task.task_revision = Number(task.task_revision || 1) + 1;
     }
     if (payload.status) task.status = payload.status;
     if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
@@ -1461,11 +1625,12 @@ export async function updateAgentTaskAction(
     task.reported_to_director = true;
     task.escalated_level = "DIRECTOR";
   } else if (mode === "REASSIGN_AGENT" && payload.new_agent_id) {
-    const newAg = allAgents.find((a) => a.id === payload.new_agent_id);
-    if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}'`);
+    const newAg = allAgents.find((a) => a.id === payload.new_agent_id && a.department_id === foundDept.id);
+    if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}' thuộc phòng ${foundDept.name}`);
     task.agent_id = newAg.id;
     task.employee_code = newAg.employee_code;
     task.agent_display_name = newAg.display_name;
+    task.task_revision = Number(task.task_revision || 1) + 1;
     task.status = "IN_PROGRESS";
     task.director_action_note =
       payload.director_action_note?.trim() ||
@@ -1543,12 +1708,15 @@ export async function updateAgentTaskAction(
     const latest = readJsonSafe<DeptTasksStore>(foundPath, { schema_version: "1.0.0", department_id: foundDept.id, tasks: [] });
     const latestIdx = (latest.tasks || []).findIndex((t) => t.task_id === taskId);
     if (latestIdx !== -1) {
-      // Preserve runtime projection metadata if projector updated in parallel!
+      // HIGH-05: Preserve ALL runtime projection metadata if projector updated in parallel!
       const cur = latest.tasks[latestIdx] as any;
       latest.tasks[latestIdx] = {
         ...task,
+        ...(cur.run_id && !task.run_id ? { run_id: cur.run_id } : {}),
         ...(cur.last_projected_run_id ? { last_projected_run_id: cur.last_projected_run_id } : {}),
         ...(cur.last_projected_attempt_no ? { last_projected_attempt_no: cur.last_projected_attempt_no } : {}),
+        ...(cur.last_projected_task_revision ? { last_projected_task_revision: cur.last_projected_task_revision } : {}),
+        ...(cur.last_acceptance_id ? { last_acceptance_id: cur.last_acceptance_id } : {}),
       } as AgentTask;
       writeJsonSafe(foundPath, latest);
     } else {

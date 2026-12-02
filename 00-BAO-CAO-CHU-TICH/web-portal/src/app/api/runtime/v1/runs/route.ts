@@ -9,40 +9,12 @@ import {
 } from "@/lib/runtime/http-helpers";
 import { authenticateRuntimeRequest, authorizeDepartmentAccess } from "@/lib/runtime/policy";
 import { toLegacyCompatibleRunView } from "@/lib/runtime/state-machine";
+import { assertRequestedRuntimeServed } from "@/lib/runtime/work-dispatch";
 
 export const dynamic = "force-dynamic";
 
 function getCoordinatorDaemonUrl(): string {
   return process.env.NEXTAI_COORDINATOR_URL || "http://127.0.0.1:4790";
-}
-
-function getConfiguredSupportedBackends(): string[] {
-  const raw = (process.env.NEXTAI_COORDINATOR_BACKENDS || "").trim();
-  if (raw) {
-    return raw
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-  }
-  const list = ["native"];
-  if (process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" || (process.env.NEXTAI_PASEO_URL || "").trim()) {
-    list.push("paseo");
-  }
-  return list;
-}
-
-async function resolveActiveCoordinatorBackends(): Promise<{ daemonOnline: boolean; supported: string[] }> {
-  try {
-    const res = await fetch(`${getCoordinatorDaemonUrl()}/health?liveness=1`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(1200),
-    });
-    const data: any = await res.json().catch(() => null);
-    if (Array.isArray(data?.supported_backends) && data.supported_backends.length > 0) {
-      return { daemonOnline: true, supported: data.supported_backends.map((s: any) => String(s).toLowerCase()) };
-    }
-  } catch {}
-  return { daemonOnline: false, supported: getConfiguredSupportedBackends() };
 }
 
 async function pokeCoordinatorDaemon(): Promise<boolean> {
@@ -106,17 +78,8 @@ export async function POST(req: NextRequest) {
     const coordinator = getRuntimeCoordinator();
 
     const requestedRuntime = String(body.runtime || "native").trim().toLowerCase();
-    // Priority 2 (F-05/F-06): Fail fast BEFORE accepting 202 when requested backend has NO active queue consumer!
-    if (requestedRuntime !== "mock" && body.dispatch !== false && body.wait_dispatch !== true) {
-      const activeBackends = await resolveActiveCoordinatorBackends();
-      if (!activeBackends.supported.includes(requestedRuntime)) {
-        throw new RuntimeApiError(
-          422,
-          "UNSUPPORTED_CAPABILITY",
-          `Backend '${requestedRuntime}' chưa có worker consumer hoạt động trên coordinator (đang phục vụ: ${activeBackends.supported.join(", ")}).`
-        );
-      }
-    }
+    // Priority 2, CRIT-03 & NEW-MED-03: Unified fail-fast backend verification shared with work-dispatch.ts!
+    await assertRequestedRuntimeServed(requestedRuntime);
 
     const created = coordinator.submitRun(principal, {
       task_id: String(body.task_id || ""),
@@ -141,10 +104,16 @@ export async function POST(req: NextRequest) {
       idempotency_key: idempotencyKey,
     });
 
-    // F-05: API commits durable receipt (202) and wakes standalone Coordinator Daemon (:4790);
-    // only falls back to in-process dispatch if daemon is offline or wait_dispatch=true is explicitly requested.
+    // F-05 & CRIT-03: API commits durable receipt (202) and wakes standalone Coordinator Daemon (:4790);
+    // Paseo NEVER falls back to local CLI in-process!
     if (!created.replayed && body.dispatch !== false) {
-      if (body.wait_dispatch === true) {
+      if (requestedRuntime === "paseo") {
+        if (body.wait_dispatch === true) {
+          await pokeCoordinatorDaemon();
+        } else {
+          void pokeCoordinatorDaemon();
+        }
+      } else if (body.wait_dispatch === true) {
         await coordinator.dispatchRun(created.run.id, created.command.id, created.fencing_token);
       } else {
         void pokeCoordinatorDaemon().then((poked) => {

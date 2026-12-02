@@ -196,7 +196,7 @@ export class RuntimeCoordinator {
     const { employeeId, departmentId, provider, model } = this.validateHrAndPolicy(input);
     authorizeDepartmentAccess(principal, departmentId, "CREATE_RUN");
 
-    // Priority 1 (F-01/F-03/F-08): Resolve task & workspace ownership BEFORE creating run!
+    // Priority 1 & 2 (F-01/F-03/F-08): Resolve workspace & real business task ownership BEFORE creating run!
     if (input.workspace_id) {
       const ws = this.store.getWorkspace(input.workspace_id);
       if (!ws) {
@@ -205,11 +205,30 @@ export class RuntimeCoordinator {
       if (ws.lifecycle !== "ACTIVE") {
         throw new RuntimeApiError(409, "DEPENDENCY_ACTIVE", `Workspace '${ws.id}' không còn ACTIVE (${ws.lifecycle}).`);
       }
-      if (ws.department_id && ws.department_id !== departmentId) {
+      // Priority 2: Legacy workspaces with empty department_id MUST still prove department ownership (fail closed!)
+      let wsOwnerDept = String(ws.department_id || "").trim();
+      if (!wsOwnerDept) {
+        const wsRuns = this.store.listRunsByWorkspace(ws.id);
+        const runDepts = Array.from(new Set(wsRuns.map((r) => r.department_id).filter(Boolean)));
+        if (runDepts.length === 1) {
+          wsOwnerDept = runDepts[0];
+        } else if (ws.task_id) {
+          const inferred = this.lookupBusinessTaskById(ws.task_id);
+          if (inferred?.departmentId) wsOwnerDept = inferred.departmentId;
+        }
+      }
+      if (!wsOwnerDept) {
         throw new RuntimeApiError(
           403,
           "SCOPE_DENIED",
-          `Workspace '${ws.id}' thuộc phòng '${ws.department_id}', không khớp phòng '${departmentId}'.`
+          `Workspace cũ '${ws.id}' chưa có thông tin chủ sở hữu phòng ban — từ chối gắn vào run (fail-closed).`
+        );
+      }
+      if (wsOwnerDept !== departmentId) {
+        throw new RuntimeApiError(
+          403,
+          "SCOPE_DENIED",
+          `Workspace '${ws.id}' thuộc phòng '${wsOwnerDept}', không khớp phòng '${departmentId}'.`
         );
       }
       if (ws.task_id && ws.task_id !== input.task_id) {
@@ -219,11 +238,26 @@ export class RuntimeCoordinator {
           `Workspace '${ws.id}' được gán cho đầu việc '${ws.task_id}', không khớp đầu việc '${input.task_id}'.`
         );
       }
+      if (ws.kind === "SHARED_READONLY" && input.permission_mode && input.permission_mode !== "read-only") {
+        throw new RuntimeApiError(
+          403,
+          "POLICY_BLOCKED",
+          `Workspace '${ws.id}' là SHARED_READONLY — cấm chạy ở chế độ '${input.permission_mode}'.`
+        );
+      }
     }
 
-    const taskMeta = this.resolveBusinessTaskOwnershipAndCriteria(input.task_id, departmentId, input.task_revision || 1);
+    const taskMeta = this.resolveBusinessTaskOwnershipAndCriteria(
+      input.task_id,
+      departmentId,
+      employeeId,
+      input.task_revision || 1
+    );
     const lockedRequiredChecks = Array.from(
       new Set([...(taskMeta.requiredChecks || []), ...normalizedReqChecks])
+    ).sort();
+    const lockedRequiredRoles = Array.from(
+      new Set([...(taskMeta.requiredArtifactRoles || []), ...normalizedReqRoles])
     ).sort();
     const lockedCriteriaVersion = taskMeta.criteriaVersion || 1;
 
@@ -282,7 +316,7 @@ export class RuntimeCoordinator {
         handoff_id: input.handoff_id || null,
         criteria_version: lockedCriteriaVersion,
         required_checks: lockedRequiredChecks,
-        required_artifact_roles: normalizedReqRoles,
+        required_artifact_roles: lockedRequiredRoles,
       },
       deadline: input.deadline ?? null,
       payload_json: {
@@ -305,25 +339,22 @@ export class RuntimeCoordinator {
     return created;
   }
 
-  private resolveBusinessTaskOwnershipAndCriteria(
-    taskId: string,
-    departmentId: string,
-    requestedRevision: number
-  ): { found: boolean; requiredChecks: string[]; criteriaVersion: number } {
+  private lookupBusinessTaskById(taskId: string): {
+    departmentId: string;
+    task: any;
+  } | null {
     const cfgPath = path.join(
       this.store.root,
       "00-HE-THONG-THONG-TIN-CHUNG",
       "01-DINH-HUONG-TAM-NHIN",
       "company.config.json"
     );
-    if (!fs.existsSync(cfgPath)) {
-      return { found: false, requiredChecks: [], criteriaVersion: 1 };
-    }
+    if (!fs.existsSync(cfgPath)) return null;
     let cfg: any;
     try {
       cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
     } catch {
-      return { found: false, requiredChecks: [], criteriaVersion: 1 };
+      return null;
     }
     const depts: any[] = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
     for (const d of depts) {
@@ -337,30 +368,104 @@ export class RuntimeCoordinator {
         continue;
       }
       const match = Array.isArray(parsed?.tasks) ? parsed.tasks.find((t: any) => t.task_id === taskId) : null;
-      if (!match) continue;
-
-      const ownerDept = String(match.department_id || d.id || "").trim();
-      if (ownerDept && ownerDept !== departmentId) {
-        throw new RuntimeApiError(
-          403,
-          "SCOPE_DENIED",
-          `Đầu việc '${taskId}' thuộc phòng '${ownerDept}', không thể giao chạy dưới phòng '${departmentId}'.`
-        );
+      if (match) {
+        return {
+          departmentId: String(match.department_id || d.id || "").trim(),
+          task: match,
+        };
       }
-      if (match.task_revision !== undefined && Number(match.task_revision) !== requestedRevision) {
-        throw new RuntimeApiError(
-          409,
-          "VERSION_CONFLICT",
-          `Đầu việc '${taskId}' hiện ở task_revision=${match.task_revision}, không khớp yêu cầu (${requestedRevision}).`
-        );
-      }
-      const reqChecks = Array.isArray(match.required_checks)
-        ? match.required_checks.map((s: any) => String(s || "").trim()).filter(Boolean)
-        : [];
-      const critVer = Number(match.criteria_version || 1);
-      return { found: true, requiredChecks: reqChecks, criteriaVersion: Number.isFinite(critVer) && critVer >= 1 ? critVer : 1 };
     }
-    return { found: false, requiredChecks: [], criteriaVersion: 1 };
+    return null;
+  }
+
+  private resolveBusinessTaskOwnershipAndCriteria(
+    taskId: string,
+    departmentId: string,
+    employeeId: string,
+    requestedRevision: number
+  ): { found: boolean; requiredChecks: string[]; requiredArtifactRoles: string[]; criteriaVersion: number } {
+    const cfgPath = path.join(
+      this.store.root,
+      "00-HE-THONG-THONG-TIN-CHUNG",
+      "01-DINH-HUONG-TAM-NHIN",
+      "company.config.json"
+    );
+    if (!fs.existsSync(cfgPath)) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        "Thiếu tệp cấu hình tập đoàn (company.config.json) để xác thực đầu việc nghiệp vụ (fail-closed)."
+      );
+    }
+    const found = this.lookupBusinessTaskById(taskId);
+    if (!found) {
+      throw new RuntimeApiError(
+        404,
+        "RESOURCE_NOT_FOUND",
+        `Không tìm thấy đầu việc nghiệp vụ '${taskId}' trong sổ YEU-CAU/agent_tasks.json của tập đoàn — từ chối nhận run ngoài sổ bộ.`
+      );
+    }
+
+    const { departmentId: ownerDept, task: match } = found;
+    if (ownerDept && ownerDept !== departmentId) {
+      throw new RuntimeApiError(
+        403,
+        "SCOPE_DENIED",
+        `Đầu việc '${taskId}' thuộc phòng '${ownerDept}', không thể giao chạy dưới phòng '${departmentId}'.`
+      );
+    }
+
+    // Priority 2 & MED-01: Verify requested employee matches task assignee AND fail closed if assignee is blank!
+    const assignedCode = String(match.employee_code || "").trim();
+    const assignedAgentId = String(match.agent_id || "").trim();
+    if (!assignedCode && !assignedAgentId) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        `Đầu việc '${taskId}' chưa có nhân sự phụ trách hợp lệ (employee_code/agent_id rỗng) — chạy 'npm run tasks:migrate' hoặc phân công nhân sự trước khi chạy.`
+      );
+    }
+    const empClean = String(employeeId || "").trim();
+    const assigneeMatches =
+      (assignedCode && empClean === assignedCode) || (assignedAgentId && empClean === assignedAgentId);
+    if (!assigneeMatches) {
+      throw new RuntimeApiError(
+        403,
+        "POLICY_BLOCKED",
+        `Đầu việc '${taskId}' được giao cho '${assignedCode || assignedAgentId}', không khớp nhân sự yêu cầu '${empClean}'.`
+      );
+    }
+
+    // Priority 2: Require explicit task_revision on business task AND exact match!
+    const taskRev = Number(match.task_revision);
+    if (!Number.isFinite(taskRev) || taskRev < 1) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Đầu việc '${taskId}' chưa có task_revision hợp lệ (chạy 'npm run tasks:migrate' để chuẩn hóa schema).`
+      );
+    }
+    if (taskRev !== requestedRevision) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Đầu việc '${taskId}' hiện ở task_revision=${taskRev}, không khớp yêu cầu (${requestedRevision}).`
+      );
+    }
+
+    const reqChecks = Array.isArray(match.required_checks)
+      ? match.required_checks.map((s: any) => String(s || "").trim()).filter(Boolean)
+      : [];
+    const reqRoles = Array.isArray(match.required_artifact_roles)
+      ? match.required_artifact_roles.map((s: any) => String(s || "").trim()).filter(Boolean)
+      : [];
+    const critVer = Number(match.criteria_version || 1);
+    return {
+      found: true,
+      requiredChecks: reqChecks,
+      requiredArtifactRoles: reqRoles,
+      criteriaVersion: Number.isFinite(critVer) && critVer >= 1 ? critVer : 1,
+    };
   }
 
   private computeRunDepth(run: RuntimeRunRecord): number {
@@ -993,19 +1098,52 @@ export class RuntimeCoordinator {
       return { run, command: updatedCmd, replayed: false };
     }
 
-    // QUEUED run (not yet dispatched externally) -> cancel cleanly in store
+    // CRIT-05: QUEUED local cancel shortcut MUST use CAS expected_version inside a transaction!
+    // If a worker raced and promoted QUEUED -> STARTING (bumping version), fall through to CANCEL_REQUESTED
+    // instead of falsely cancelling & deleting the claim while backend work is starting!
     if (run.run_state === "QUEUED" && !run.session_id) {
-      run = this.store.transitionRun(run.id, {
-        run_state: "CANCELLED",
-        event_type: "CANCEL_CONFIRMED_LOCAL",
-        event_payload: { reason: params.reason, actor: principal.actor_id },
-      });
-      this.store.releaseTaskClaim(run.task_id, run.id);
-      const updatedCmd = this.store.updateCommand(command.id, {
-        dispatch_state: "CONFIRMED",
-        result_json: { effect: "CANCELLED" },
-      });
-      return { run, command: updatedCmd, replayed: false };
+      const targetRunId = run.id;
+      const expectedQueuedVersion = run.version;
+      let localCancelled = false;
+      try {
+        this.store.withTransaction(() => {
+          const fresh = this.store.getRun(targetRunId);
+          if (!fresh || fresh.run_state !== "QUEUED" || fresh.session_id || fresh.version !== expectedQueuedVersion) {
+            throw new RuntimeApiError(409, "VERSION_CONFLICT", "Run state changed concurrently before local QUEUED cancel.");
+          }
+          run = this.store.transitionRun(fresh.id, {
+            run_state: "CANCELLED",
+            expected_version: fresh.version,
+            event_type: "CANCEL_CONFIRMED_LOCAL",
+            event_payload: { reason: params.reason, actor: principal.actor_id },
+          });
+          this.store.releaseTaskClaim(run.task_id, run.id);
+          localCancelled = true;
+        });
+      } catch (err) {
+        if (err instanceof RuntimeApiError && err.code === "VERSION_CONFLICT") {
+          const latest = this.store.getRun(targetRunId);
+          if (!latest) throw new RuntimeApiError(404, "RESOURCE_NOT_FOUND", `Không tìm thấy run '${targetRunId}'.`);
+          run = latest;
+          if (run.run_state === "SUCCEEDED" || run.run_state === "FAILED" || run.run_state === "CANCELLED") {
+            const updatedCmd = this.store.updateCommand(command.id, {
+              dispatch_state: "CONFIRMED",
+              result_json: { effect: "ALREADY_FINISHED", actual_state: run.run_state },
+            });
+            return { run, command: updatedCmd, replayed: false };
+          }
+          // Fall through below to transition STARTING/RUNNING -> CANCEL_REQUESTED safely!
+        } else {
+          throw err;
+        }
+      }
+      if (localCancelled) {
+        const updatedCmd = this.store.updateCommand(command.id, {
+          dispatch_state: "CONFIRMED",
+          result_json: { effect: "CANCELLED" },
+        });
+        return { run, command: updatedCmd, replayed: false };
+      }
     }
 
     // Transition to CANCEL_REQUESTED BEFORE external call
@@ -1017,9 +1155,21 @@ export class RuntimeCoordinator {
 
     const ses = run.session_id ? this.store.getSession(run.session_id) : null;
     if (!ses) {
+      // Priority 3: Persist cancel intent cleanly so reconcile/worker forwards cancel as soon as backend job is discovered!
       const updatedCmd = this.store.updateCommand(command.id, {
         dispatch_state: "UNKNOWN",
-        error_message: "Chưa có external session mapping — cần đối soát.",
+        result_json: {
+          pending_backend_cancel: true,
+          reason: params.reason,
+          include_children: Boolean(params.include_children),
+          requested_by: principal.actor_id,
+        },
+        error_message: "Chưa có external session mapping — đã lưu ý định hủy để chuyển tiếp ngay khi đối soát tìm thấy job.",
+      });
+      this.store.appendEvent(run.id, "CANCEL_INTENT_PERSISTED_PRE_SESSION", {
+        command_id: command.id,
+        reason: params.reason,
+        actor: principal.actor_id,
       });
       return { run, command: updatedCmd, replayed: false };
     }

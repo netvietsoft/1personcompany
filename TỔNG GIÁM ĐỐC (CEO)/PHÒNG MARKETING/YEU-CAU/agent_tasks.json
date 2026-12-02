@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.2.0",
   "department_id": "orch-marketing",
   "tasks": [
     {
@@ -24,7 +24,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "SUCCEEDED"
+      "execution_stage": "SUCCEEDED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "MKT-T-002",
@@ -48,7 +57,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "RUNNING"
+      "execution_stage": "QUEUED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "MKT-T-003",
@@ -64,15 +82,24 @@
       "priority": "URGENT",
       "progress_pct": 40,
       "deadline": "Hằng ngày 19:30",
-      "status": "DELAYED",
+      "status": "ESCALATED_TO_CEO",
       "issue_reason": "Chậm tiến độ do chờ duyệt Token/Profile cụm Page mới ở hàng đợi Escalation.",
       "reported_to_director": true,
-      "director_action_note": "",
-      "escalated_level": "DIRECTOR",
+      "director_action_note": "Giám đốc PHÒNG MARKETING đã đẩy sự cố lên cấp Chủ tịch xử lý.",
+      "escalated_level": "CHAIRMAN",
       "created_at": "2026-11-30 12:32:54",
-      "updated_at": "2026-11-30 12:32:54",
+      "updated_at": "2026-11-30 16:00:30",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "QUEUED"
+      "execution_stage": "QUEUED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "MKT-T-004",
@@ -96,7 +123,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "BLOCKED_CAPABILITY"
+      "execution_stage": "BLOCKED_CAPABILITY",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "MKT-T-005",
@@ -120,7 +156,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "RUNNING"
+      "execution_stage": "QUEUED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     }
   ]
 }

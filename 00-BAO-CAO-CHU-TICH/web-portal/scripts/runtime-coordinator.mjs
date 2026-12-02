@@ -26,25 +26,61 @@ const DB_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite"
 const LATCH_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "RUNTIME_EMERGENCY_LATCH.json");
 const SYS_CTRL_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "SYSTEM_CONTROL_STATE.json");
 const CHECKPOINTS_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "RUNTIME_RECOVERY_CHECKPOINTS.json");
+const LOCK_PATH = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", "RUNTIME_COORDINATOR.lock");
 const OWNER_ID = process.env.NEXTAI_COORDINATOR_OWNER_ID || `coordinator-daemon:${process.pid}`;
 const FAST_LOOP_MS = Number(process.env.NEXTAI_COORDINATOR_LOOP_MS || 3_000);
 const LEASE_TTL_MS = 30_000;
-const STALE_THRESHOLD_MS = 30_000;
+const STALE_THRESHOLD_MS = Math.max(50, Number(process.env.NEXTAI_STALE_MS || 30_000));
 const LOCK_STALE_MS = 15_000;
 
-function getSupportedBackends() {
+function isValidHttpUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function getBackendsConfig() {
+  const paseoUrlValid = isValidHttpUrl(PASEO_URL);
+  const paseoFlag = process.env.NEXTAI_ENABLE_PASEO_WORKER === "1";
+  const misconfigured = [];
   const explicit = (process.env.NEXTAI_COORDINATOR_BACKENDS || "").trim();
   if (explicit) {
-    return explicit
+    const requested = explicit
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+    const supported = [];
+    for (const b of requested) {
+      if (b === "paseo" && !paseoUrlValid) {
+        misconfigured.push({
+          backend: "paseo",
+          reason: "NEXTAI_COORDINATOR_BACKENDS chứa 'paseo' nhưng thiếu NEXTAI_PASEO_URL hợp lệ (http/https).",
+        });
+        continue;
+      }
+      supported.push(b);
+    }
+    return { supported, misconfigured };
   }
-  const list = ["native"];
-  if (process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" || Boolean(PASEO_URL)) {
-    list.push("paseo");
+  const supported = ["native"];
+  if (paseoFlag && paseoUrlValid) {
+    supported.push("paseo");
+  } else if (paseoFlag && !paseoUrlValid) {
+    misconfigured.push({
+      backend: "paseo",
+      reason: "NEXTAI_ENABLE_PASEO_WORKER=1 nhưng thiếu NEXTAI_PASEO_URL hợp lệ — không quảng cáo consumer Paseo.",
+    });
   }
-  return list;
+  return { supported, misconfigured };
+}
+
+function getSupportedBackends() {
+  return getBackendsConfig().supported;
 }
 
 function maxConcurrentRuns() {
@@ -167,7 +203,7 @@ function appendRunEvent(db, runId, eventType, payload, sourceEventKey = null) {
     `INSERT INTO runtime_events (event_id, run_id, event_seq, event_type, source_event_key, source_cursor, payload, occurred_at, received_at)
      VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`
   ).run(genId("EVT"), runId, nextSeq, eventType, sourceEventKey, JSON.stringify(payload || {}), now, now);
-  db.prepare("UPDATE runtime_runs SET last_event_seq = ?, updated_at = ? WHERE id = ?").run(nextSeq, now, runId);
+  db.prepare("UPDATE runtime_runs SET last_event_seq = ? WHERE id = ?").run(nextSeq, runId);
 }
 
 function mapProviderToCliTool(provider, model) {
@@ -204,8 +240,15 @@ async function fetchJsonSafe(url, opts = {}) {
  * Re-validates HR employee-department membership before promoting a QUEUED run (F-08 drift protection).
  */
 function verifyHrBeforeDispatch(run) {
+  if (process.env.NEXTAI_RUNTIME_STRICT_HR === "0") return { ok: true };
   const cfgPath = path.join(GROUP_ROOT, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json");
-  if (!fs.existsSync(cfgPath)) return { ok: true };
+  if (!fs.existsSync(cfgPath)) {
+    // LOW-01: Fail CLOSED when corporate HR configuration is missing!
+    return {
+      ok: false,
+      reason: "Thiếu tệp cấu hình tập đoàn (company.config.json) để xác thực nhân sự HR trước khi dispatch (fail-closed).",
+    };
+  }
   try {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
     const depts = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
@@ -288,49 +331,70 @@ function guardedUpdateRun(db, params) {
 }
 
 /**
- * 1. Startup / Periodic Lease Takeover & Recovery Scan (F-05, AC-04)
+ * Atomic single-transaction lease takeover helper (Priority 3: reused in BOTH takeoverExpiredClaims AND reconcileActiveRuns!)
+ */
+function tryTakeoverExpiredClaimAtomic(db, taskId, expectedRunId = null) {
+  const nowIso = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    const freshClaim = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(taskId);
+    if (!freshClaim) {
+      db.exec("ROLLBACK;");
+      return { taken: false, claim: null };
+    }
+    if (expectedRunId && freshClaim.run_id !== expectedRunId) {
+      db.exec("ROLLBACK;");
+      return { taken: false, claim: null };
+    }
+    if (freshClaim.owner_id === OWNER_ID) {
+      db.exec("COMMIT;");
+      return { taken: false, claim: freshClaim };
+    }
+    const run = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(freshClaim.run_id);
+    if (
+      !run ||
+      freshClaim.lease_until > nowIso ||
+      ["FAILED", "CANCELLED"].includes(run.run_state) ||
+      (run.run_state === "SUCCEEDED" && ["PASSED", "FAILED", "SUPERSEDED"].includes(run.acceptance_state))
+    ) {
+      db.exec("ROLLBACK;");
+      return { taken: false, claim: null };
+    }
+    const nextToken = Number(freshClaim.fencing_token || 1) + 1;
+    const nextLease = new Date(Date.now() + LEASE_TTL_MS).toISOString();
+    const upd = db
+      .prepare(
+        "UPDATE runtime_claims SET owner_id = ?, lease_until = ?, fencing_token = ?, updated_at = ? WHERE task_id = ? AND fencing_token = ? AND lease_until <= ?"
+      )
+      .run(OWNER_ID, nextLease, nextToken, nowIso, freshClaim.task_id, freshClaim.fencing_token, nowIso);
+    if (upd.changes !== 1) {
+      db.exec("ROLLBACK;");
+      return { taken: false, claim: null };
+    }
+    appendRunEvent(db, run.id, "LEASE_TAKEN_OVER", {
+      previous_owner: freshClaim.owner_id,
+      new_owner: OWNER_ID,
+      fencing_token: nextToken,
+    });
+    const updatedClaim = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(taskId);
+    db.exec("COMMIT;");
+    return { taken: true, claim: updatedClaim };
+  } catch (err) {
+    try { db.exec("ROLLBACK;"); } catch {}
+    throw err;
+  }
+}
+
+/**
+ * 1. Startup / Periodic Lease Takeover & Recovery Scan (F-05, AC-04, v2.3 Priority 3)
  */
 function takeoverExpiredClaims(db) {
   const nowIso = new Date().toISOString();
-  const expired = db.prepare("SELECT * FROM runtime_claims WHERE lease_until <= ?").all(nowIso);
+  const expired = db.prepare("SELECT task_id, run_id FROM runtime_claims WHERE lease_until <= ?").all(nowIso);
   let taken = 0;
   for (const c of expired) {
-    db.exec("BEGIN IMMEDIATE;");
-    try {
-      const freshClaim = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(c.task_id);
-      const run = freshClaim ? db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(freshClaim.run_id) : null;
-      if (
-        !freshClaim ||
-        !run ||
-        Date.parse(freshClaim.lease_until) > Date.now() ||
-        ["FAILED", "CANCELLED"].includes(run.run_state) ||
-        (run.run_state === "SUCCEEDED" && ["PASSED", "FAILED", "SUPERSEDED"].includes(run.acceptance_state))
-      ) {
-        db.exec("ROLLBACK;");
-        continue;
-      }
-      const nextToken = Number(freshClaim.fencing_token || 1) + 1;
-      const nextLease = new Date(Date.now() + LEASE_TTL_MS).toISOString();
-      const upd = db
-        .prepare(
-          "UPDATE runtime_claims SET owner_id = ?, lease_until = ?, fencing_token = ?, updated_at = ? WHERE task_id = ? AND fencing_token = ?"
-        )
-        .run(OWNER_ID, nextLease, nextToken, nowIso, freshClaim.task_id, freshClaim.fencing_token);
-      if (upd.changes === 1) {
-        appendRunEvent(db, run.id, "LEASE_TAKEN_OVER", {
-          previous_owner: freshClaim.owner_id,
-          new_owner: OWNER_ID,
-          fencing_token: nextToken,
-        });
-        taken++;
-      }
-      db.exec("COMMIT;");
-    } catch (err) {
-      try {
-        db.exec("ROLLBACK;");
-      } catch {}
-      throw err;
-    }
+    const res = tryTakeoverExpiredClaimAtomic(db, c.task_id, c.run_id);
+    if (res.taken) taken++;
   }
   return taken;
 }
@@ -342,10 +406,20 @@ function renewOwnLeases(db) {
   db.prepare("UPDATE runtime_session_claims SET lease_until = ?, updated_at = ? WHERE owner_id = ?").run(nextLease, nowIso, OWNER_ID);
 }
 
+function markPendingCancelCommandsConfirmed(db, runId, receiptObj, resultObj) {
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `UPDATE runtime_commands
+     SET dispatch_state = 'CONFIRMED', backend_receipt = ?, result_json = ?, version = version + 1, updated_at = ?
+     WHERE run_id = ? AND operation = 'CANCEL_RUN' AND dispatch_state IN ('ACCEPTED','DISPATCHING','UNKNOWN')`
+  ).run(JSON.stringify(receiptObj || {}), JSON.stringify(resultObj || {}), nowIso, runId);
+}
+
 /**
- * 2. Reconcile Active / Stale Runs for ALL Served Backends (`native` + optional `paseo`) with CAS guards!
+ * 2. Reconcile Active / Stale Runs for ALL Served Backends (`native` + optional `paseo`) with Atomic Takeover & Cancel Forwarding!
  */
 async function reconcileActiveRuns(db, supportedBackends) {
+  if (supportedBackends.length === 0) return 0;
   const placeholders = supportedBackends.map(() => "?").join(", ");
   const activeRuns = db
     .prepare(
@@ -358,20 +432,13 @@ async function reconcileActiveRuns(db, supportedBackends) {
 
   let updated = 0;
   for (const run of activeRuns) {
-    // Only reconcile runs owned by this daemon (or take over expired claims first!)
+    // Priority 3: Use single atomic BEGIN IMMEDIATE lease takeover (NEVER split check & update!)
     let claim = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
     if (!claim || claim.run_id !== run.id) continue;
     if (claim.owner_id !== OWNER_ID) {
-      if (Date.parse(claim.lease_until) > Date.now()) continue;
-      // Expired claim -> take over atomically before reconciling
-      const nowTake = new Date().toISOString();
-      const nextTok = Number(claim.fencing_token || 1) + 1;
-      const nextLease = new Date(Date.now() + LEASE_TTL_MS).toISOString();
-      const r = db
-        .prepare("UPDATE runtime_claims SET owner_id = ?, lease_until = ?, fencing_token = ?, updated_at = ? WHERE task_id = ? AND fencing_token = ?")
-        .run(OWNER_ID, nextLease, nextTok, nowTake, run.task_id, claim.fencing_token);
-      if (r.changes !== 1) continue;
-      claim = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
+      const takeover = tryTakeoverExpiredClaimAtomic(db, run.task_id, run.id);
+      if (!takeover.claim || takeover.claim.owner_id !== OWNER_ID) continue;
+      claim = takeover.claim;
     }
 
     const baseUrl = run.runtime === "paseo" ? PASEO_URL : DAEMON_URL;
@@ -407,7 +474,8 @@ async function reconcileActiveRuns(db, supportedBackends) {
     }
 
     if (!job) {
-      if (run.run_state === "STARTING" && Date.now() - Date.parse(run.updated_at) > STALE_THRESHOLD_MS) {
+      const staleAgeMs = Date.now() - Date.parse(run.updated_at);
+      if (run.run_state === "STARTING" && staleAgeMs > STALE_THRESHOLD_MS) {
         guardedUpdateRun(db, {
           runId: run.id,
           taskId: run.task_id,
@@ -423,11 +491,63 @@ async function reconcileActiveRuns(db, supportedBackends) {
             appendRunEvent(db, cur.id, "RECONCILE_UNPROVEN_STATE", { reason: `Job not found on ${baseUrl} after startup` });
           },
         });
+      } else if (run.run_state === "CANCEL_REQUESTED" && staleAgeMs > STALE_THRESHOLD_MS) {
+        // HIGH-04 & NEW-HIGH-04: Keep `run_state = 'CANCEL_REQUESTED'` (NEVER overwrite to RECONCILING which could resurrect RUNNING!)
+        // Mark observation_state = 'STALE' + emit explicit audit event so operator/reconciler sees unproven cancel cleanly.
+        guardedUpdateRun(db, {
+          runId: run.id,
+          taskId: run.task_id,
+          expectedOwnerId: OWNER_ID,
+          expectedFencingToken,
+          expectedVersion,
+          allowedCurrentStates: ["CANCEL_REQUESTED"],
+          applyFn: (cur) => {
+            const nowIso = new Date().toISOString();
+            db.prepare(
+              "UPDATE runtime_runs SET observation_state = 'STALE', version = version + 1, updated_at = ? WHERE id = ? AND version = ?"
+            ).run(nowIso, cur.id, cur.version);
+            appendRunEvent(
+              db,
+              cur.id,
+              "CANCEL_UNPROVEN_NO_BACKEND_JOB",
+              { reason: `Backend ${baseUrl} returned 0 matching jobs after ${Math.round(staleAgeMs / 1000)}s while CANCEL_REQUESTED — keeping CANCEL_REQUESTED/STALE (unproven cancel).` },
+              `cancel_unproven:${cur.id}`
+            );
+          },
+        });
       }
       continue;
     }
 
-    const st = String(job.status || "").toUpperCase();
+    let st = String(job.status || "").toUpperCase();
+    const pendingCancelExists = Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM runtime_commands WHERE run_id = ? AND operation = 'CANCEL_RUN' AND dispatch_state IN ('ACCEPTED','DISPATCHING','WAITING_EXTERNAL','UNKNOWN') LIMIT 1"
+        )
+        .get(run.id)
+    );
+
+    // Priority 3 & NEW-HIGH-04: If run is CANCEL_REQUESTED OR has ANY pending CANCEL_RUN command,
+    // NEVER resurrect RUNNING — IMMEDIATELY forward cancel to backend!
+    if ((run.run_state === "CANCEL_REQUESTED" || pendingCancelExists) && !["COMPLETED", "FAILED", "CANCELLED"].includes(st)) {
+      const cancelResp = await fetchJsonSafe(`${baseUrl}/jobs/${encodeURIComponent(job.job_id)}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: run.id, reason: "Forwarded pre-session cancel intent on reconcile" }),
+        timeoutMs: 4000,
+      });
+      if (cancelResp.ok && cancelResp.data?.cancelled === true) {
+        st = "CANCELLED";
+      } else {
+        const recheck = await fetchJsonSafe(`${baseUrl}/jobs/${encodeURIComponent(job.job_id)}`);
+        if (recheck.ok && recheck.data?.job) {
+          job = recheck.data.job;
+          st = String(job.status || "").toUpperCase();
+        }
+      }
+    }
+
     const evKey = `daemon:${job.job_id}:${st}`;
     const guard = guardedUpdateRun(db, {
       runId: run.id,
@@ -453,6 +573,9 @@ async function reconcileActiveRuns(db, supportedBackends) {
                  observation_state = 'FRESH', external_turn_id = ?, finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ?
              WHERE id = ? AND version = ?`
           ).run(job.job_id, nowIso, nowIso, cur.id, cur.version);
+          if (cur.run_state === "CANCEL_REQUESTED" || pendingCancelExists) {
+            markPendingCancelCommandsConfirmed(db, cur.id, { job_id: job.job_id, status: st }, { effect: "ALREADY_FINISHED", actual_state: "SUCCEEDED" });
+          }
           if (cur.session_id) {
             db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(cur.session_id, cur.id);
           }
@@ -465,6 +588,9 @@ async function reconcileActiveRuns(db, supportedBackends) {
                  error_message = ?, finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ?
              WHERE id = ? AND version = ?`
           ).run(String(job.error || "Daemon job failed").slice(0, 500), nowIso, nowIso, cur.id, cur.version);
+          if (cur.run_state === "CANCEL_REQUESTED" || pendingCancelExists) {
+            markPendingCancelCommandsConfirmed(db, cur.id, { job_id: job.job_id, status: st }, { effect: "ALREADY_FINISHED", actual_state: "FAILED" });
+          }
           if (cur.session_id) {
             db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(cur.session_id, cur.id);
           }
@@ -474,9 +600,10 @@ async function reconcileActiveRuns(db, supportedBackends) {
         if (st === "CANCELLED") {
           db.prepare(
             `UPDATE runtime_runs
-             SET run_state = 'CANCELLED', observation_state = 'FRESH', finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ?
+             SET run_state = 'CANCELLED', observation_state = 'FRESH', external_turn_id = ?, finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ?
              WHERE id = ? AND version = ?`
-          ).run(nowIso, nowIso, cur.id, cur.version);
+          ).run(job.job_id, nowIso, nowIso, cur.id, cur.version);
+          markPendingCancelCommandsConfirmed(db, cur.id, { job_id: job.job_id, status: "CANCELLED" }, { effect: "CANCELLED_ON_RECONCILE" });
           if (cur.session_id) {
             db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(cur.session_id, cur.id);
           }
@@ -484,12 +611,13 @@ async function reconcileActiveRuns(db, supportedBackends) {
           return true;
         }
         if (st === "RUNNING" || st === "QUEUED") {
+          const keepCancelRequested = cur.run_state === "CANCEL_REQUESTED" || pendingCancelExists;
           db.prepare(
             `UPDATE runtime_runs
-             SET run_state = CASE WHEN run_state = 'CANCEL_REQUESTED' THEN 'CANCEL_REQUESTED' ELSE 'RUNNING' END,
+             SET run_state = ?,
                  observation_state = 'FRESH', external_turn_id = ?, started_at = COALESCE(started_at, ?), version = version + 1, updated_at = ?
              WHERE id = ? AND version = ?`
-          ).run(job.job_id, nowIso, nowIso, cur.id, cur.version);
+          ).run(keepCancelRequested ? "CANCEL_REQUESTED" : "RUNNING", job.job_id, nowIso, nowIso, cur.id, cur.version);
           return true;
         }
         return false;
@@ -735,9 +863,64 @@ async function dispatchQueuedRuns(db, supportedBackends) {
       if (g.applied) {
         dispatched++;
         dispatchedTotal++;
+      } else {
+        // Priority 3: If run transitioned to CANCEL_REQUESTED (or CANCELLED) while enqueue HTTP was in flight,
+        // immediately forward cancel to backend so the newly created job does not run orphaned!
+        const curAfterReject = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
+        if (curAfterReject && ["CANCEL_REQUESTED", "CANCELLED"].includes(curAfterReject.run_state)) {
+          const cancelAfterEnq = await fetchJsonSafe(`${targetBaseUrl}/jobs/${encodeURIComponent(finalJobId)}/cancel`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ run_id: run.id, reason: "Cancel arrived mid-enqueue" }),
+            timeoutMs: 3000,
+          });
+          if (curAfterReject.run_state === "CANCEL_REQUESTED") {
+            const afterCancelIso = new Date().toISOString();
+            if (cancelAfterEnq.ok && cancelAfterEnq.data?.cancelled === true) {
+              db.exec("BEGIN IMMEDIATE;");
+              try {
+                const recheck = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
+                if (recheck && recheck.run_state === "CANCEL_REQUESTED") {
+                  db.prepare(
+                    "UPDATE runtime_runs SET run_state = 'CANCELLED', session_id = COALESCE(session_id, ?), external_turn_id = ?, observation_state = 'FRESH', finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ? WHERE id = ? AND version = ?"
+                  ).run(ses.id, finalJobId, afterCancelIso, afterCancelIso, recheck.id, recheck.version);
+                  markPendingCancelCommandsConfirmed(db, recheck.id, cancelAfterEnq.data, { effect: "CANCELLED_MID_ENQUEUE" });
+                  db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(ses.id, recheck.id);
+                  db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(recheck.task_id, recheck.id);
+                  appendRunEvent(db, recheck.id, "CANCEL_FORWARDED_MID_ENQUEUE", { external_turn_id: finalJobId });
+                }
+                db.exec("COMMIT;");
+              } catch {
+                try { db.exec("ROLLBACK;"); } catch {}
+              }
+            } else {
+              // HIGH-04: Fenced versioned CAS update inside BEGIN IMMEDIATE (never bare unfenced SQL!)
+              db.exec("BEGIN IMMEDIATE;");
+              try {
+                const recheck = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
+                const claimRecheck = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
+                if (
+                  recheck &&
+                  recheck.run_state === "CANCEL_REQUESTED" &&
+                  claimRecheck &&
+                  claimRecheck.run_id === run.id &&
+                  claimRecheck.owner_id === OWNER_ID &&
+                  Number(claimRecheck.fencing_token) === Number(fencingToken)
+                ) {
+                  db.prepare(
+                    "UPDATE runtime_runs SET session_id = COALESCE(session_id, ?), external_turn_id = COALESCE(external_turn_id, ?), version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND run_state = 'CANCEL_REQUESTED'"
+                  ).run(ses.id, finalJobId, afterCancelIso, recheck.id, recheck.version);
+                }
+                db.exec("COMMIT;");
+              } catch {
+                try { db.exec("ROLLBACK;"); } catch {}
+              }
+            }
+          }
+        }
       }
     } else if (enqResp.status === 0) {
-      guardedUpdateRun(db, {
+      const lostRes = guardedUpdateRun(db, {
         runId: run.id,
         taskId: run.task_id,
         expectedOwnerId: OWNER_ID,
@@ -761,6 +944,45 @@ async function dispatchQueuedRuns(db, supportedBackends) {
           appendRunEvent(db, cur.id, "SEND_RESPONSE_LOST", { error: enqResp.error || "" });
         },
       });
+      // HIGH-04 & NEW-HIGH-04: Check `!lostRes.applied` (NOT `.ok`!) and ALSO update CREATE_RUN cmd so it doesn't stay stuck DISPATCHING!
+      if (!lostRes.applied) {
+        db.exec("BEGIN IMMEDIATE;");
+        try {
+          const curNow = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
+          const claimNow = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
+          if (
+            curNow &&
+            curNow.run_state === "CANCEL_REQUESTED" &&
+            claimNow &&
+            claimNow.run_id === run.id &&
+            claimNow.owner_id === OWNER_ID &&
+            Number(claimNow.fencing_token) === Number(fencingToken)
+          ) {
+            const afterIso = new Date().toISOString();
+            db.prepare(
+              `UPDATE runtime_runs
+               SET session_id = COALESCE(session_id, ?), external_turn_id = COALESCE(external_turn_id, ?),
+                   observation_state = 'STALE', version = version + 1, updated_at = ?
+               WHERE id = ? AND version = ?`
+            ).run(ses.id, turnJobId, afterIso, curNow.id, curNow.version);
+            if (cmd) {
+              db.prepare(
+                `UPDATE runtime_commands
+                 SET dispatch_state = 'UNKNOWN', target_session_id = ?, target_turn_id = ?, error_message = ?, version = version + 1, updated_at = ?
+                 WHERE id = ?`
+              ).run(ses.id, turnJobId, enqResp.error || `Transport error to ${targetBaseUrl} while CANCEL_REQUESTED`, afterIso, cmd.id);
+            }
+            appendRunEvent(db, curNow.id, "SEND_RESPONSE_LOST_WHILE_CANCEL_REQUESTED", {
+              session_id: ses.id,
+              external_turn_id: turnJobId,
+              error: enqResp.error || "",
+            });
+          }
+          db.exec("COMMIT;");
+        } catch {
+          try { db.exec("ROLLBACK;"); } catch {}
+        }
+      }
     } else {
       guardedUpdateRun(db, {
         runId: run.id,
@@ -898,8 +1120,28 @@ function drainOutboxVerified(db) {
         }
         const incAttempt = Number(payload.attempt_no || 0);
         const prevAttempt = Number(existing.last_projected_attempt_no || 0);
-        if (dec !== "INVALIDATED_BY_EPOCH" && incAttempt > 0 && prevAttempt > 0 && incAttempt < prevAttempt) {
-          return { status: "CONFLICT", error: `Stale attempt ${incAttempt} < ${prevAttempt}` };
+        if (incAttempt > 0 && prevAttempt > 0 && incAttempt < prevAttempt) {
+          return { status: "CONFLICT", error: `Stale attempt ${incAttempt} < ${prevAttempt} (${dec})` };
+        }
+        // Priority 4 & HIGH-05: Fail-CLOSED INVALIDATED_BY_EPOCH — MUST ONLY revert if task explicitly matches
+        // the exact invalidated run_id AND (when present) invalidated_acceptance_id!
+        if (dec === "INVALIDATED_BY_EPOCH") {
+          const incomingRunId = String(payload.run_id || "").trim();
+          const projectedRunId = String(existing.last_projected_run_id || "").trim();
+          if (!incomingRunId || !projectedRunId || projectedRunId !== incomingRunId) {
+            return {
+              status: "CONFLICT",
+              error: `Epoch invalidation run mismatch/missing '${incomingRunId || "(empty)"}' != '${projectedRunId || "(empty)"}'`,
+            };
+          }
+          const invalidatedAccId = String(payload.invalidated_acceptance_id || "").trim();
+          const currentAccId = String(existing.last_acceptance_id || "").trim();
+          if (invalidatedAccId && (!currentAccId || currentAccId !== invalidatedAccId)) {
+            return {
+              status: "CONFLICT",
+              error: `Epoch invalidation acceptance mismatch/missing '${invalidatedAccId}' != '${currentAccId || "(empty)"}'`,
+            };
+          }
         }
 
         const task = { ...existing };
@@ -923,6 +1165,7 @@ function drainOutboxVerified(db) {
         task.last_projected_run_id = String(payload.run_id || "");
         if (payload.acceptance_id) task.last_acceptance_id = String(payload.acceptance_id);
         if (incAttempt > 0) task.last_projected_attempt_no = incAttempt;
+        if (payload.task_revision !== undefined) task.last_projected_task_revision = Number(payload.task_revision);
         task.updated_at = nowVnStr();
         s.tasks[idx] = task;
         s.applied_operations = [...(Array.isArray(s.applied_operations) ? s.applied_operations.slice(-200) : []), op.operation_id];
@@ -1007,6 +1250,14 @@ function runMaintenance(db) {
          )
      )`
   ).run();
+
+  // NEW-HIGH-03: Evict expired external claims (e.g. crashed legacy-runner) so they never permanently deadlock tasks!
+  db.prepare(
+    `DELETE FROM runtime_claims
+     WHERE lease_until <= ?
+       AND (owner_id = 'legacy-runner' OR run_id LIKE 'LEGACY-%')
+       AND NOT EXISTS (SELECT 1 FROM runtime_runs r WHERE r.id = runtime_claims.run_id)`
+  ).run(nowIso);
 }
 
 async function runCoordinatorCycle(isStartupRecovery = false) {
@@ -1040,24 +1291,107 @@ async function runCoordinatorCycle(isStartupRecovery = false) {
   return summary;
 }
 
-function collectHealthMetrics() {
+let cachedBackendHealth = { checkedAtMs: 0, byBackend: {} };
+
+async function probeBackendsHealth(supportedBackends, forceRefresh = false) {
+  if (!forceRefresh && Date.now() - cachedBackendHealth.checkedAtMs < 2000 && Object.keys(cachedBackendHealth.byBackend).length > 0) {
+    return cachedBackendHealth.byBackend;
+  }
+  const nowIso = new Date().toISOString();
+  const byBackend = {};
+
+  // Native backend probe
+  const nativeEnabled = supportedBackends.includes("native");
+  const nativeProbe = await fetchJsonSafe(`${DAEMON_URL}/health`, { timeoutMs: 1200 });
+  byBackend.native = {
+    configured: isValidHttpUrl(DAEMON_URL),
+    enabled: nativeEnabled,
+    url: DAEMON_URL,
+    reachable: nativeProbe.ok,
+    status: nativeProbe.ok ? "ONLINE" : "OFFLINE",
+    checked_at: nowIso,
+    error: nativeProbe.ok ? "" : nativeProbe.error || `HTTP ${nativeProbe.status}`,
+  };
+
+  // Paseo backend probe (honest config + live probe!)
+  const paseoUrlValid = isValidHttpUrl(PASEO_URL);
+  const paseoEnabled = supportedBackends.includes("paseo");
+  if (paseoEnabled && paseoUrlValid) {
+    const paseoProbe = await fetchJsonSafe(`${PASEO_URL}/health`, { timeoutMs: 1200 });
+    byBackend.paseo = {
+      configured: true,
+      enabled: true,
+      url: PASEO_URL,
+      reachable: paseoProbe.ok,
+      status: paseoProbe.ok ? "ONLINE" : "OFFLINE",
+      checked_at: nowIso,
+      error: paseoProbe.ok ? "" : paseoProbe.error || `HTTP ${paseoProbe.status}`,
+    };
+  } else {
+    byBackend.paseo = {
+      configured: paseoUrlValid,
+      enabled: false,
+      url: PASEO_URL || null,
+      reachable: false,
+      status: process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" && !paseoUrlValid ? "MISCONFIGURED" : "DISABLED",
+      checked_at: nowIso,
+      error:
+        process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" && !paseoUrlValid
+          ? "NEXTAI_ENABLE_PASEO_WORKER=1 nhưng thiếu NEXTAI_PASEO_URL hợp lệ"
+          : "",
+    };
+  }
+
+  cachedBackendHealth = { checkedAtMs: Date.now(), byBackend };
+  return byBackend;
+}
+
+function probeDbWritableReal(db) {
+  const nowIso = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS runtime_worker_heartbeats (owner_id TEXT PRIMARY KEY, updated_at TEXT NOT NULL);"
+    );
+    db.prepare(
+      "INSERT INTO runtime_worker_heartbeats (owner_id, updated_at) VALUES (?, ?) ON CONFLICT(owner_id) DO UPDATE SET updated_at=excluded.updated_at"
+    ).run(OWNER_ID, nowIso);
+    db.exec("COMMIT;");
+    return { writable: true, error: "" };
+  } catch (err) {
+    try { db.exec("ROLLBACK;"); } catch {}
+    return { writable: false, error: String(err?.message || err) };
+  }
+}
+
+async function collectHealthMetrics(opts = {}) {
   const latch = getEmergencyLatch();
   const dbPresent = fs.existsSync(DB_PATH);
-  const supportedBackends = getSupportedBackends();
+  const { supported: supportedBackends, misconfigured: misconfiguredBackends } = getBackendsConfig();
+  const byBackend = await probeBackendsHealth(supportedBackends, Boolean(opts.forceBackendProbe));
+  const allSupportedBackendsReachable =
+    supportedBackends.length > 0 && supportedBackends.every((b) => byBackend[b]?.reachable === true);
+  const tickAgeMs = lastSuccessfulTickAt ? Math.max(0, Date.now() - Date.parse(lastSuccessfulTickAt)) : null;
+  const startAgeMs = Math.max(0, Date.now() - Date.parse(startedAt));
+  // NEW-HIGH-01: `lastSuccessfulTickAt` is initialized to "" (not null) — check `!lastSuccessfulTickAt`!
+  const neverTickedTooLong = !lastSuccessfulTickAt && startAgeMs > Math.max(FAST_LOOP_MS * 3, 10_000);
+  const workerStale = (tickAgeMs !== null && tickAgeMs > Math.max(FAST_LOOP_MS * 4, 60_000)) || neverTickedTooLong;
+
   const base = {
     ok: false,
     alive: true,
     ready: false,
     service: "nextai-runtime-coordinator",
-    version: "2.2.0",
+    version: "2.3.0",
     owner_id: OWNER_ID,
     group_root: GROUP_ROOT,
     db_path: DB_PATH,
     db_present: dbPresent,
     db_writable: false,
     daemon_url: DAEMON_URL,
-    paseo_url: PASEO_URL || null,
+    paseo_url: isValidHttpUrl(PASEO_URL) ? PASEO_URL : null,
     supported_backends: supportedBackends,
+    misconfigured_backends: misconfiguredBackends,
     max_concurrent_runs: maxConcurrentRuns(),
     started_at: startedAt,
     last_recovery_scan_at: lastRecoveryScanAt,
@@ -1072,6 +1406,29 @@ function collectHealthMetrics() {
     emergency_stop: latch.active,
     emergency_reason: latch.reason,
     readiness_reasons: [],
+    store: {
+      ok: false,
+      present: dbPresent,
+      writable: false,
+      db_path: DB_PATH,
+      error: "",
+    },
+    worker: {
+      ok: !lastError && !workerStale,
+      owner_id: OWNER_ID,
+      last_recovery_scan_at: lastRecoveryScanAt,
+      last_tick_at: lastTickAt,
+      last_successful_tick_at: lastSuccessfulTickAt,
+      tick_age_ms: tickAgeMs,
+      stale: workerStale,
+      last_error: lastError,
+    },
+    backends: {
+      all_reachable: allSupportedBackendsReachable,
+      supported_backends: supportedBackends,
+      misconfigured_backends: misconfiguredBackends,
+      by_backend: byBackend,
+    },
     metrics: {
       queue_depth: 0,
       active_runs: 0,
@@ -1086,6 +1443,7 @@ function collectHealthMetrics() {
   };
 
   if (!dbPresent) {
+    base.store.error = "SQLITE_DB_NOT_INITIALIZED";
     base.readiness_reasons.push("SQLITE_DB_NOT_INITIALIZED");
     return base;
   }
@@ -1094,12 +1452,20 @@ function collectHealthMetrics() {
   try {
     db = openDbReadWrite();
     if (!db) {
+      base.store.error = "SQLITE_OPEN_FAILED";
       base.readiness_reasons.push("SQLITE_OPEN_FAILED");
       return base;
     }
-    const check = db.prepare("SELECT 1 AS ok FROM runtime_runs LIMIT 1").all();
-    void check;
-    base.db_writable = true;
+
+    // Priority 5: REAL write probe (NOT just SELECT!) to honestly verify db_writable!
+    const writeCheck = probeDbWritableReal(db);
+    base.db_writable = writeCheck.writable;
+    base.store.writable = writeCheck.writable;
+    if (!writeCheck.writable) {
+      base.store.error = writeCheck.error;
+      base.readiness_reasons.push(`SQLITE_NOT_WRITABLE:${writeCheck.error}`);
+      return base;
+    }
 
     const counts = db
       .prepare(
@@ -1130,19 +1496,103 @@ function collectHealthMetrics() {
       pending_permissions: Number(pendingPerms?.cnt || 0),
       expired_claims: Number(expiredClaims?.cnt || 0),
     };
-    base.ready = !lastError;
+    base.store.ok = true;
+    const requireBackends = opts.requireBackends !== false;
+    const backendsOk = !requireBackends || allSupportedBackendsReachable;
+    const misconfigOk = misconfiguredBackends.length === 0;
+    if (requireBackends && !allSupportedBackendsReachable) {
+      base.readiness_reasons.push("BACKENDS_UNREACHABLE");
+    }
+    if (!misconfigOk) {
+      const names = misconfiguredBackends.map((m) => (typeof m === "string" ? m : m?.backend || "unknown"));
+      base.readiness_reasons.push(`MISCONFIGURED_BACKENDS:${names.join(",")}`);
+    }
+    if (supportedBackends.length === 0) {
+      base.readiness_reasons.push("NO_SUPPORTED_BACKENDS");
+    }
+    if (workerStale) {
+      base.readiness_reasons.push(neverTickedTooLong ? "WORKER_NEVER_TICKED" : "WORKER_STALE");
+    }
+    if (lastError) {
+      base.readiness_reasons.push(`LAST_TICK_ERROR:${lastError}`);
+    }
+    // CRIT-06: Honest readiness MUST check store + worker (!workerStale && !lastError) + backends + zero misconfig!
+    base.worker.ok = !lastError && !workerStale;
+    base.ready =
+      base.store.ok &&
+      base.worker.ok &&
+      supportedBackends.length > 0 &&
+      backendsOk &&
+      misconfigOk;
     base.ok = base.ready;
-    if (lastError) base.readiness_reasons.push(`LAST_TICK_ERROR:${lastError}`);
   } catch (err) {
     base.ready = false;
     base.ok = false;
-    base.last_error = String(err?.message || err);
-    base.readiness_reasons.push(`DB_QUERY_FAILED:${base.last_error}`);
+    base.store.ok = false;
+    base.store.error = String(err?.message || err);
+    base.last_error = base.store.error;
+    base.readiness_reasons.push(`DB_QUERY_FAILED:${base.store.error}`);
   } finally {
     try { db?.close(); } catch {}
   }
   return base;
 }
+
+function isPidAlive(pid) {
+  if (!Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function acquireCoordinatorLock() {
+  // HIGH-06: Exclusive lock file with live PID check — NEVER clobber an actively running coordinator lock!
+  fs.mkdirSync(path.dirname(LOCK_PATH), { recursive: true });
+  const payload = JSON.stringify({ pid: process.pid, owner_id: OWNER_ID, started_at: startedAt }, null, 2);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(LOCK_PATH, "wx");
+      try {
+        fs.writeSync(fd, payload, null, "utf-8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      return;
+    } catch (err) {
+      if (err?.code !== "EEXIST") throw err;
+      const cur = readJsonSafe(LOCK_PATH, null);
+      const curPid = Number(cur?.pid || 0);
+      if (curPid && curPid !== process.pid && isPidAlive(curPid)) {
+        if (process.env.NEXTAI_ALLOW_MULTI_COORDINATOR === "1") {
+          // Multi-worker test mode (e.g. fencing takeover test): keep separate per-owner lock untouched
+          return;
+        }
+        throw new Error(
+          `Runtime Coordinator lock '${LOCK_PATH}' is already held by live PID ${curPid} (${cur?.owner_id || "unknown"}).`
+        );
+      }
+      try {
+        fs.unlinkSync(LOCK_PATH);
+      } catch {}
+    }
+  }
+}
+
+function releaseCoordinatorLock() {
+  try {
+    if (fs.existsSync(LOCK_PATH)) {
+      const cur = readJsonSafe(LOCK_PATH, null);
+      if (!cur || Number(cur.pid) === process.pid) {
+        fs.unlinkSync(LOCK_PATH);
+      }
+    }
+  } catch {}
+}
+
+acquireCoordinatorLock();
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
@@ -1150,23 +1600,27 @@ const server = http.createServer(async (req, res) => {
 
   // Liveness: process alive only (always 200)
   if (req.method === "GET" && url.pathname === "/live") {
+    const cfg = getBackendsConfig();
     res.writeHead(200);
     res.end(
       JSON.stringify({
         alive: true,
         service: "nextai-runtime-coordinator",
-        version: "2.2.0",
+        version: "2.3.0",
         owner_id: OWNER_ID,
-        supported_backends: getSupportedBackends(),
+        supported_backends: cfg.supported,
+        misconfigured_backends: cfg.misconfigured,
         started_at: startedAt,
       })
     );
     return;
   }
 
-  // Readiness & Health: HTTP 503 when DB is missing/unwritable or unready (unless ?liveness=1!)
+  // Readiness & Health (CRIT-06): Defaults to require_backends=1 (pass ?require_backends=0 for DB/worker-only check).
+  // Returns HTTP 503 whenever store is unwritable, worker is stale/errored, backends are unreachable, or misconfigured!
   if (req.method === "GET" && (url.pathname === "/ready" || url.pathname === "/health" || url.pathname === "/")) {
-    const health = collectHealthMetrics();
+    const requireBackends = url.searchParams.get("require_backends") !== "0";
+    const health = await collectHealthMetrics({ requireBackends });
     const livenessMode = url.searchParams.get("liveness") === "1";
     const statusCode = livenessMode ? 200 : health.ready ? 200 : 503;
     res.writeHead(statusCode);
@@ -1176,7 +1630,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && (url.pathname === "/tick" || url.pathname === "/dispatch-once")) {
     const cycle = await runCoordinatorCycle(false);
-    const health = collectHealthMetrics();
+    const health = await collectHealthMetrics({ forceBackendProbe: true });
     res.writeHead(health.ready ? 200 : 503);
     res.end(JSON.stringify({ ...health, cycle }, null, 2));
     return;
@@ -1193,25 +1647,29 @@ const timer = setInterval(() => {
 void runCoordinatorCycle(true);
 
 server.listen(PORT, HOST, () => {
+  const cfg = getBackendsConfig();
   console.log(
     JSON.stringify({
       event: "RUNTIME_COORDINATOR_STARTED",
-      version: "2.2.0",
+      version: "2.3.0",
       host: HOST,
       port: PORT,
       owner_id: OWNER_ID,
       group_root: GROUP_ROOT,
       db_path: DB_PATH,
       daemon_url: DAEMON_URL,
-      supported_backends: getSupportedBackends(),
+      supported_backends: cfg.supported,
+      misconfigured_backends: cfg.misconfigured,
       max_concurrent_runs: maxConcurrentRuns(),
     })
   );
 });
 
+process.on("exit", () => releaseCoordinatorLock());
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     clearInterval(timer);
+    releaseCoordinatorLock();
     server.close(() => process.exit(0));
   });
 }

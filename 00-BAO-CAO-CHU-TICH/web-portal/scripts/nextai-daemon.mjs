@@ -867,11 +867,13 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
 
 async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sandbox, images, cwd, timeoutMs, prompt, resumeSessionId }) {
   const tmpOut = path.join(os.tmpdir(), `nextai_codex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
-  const codexArgs = resumeSessionId
+  // HIGH-03: NEVER drop `--sandbox read-only` via `resume --all` when sandbox === "read-only"!
+  const effectiveResumeId = sandbox === "read-only" ? "" : resumeSessionId;
+  const codexArgs = effectiveResumeId
     ? ["exec", "resume", "--skip-git-repo-check", "--all", "-c", `model_reasoning_effort=${safeEffort}`, "-o", tmpOut]
     : ["exec", "--skip-git-repo-check", "--sandbox", sandbox, "-c", `model_reasoning_effort=${safeEffort}`, "-o", tmpOut];
 
-  if (!resumeSessionId && resolvedModel) {
+  if (!effectiveResumeId && resolvedModel) {
     codexArgs.push("-m", resolvedModel);
   }
   for (const imgPath of Array.isArray(images) ? images.slice(0, 3) : []) {
@@ -879,8 +881,8 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
       codexArgs.push("-i", imgPath);
     }
   }
-  if (resumeSessionId) {
-    codexArgs.push(resumeSessionId);
+  if (effectiveResumeId) {
+    codexArgs.push(effectiveResumeId);
   }
   codexArgs.push("-");
 
@@ -1072,7 +1074,11 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
     args.push("--effort", String(effort).toLowerCase());
   }
   if (resumeSid) args.push("--resume", resumeSid);
-  if (permissionMode === "full-access") args.push("--dangerously-skip-permissions");
+  if (permissionMode === "full-access") {
+    args.push("--dangerously-skip-permissions");
+  } else if (permissionMode === "read-only") {
+    args.push("--permission-mode", "plan");
+  }
 
   const isCmd = /\.cmd$/i.test(bin);
   const spawnCmd = isCmd ? "cmd.exe" : bin;

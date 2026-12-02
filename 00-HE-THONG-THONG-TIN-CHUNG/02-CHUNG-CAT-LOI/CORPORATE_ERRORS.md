@@ -111,3 +111,23 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 13:45:14)
 - **Nguyên nhân gốc:** Route chuyen tiep co require_artifacts/allow_self_approval tu caller, listRuns/detail/acceptance chua kiem tra department ownership, outbox return im lang khi thieu file dich, dispatch chua reserve slot trong BEGIN IMMEDIATE, va validateHrAndPolicy co nhanh FIXTURE-.
 - **Rào chắn phòng ngừa:** Bat buoc authorizeRunAccess/authorizeDepartmentAccess tai service va moi route, server tu tinh SHA-256 va kiem tra checks/criteria_version, outbox chi danh APPLIED va nha claim sau read-back verify, reserveDispatchSlot atomic theo RUNTIME_LIMITS.max_concurrent_runs, HR fail-closed khong magic prefix, kiem chung bang 18 test hoi quy.
+
+### ERR-021 — Coordinator nhận đánh thức của Portal nhưng hàng đợi Paseo không có consumer mặc định
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 14:38:03)
+- **Nguyên nhân gốc:** API coi đánh thức worker thành công là đã có nơi dispatch, trong khi worker chỉ lấy run native. Test đánh giá adapter và store riêng chưa chứng minh lệnh nhận qua HTTP của từng backend được thực thi.
+- **Rào chắn phòng ngừa:** Chỉ nhận việc cho backend có consumer sẵn sàng hoặc trả trạng thái thiếu năng lực ngay. Test receipt HTTP tới dispatch cho từng backend khi worker online, sau restart, xác nhận đúng một lần qua trace và kiểm readiness riêng cho DB/worker.
+
+### ERR-022 — Post-IO Worker Bare UPDATE & Orphaned Unserved Backend Queue
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 15:11:11)
+- **Nguyên nhân gốc:** Worker ghi UPDATE SQLite theo id sau await mang khong kiem tra lai lease/version co the ghi de run da bi cancel/takeover; route submit tra 202 QUEUED cho backend khong co consumer tao run mo coi.
+- **Rào chắn phòng ngừa:** Bat buoc dung guardedUpdateRun (BEGIN IMMEDIATE CAS) sau moi await I/O va fail-fast 422 UNSUPPORTED_CAPABILITY truoc khi accept khi backend khong nam trong supported_backends.
+
+### ERR-023 — SSE kết thúc phát lại ở 10.000 sự kiện dù lịch sử run còn dữ liệu
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 15:49:57)
+- **Nguyên nhân gốc:** Nhánh catch-up ban đầu giới hạn 40 trang × 250 sự kiện rồi đóng dựa vào trạng thái terminal mà chưa đối chiếu cursor với seq cuối đã lưu.
+- **Rào chắn phòng ngừa:** Khi terminal chỉ đóng sau khi phát tới seq cuối hoặc gửi chỉ dẫn phân trang cho client. Test HTTP cả stream đang mở và reconnect sau khi run kết thúc với trên 10.000 sự kiện.
+
+### ERR-024 — Tu test qua de dai va thuc thi lenh kiem thu tu workspace untrusted trong Web Portal
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 18:02:43)
+- **Nguyên nhân gốc:** Thieu cong kiem toan doi khang doc lap truoc khi ban giao va de HTTP handler chay package.json/tsc cua workspace voi full process.env cua server.
+- **Rào chắn phòng ngừa:** Bat buoc 3 vong kiem toan doi khang doc lap (read-only red-team-auditor VERDICT: PASS) truoc khi ban giao; chi cho phep kiem tra artifact thuan in-process trong Web Portal, moi kiem tra ma nguon chay ngoai va chung thuc HMAC qua scope runtime:worker_attest.

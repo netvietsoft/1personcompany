@@ -28,6 +28,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     const run = coordinator.store.getRun(id) || existing;
 
     const artifacts = coordinator.store.listArtifactsForRun(id);
+    const checkReceipts = coordinator.store.listCheckReceiptsForRun(id);
     const acceptances = coordinator.store.listAcceptancesForRun(id);
     const permissions = coordinator.store.listPermissionsForRun(id);
     const messages = coordinator.store.listMessagesForRun(id);
@@ -45,6 +46,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
         workspace,
         active_claim: activeClaim,
         artifacts,
+        check_receipts: checkReceipts,
         acceptances,
         permissions,
         messages,

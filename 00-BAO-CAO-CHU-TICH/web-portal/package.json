@@ -15,6 +15,7 @@
     "db:restore": "node scripts/db-backup-restore.mjs restore",
     "runtime:backup": "node scripts/runtime-backup-restore.mjs backup",
     "runtime:restore": "node scripts/runtime-backup-restore.mjs restore",
+    "tasks:migrate": "node scripts/migrate-business-tasks.mjs",
     "coordinator": "node scripts/runtime-coordinator.mjs",
     "test:runtime": "node scripts/run-runtime-tests.mjs",
     "test": "npm run test:runtime"

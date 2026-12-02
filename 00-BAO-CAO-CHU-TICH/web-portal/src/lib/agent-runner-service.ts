@@ -31,6 +31,9 @@ import {
 } from "./work-service";
 import { generateDesignImagesForTask, isVisualDesignTask, type GeneratedDesignAsset } from "./design-image-service";
 import { appendAgentDeliveryToChat } from "./ceo-chat-service";
+import { withFileLock } from "./runtime/event-projector";
+import { getRuntimeStore } from "./runtime/store";
+import { dispatchManagedBusinessTask, isManagedV2Default } from "./runtime/work-dispatch";
 
 const RUNNING_TASK_IDS = new Set<string>();
 const MAX_CONCURRENT_CLI_TASKS = 2;
@@ -596,9 +599,14 @@ async function runLiveModelWithFailover(
   };
 }
 
-export async function executeAgentTaskNow(taskId: string): Promise<{
+export async function executeAgentTaskNow(
+  taskId: string,
+  opts?: { allowLegacyExplicit?: boolean }
+): Promise<{
   ok: boolean;
   task: AgentTask;
+  run_id?: string;
+  execution_engine?: "managed_v2" | "legacy";
   output_file?: string;
   executed_model?: string;
   error?: string;
@@ -611,6 +619,54 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
 
   const loc = findTaskLocation(taskId);
   if (!loc) throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+
+  // Priority 1 & CRIT-04: Both engines MUST share & enforce Runtime v2 task claim ownership (FAIL-CLOSED)!
+  let runtimeStore;
+  try {
+    runtimeStore = getRuntimeStore();
+  } catch (err: any) {
+    return {
+      ok: false,
+      task: loc.store.tasks[loc.index],
+      error: `Không thể truy cập Runtime v2 claim store để xác minh khóa đầu việc '${taskId}' (fail-closed): ${err?.message || err}`,
+    };
+  }
+  runtimeStore.reapExpiredExternalClaims(taskId);
+  const activeClaim = runtimeStore.getTaskClaim(taskId);
+  if (activeClaim) {
+    return {
+      ok: false,
+      task: loc.store.tasks[loc.index],
+      run_id: activeClaim.run_id,
+      execution_engine: "managed_v2",
+      error: `Đầu việc '${taskId}' đang được giữ quyền xử lý bởi '${activeClaim.owner_id}' (run ${activeClaim.run_id}) — từ chối chạy trùng.`,
+    };
+  }
+
+  // Priority 1: Unless caller explicitly chose legacy engine, route transparently through Managed Runtime v2!
+  if (!opts?.allowLegacyExplicit && isManagedV2Default()) {
+    const dispatched = await dispatchManagedBusinessTask({ taskId });
+    const latestLoc = findTaskLocation(taskId);
+    return {
+      ok: true,
+      task: latestLoc ? latestLoc.store.tasks[latestLoc.index] : loc.store.tasks[loc.index],
+      run_id: dispatched.run_id,
+      execution_engine: "managed_v2",
+    };
+  }
+
+  // CRIT-04: Acquire a REAL shared claim row in `runtime_claims` BEFORE executing legacy runner!
+  const legacyClaimRunId = `LEGACY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const acquired = runtimeStore.acquireExternalTaskClaim(taskId, legacyClaimRunId, "legacy-runner", 600_000);
+  if (!acquired.ok) {
+    return {
+      ok: false,
+      task: loc.store.tasks[loc.index],
+      run_id: acquired.existing_run_id,
+      execution_engine: "managed_v2",
+      error: `Không thể chiếm khóa đầu việc '${taskId}' — đang bị giữ bởi '${acquired.existing_owner}' (${acquired.existing_run_id}).`,
+    };
+  }
 
   RUNNING_TASK_IDS.add(taskId);
   try {
@@ -845,26 +901,59 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
 
     const reportHeader =
       `<!-- Generated LIVE by ${effectiveExecutedModel} | Task: ${task.task_id} | At: ${nowStr()} -->\n\n`;
+    const relBizOut = `BUSINESS DATA/OUT/${deptOutSlug}/${fileName}`;
+
+    // CRIT-04: Verify we STILL hold our exact shared SQLite claim BEFORE writing ANY files to BAO-CAO/ or BUSINESS DATA/OUT/!
+    const preWriteClaim = runtimeStore.getTaskClaim(taskId);
+    if (!preWriteClaim || preWriteClaim.run_id !== legacyClaimRunId) {
+      return {
+        ok: false,
+        task: finalTask,
+        execution_engine: "managed_v2",
+        error: `Legacy runner đã mất quyền sở hữu claim cho đầu việc '${taskId}' (hiện thuộc ${preWriteClaim?.run_id || "none"}) — hủy ghi tệp BAO-CAO/OUT và không đánh dấu COMPLETED.`,
+      };
+    }
+
     fs.mkdirSync(path.dirname(deptReportPath), { recursive: true });
     fs.mkdirSync(path.dirname(bizOutPath), { recursive: true });
     fs.writeFileSync(deptReportPath, reportHeader + finalMarkdownBody + "\n", "utf-8");
     fs.writeFileSync(bizOutPath, reportHeader + finalMarkdownBody + "\n", "utf-8");
 
-    const relBizOut = `BUSINESS DATA/OUT/${deptOutSlug}/${fileName}`;
-    finalTask.status = "COMPLETED";
-    finalTask.execution_stage = "SUCCEEDED";
-    finalTask.progress_pct = 100;
-    finalTask.executed_model = effectiveExecutedModel;
-    finalTask.output_artifact_path = relBizOut;
-    finalTask.output_summary =
-      generatedDesigns.length > 0
-        ? `Hoàn thành NGAY ${generatedDesigns.length} ảnh thiết kế (.png) + hồ sơ kỹ thuật chi tiết tại ${relBizOut}.`
-        : `${aiRes.notes}. Đã xuất báo cáo chuẩn luật cứng tại ${relBizOut}.`;
-    finalTask.issue_reason = "";
-    finalTask.data_origin = "LIVE";
-    finalTask.updated_at = nowStr();
-    finalLoc.store.tasks[finalLoc.index] = finalTask;
-    writeJsonSafe(finalLoc.tasksPath, finalLoc.store);
+    // Priority 1 & CRIT-04: Re-verify our exact claim under file lock BEFORE updating agent_tasks.json (fail-closed)!
+    let claimBlocked = false;
+    withFileLock(finalLoc.tasksPath, () => {
+      const liveClaim = runtimeStore.getTaskClaim(taskId);
+      if (!liveClaim || liveClaim.run_id !== legacyClaimRunId) {
+        claimBlocked = true;
+        return;
+      }
+      const latestStore = readJsonSafe<DeptTasksStore>(finalLoc.tasksPath, finalLoc.store);
+      const latestIdx = (latestStore.tasks || []).findIndex((t) => t.task_id === taskId);
+      if (latestIdx === -1) return;
+      finalTask.status = "COMPLETED";
+      finalTask.execution_stage = "SUCCEEDED";
+      finalTask.execution_engine = "legacy";
+      finalTask.progress_pct = 100;
+      finalTask.executed_model = effectiveExecutedModel;
+      finalTask.output_artifact_path = relBizOut;
+      finalTask.output_summary =
+        generatedDesigns.length > 0
+          ? `Hoàn thành NGAY ${generatedDesigns.length} ảnh thiết kế (.png) + hồ sơ kỹ thuật chi tiết tại ${relBizOut}.`
+          : `${aiRes.notes}. Đã xuất báo cáo chuẩn luật cứng tại ${relBizOut}.`;
+      finalTask.issue_reason = "";
+      finalTask.data_origin = "LIVE";
+      finalTask.updated_at = nowStr();
+      latestStore.tasks[latestIdx] = finalTask;
+      writeJsonSafe(finalLoc.tasksPath, latestStore);
+    });
+    if (claimBlocked) {
+      return {
+        ok: false,
+        task: finalTask,
+        execution_engine: "managed_v2",
+        error: `Đầu việc '${taskId}' đã mất khóa hoặc thuộc quyền quản lý Runtime Coordinator v2 — chặn legacy runner ghi đè COMPLETED.`,
+      };
+    }
 
     syncParentProgress(
       finalTask.ceo_assignment_id,
@@ -961,15 +1050,18 @@ export async function executeAgentTaskNow(taskId: string): Promise<{
       executed_model: effectiveExecutedModel,
     };
   } finally {
+    try {
+      runtimeStore.releaseExternalTaskClaim(taskId, legacyClaimRunId);
+    } catch {}
     RUNNING_TASK_IDS.delete(taskId);
     clearLiveTaskRunning(taskId);
   }
 }
 
-export function triggerTaskExecutionAsync(taskId: string): void {
+export function triggerTaskExecutionAsync(taskId: string, opts?: { allowLegacyExplicit?: boolean }): void {
   if (RUNNING_TASK_IDS.has(taskId)) return;
   setTimeout(() => {
-    executeAgentTaskNow(taskId).catch(() => {
+    executeAgentTaskNow(taskId, opts).catch(() => {
       // Error already recorded on task record inside executeAgentTaskNow
     });
   }, 50);

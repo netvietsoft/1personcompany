@@ -27,6 +27,7 @@ import {
   updateCeoAssignment,
 } from "./work-service";
 import { triggerTaskExecutionAsync } from "./agent-runner-service";
+import { dispatchManagedBusinessTask, shouldUseManagedV2 } from "./runtime/work-dispatch";
 import {
   getRuntimeConfig,
   launchPaseoFullToolAgent,
@@ -66,6 +67,8 @@ export interface CeoDispatchedDeptItem {
   dept_work_href: string;
   dept_reports_href: string;
   task_id: string;
+  run_id?: string;
+  execution_engine?: "managed_v2" | "legacy";
   agent_name: string;
   employee_code: string;
   title: string;
@@ -1914,13 +1917,36 @@ async function runExecutiveTurnWorker(params: {
     }
 
     let startedCount = 0;
+    const useManagedV2 = shouldUseManagedV2();
+    const managedRunByTask = new Map<string, string>();
+    const dispatchErrors: string[] = [];
+    const reqEngineForDispatch = input.execution_engine || "AUTO";
+    const requestedRuntime = reqEngineForDispatch === "PASEO_FULL_TOOL" ? "paseo" : "native";
     if (input.auto_run !== false) {
       for (const dt of created.agent_tasks_dispatched || []) {
         if (dt.execution_stage !== "BLOCKED_CAPABILITY") {
-          triggerTaskExecutionAsync(dt.task_id);
-          startedCount += 1;
+          if (useManagedV2) {
+            try {
+              const d = await dispatchManagedBusinessTask({
+                taskId: dt.task_id,
+                runtime: requestedRuntime,
+              });
+              dt.run_id = d.run_id;
+              managedRunByTask.set(dt.task_id, d.run_id);
+              startedCount += 1;
+            } catch (err: any) {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              dispatchErrors.push(`${dt.task_id}: ${errMsg}`);
+            }
+          } else {
+            triggerTaskExecutionAsync(dt.task_id, { allowLegacyExplicit: true });
+            startedCount += 1;
+          }
         }
       }
+    }
+    if (dispatchErrors.length > 0) {
+      plan.reply_markdown += `\n\n⚠️ **Cảnh báo điều phối Runtime Coordinator v2:** Không thể xếp hàng ${dispatchErrors.length} đầu việc:\n${dispatchErrors.map((e) => `- ${e}`).join("\n")}`;
     }
 
     const deptItems: CeoDispatchedDeptItem[] = created.assignments_created.map((asg) => {
@@ -1935,6 +1961,8 @@ async function runExecutiveTurnWorker(params: {
         dept_work_href: buildWorkDeptPath(asg.department_name, "tasks"),
         dept_reports_href: buildWorkDeptPath(asg.department_name, "reports"),
         task_id: matchedTask?.task_id || "",
+        run_id: matchedTask ? managedRunByTask.get(matchedTask.task_id) || matchedTask.run_id : undefined,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
         agent_name: matchedTask?.agent_display_name || asg.director_name,
         employee_code: matchedTask?.employee_code || "",
         title: asg.title,
@@ -1965,10 +1993,13 @@ async function runExecutiveTurnWorker(params: {
     });
   }
 
+  // CRIT-04: Under Managed Runtime v2, NEVER spawn a second unmanaged launchPaseoFullToolAgent() job alongside managed tasks!
   let paseoLaunch: CeoChatMessage["paseo_launch"] = null;
   const rtCfg = getRuntimeConfig();
   const reqEngine = input.execution_engine || "AUTO";
+  const allowUnmanagedPaseoDirect = !shouldUseManagedV2();
   const wantsPaseoDirect =
+    allowUnmanagedPaseoDirect &&
     input.auto_run !== false &&
     rtCfg.paseo.enabled &&
     !isConversationalOrInquiry(text, attachments.length > 0) &&

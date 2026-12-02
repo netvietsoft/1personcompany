@@ -13,6 +13,8 @@ import {
   updateChairmanRequest,
 } from "@/lib/work-service";
 import { triggerTaskExecutionAsync } from "@/lib/agent-runner-service";
+import { RuntimeApiError } from "@/lib/runtime/contracts";
+import { dispatchManagedBusinessTask, shouldUseManagedV2 } from "@/lib/runtime/work-dispatch";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +50,11 @@ export async function POST(req: Request) {
     const body = await req.json();
     const kind = body.kind || "chairman_request";
 
+    const useManagedV2 = shouldUseManagedV2({
+      execution_engine: body.execution_engine,
+      managed_v2: body.managed_v2,
+    });
+
     if (kind === "chairman_request") {
       if (!body.title || !String(body.title).trim()) {
         return NextResponse.json({ ok: false, error: "Vui lòng nhập tiêu đề yêu cầu của Chủ tịch." }, { status: 400 });
@@ -60,12 +67,24 @@ export async function POST(req: Request) {
         auto_assign_departments: Array.isArray(body.auto_assign_departments) ? body.auto_assign_departments : [],
         auto_cascade_to_agents: body.auto_cascade_to_agents,
       });
-      // Auto-start real background execution for dispatched tasks so nothing stays stuck in QUEUED!
+      // Dispatch through unified Managed Runtime Coordinator v2 by default (Priority 1)!
       let startedCount = 0;
+      const runIds: string[] = [];
       if (body.auto_run !== false) {
         for (const dt of created.agent_tasks_dispatched || []) {
           if (dt.execution_stage !== "BLOCKED_CAPABILITY") {
-            triggerTaskExecutionAsync(dt.task_id);
+            if (useManagedV2) {
+              const d = await dispatchManagedBusinessTask({
+                taskId: dt.task_id,
+                headers: req.headers,
+                runtime: body.runtime,
+                permissionMode: body.permission_mode,
+              });
+              dt.run_id = d.run_id;
+              runIds.push(d.run_id);
+            } else {
+              triggerTaskExecutionAsync(dt.task_id, { allowLegacyExplicit: true });
+            }
             startedCount += 1;
           }
         }
@@ -73,6 +92,8 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true,
         ...created,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
+        run_ids: runIds,
         auto_execution_started: startedCount,
       });
     }
@@ -90,18 +111,34 @@ export async function POST(req: Request) {
         deadline: body.deadline,
       });
       let startedTaskId = "";
+      let startedRunId = "";
+      const runIds: string[] = [];
       if (body.auto_run !== false) {
         const cascaded = await ceoCascadeAssignmentToAgents(created.assignment_id);
-        const primary = cascaded.tasks_created?.[0];
-        if (primary) {
-          startedTaskId = primary.task_id;
-          triggerTaskExecutionAsync(primary.task_id);
+        for (const t of cascaded.tasks_created || []) {
+          if (!startedTaskId) startedTaskId = t.task_id;
+          if (useManagedV2) {
+            const d = await dispatchManagedBusinessTask({
+              taskId: t.task_id,
+              headers: req.headers,
+              runtime: body.runtime,
+              permissionMode: body.permission_mode,
+            });
+            t.run_id = d.run_id;
+            if (!startedRunId) startedRunId = d.run_id;
+            runIds.push(d.run_id);
+          } else {
+            triggerTaskExecutionAsync(t.task_id, { allowLegacyExplicit: true });
+          }
         }
       }
       return NextResponse.json({
         ok: true,
         assignment: created,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
         auto_started_task_id: startedTaskId,
+        run_id: startedRunId || undefined,
+        run_ids: runIds,
       });
     }
 
@@ -110,13 +147,40 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Thiếu assignment_id." }, { status: 400 });
       }
       const cascaded = await ceoCascadeAssignmentToAgents(String(body.assignment_id));
-      const primary = cascaded.tasks_created?.[0];
-      if (primary && body.auto_run !== false) triggerTaskExecutionAsync(primary.task_id);
-      return NextResponse.json({ ok: true, ...cascaded, auto_execution_started: primary && body.auto_run !== false ? 1 : 0 });
+      let runId = "";
+      const runIds: string[] = [];
+      if (body.auto_run !== false) {
+        for (const t of cascaded.tasks_created || []) {
+          if (useManagedV2) {
+            const d = await dispatchManagedBusinessTask({
+              taskId: t.task_id,
+              headers: req.headers,
+              runtime: body.runtime,
+              permissionMode: body.permission_mode,
+            });
+            t.run_id = d.run_id;
+            if (!runId) runId = d.run_id;
+            runIds.push(d.run_id);
+          } else {
+            triggerTaskExecutionAsync(t.task_id, { allowLegacyExplicit: true });
+          }
+        }
+      }
+      return NextResponse.json({
+        ok: true,
+        ...cascaded,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
+        run_id: runId || undefined,
+        run_ids: runIds,
+        auto_execution_started: body.auto_run !== false ? (cascaded.tasks_created || []).length : 0,
+      });
     }
 
     return NextResponse.json({ ok: false, error: `Loại yêu cầu '${kind}' không hợp lệ.` }, { status: 400 });
   } catch (err) {
+    if (err instanceof RuntimeApiError) {
+      return NextResponse.json({ ok: false, code: err.code, error: err.message }, { status: err.httpStatus });
+    }
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }
 }

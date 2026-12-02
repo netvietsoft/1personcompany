@@ -160,7 +160,14 @@ export function drainRuntimeOutbox(
   for (const op of pending) {
     if (store.isOperationApplied(op.operation_id)) {
       store.markOutboxApplied(op.operation_id, op.target);
-      if (op.payload?.task_id && op.payload?.run_id) {
+      // HIGH-05: NEVER release task claim on INVALIDATED_BY_EPOCH in already-applied fast-path!
+      const alreadyDec = String(op.payload?.decision || "");
+      if (
+        alreadyDec !== "INVALIDATED_BY_EPOCH" &&
+        op.payload?.task_id &&
+        op.payload?.run_id &&
+        !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
+      ) {
         store.releaseTaskClaim(String(op.payload.task_id), String(op.payload.run_id));
       }
       skipped++;
@@ -292,13 +299,38 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
     const incomingAttempt = Number(payload.attempt_no || 0);
     const prevAttempt = Number(existingTask.last_projected_attempt_no || 0);
     const decision = String(payload.decision || "");
-    if (decision !== "INVALIDATED_BY_EPOCH" && incomingAttempt > 0 && prevAttempt > 0 && incomingAttempt < prevAttempt) {
+    if (incomingAttempt > 0 && prevAttempt > 0 && incomingAttempt < prevAttempt) {
       return {
         operation_id: operationId,
         outcome: "CONFLICT",
         target_path: targetPath,
-        reason: `Từ chối receipt cũ (attempt ${incomingAttempt} < đã chiếu attempt ${prevAttempt}) cho task '${taskId}'.`,
+        reason: `Từ chối chiếu cũ (attempt ${incomingAttempt} < đã chiếu attempt ${prevAttempt}, decision=${decision}) cho task '${taskId}'.`,
       };
+    }
+
+    // Priority 4 & HIGH-05: Fail-CLOSED INVALIDATED_BY_EPOCH — MUST ONLY revert if task explicitly matches
+    // the exact invalidated run_id AND (when present) invalidated_acceptance_id!
+    if (decision === "INVALIDATED_BY_EPOCH") {
+      const incomingRunId = String(payload.run_id || "").trim();
+      const projectedRunId = String(existingTask.last_projected_run_id || "").trim();
+      if (!incomingRunId || !projectedRunId || projectedRunId !== incomingRunId) {
+        return {
+          operation_id: operationId,
+          outcome: "CONFLICT",
+          target_path: targetPath,
+          reason: `Chặn hoàn tác nhầm (fail-closed): task '${taskId}' đang phản ánh run '${projectedRunId || "(trống)"}', không khớp run bị thu hồi '${incomingRunId || "(trống)"}'.`,
+        };
+      }
+      const invalidatedAccId = String(payload.invalidated_acceptance_id || "").trim();
+      const currentAccId = String(existingTask.last_acceptance_id || "").trim();
+      if (invalidatedAccId && (!currentAccId || currentAccId !== invalidatedAccId)) {
+        return {
+          operation_id: operationId,
+          outcome: "CONFLICT",
+          target_path: targetPath,
+          reason: `Chặn hoàn tác nhầm (fail-closed): task '${taskId}' đang phản ánh biên nhận '${currentAccId || "(trống)"}', không khớp biên nhận bị thu hồi '${invalidatedAccId}'.`,
+        };
+      }
     }
 
     const task = { ...existingTask };

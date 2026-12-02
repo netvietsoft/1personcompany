@@ -551,10 +551,13 @@ export default function WorkDelegationPanel({
       const res = await fetch("/api/work/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assignment_id: asg.assignment_id, async: true }),
+        body: JSON.stringify({ assignment_id: asg.assignment_id, async: true, execution_engine: "managed_v2" }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      onNotify(res.message || `Đã khởi chạy Agent cho ${asg.assignment_id} — tiến độ sẽ tự cập nhật mỗi 4 giây.`);
+      onNotify(
+        res.message ||
+          `Đã đưa ${asg.assignment_id} vào Runtime v2${res.run_id ? ` (${res.run_id})` : ""} — tiến độ sẽ tự cập nhật mỗi 4 giây.`
+      );
       await loadCeoBoard();
       await loadDeptBoard(asg.department_id);
     } catch (err: any) {
@@ -570,10 +573,13 @@ export default function WorkDelegationPanel({
       const res = await fetch("/api/work/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task_id: t.task_id, async: true }),
+        body: JSON.stringify({ task_id: t.task_id, async: true, execution_engine: "managed_v2" }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
-      onNotify(res.message || `Agent ${t.agent_display_name} đang chạy thực thi ${t.task_id}...`);
+      onNotify(
+        res.message ||
+          `Đã đưa ${t.task_id} vào Runtime v2${res.run_id ? ` (${res.run_id})` : ""} cho ${t.agent_display_name}...`
+      );
       await loadDeptBoard(selectedDeptId);
       await loadCeoBoard();
     } catch (err: any) {
@@ -583,11 +589,18 @@ export default function WorkDelegationPanel({
     }
   };
 
-  // Auto-poll every 4s while any task/assignment is actively RUNNING so Chairman sees live progress
+  // Auto-poll every 4s while any task/assignment is actively QUEUED or RUNNING so Chairman sees live progress (MED-03)
   useEffect(() => {
     const hasRunning =
-      deptTasks.some((t) => t.execution_stage === "RUNNING" && t.status !== "COMPLETED") ||
-      ceoAssignments.some((a) => (a.description || "").includes("[Đang chạy RUNNING"));
+      deptTasks.some(
+        (t) =>
+          (t.execution_stage === "RUNNING" || t.execution_stage === "QUEUED") &&
+          t.status !== "COMPLETED" &&
+          t.status !== "DIRECTOR_RESOLVED"
+      ) ||
+      ceoAssignments.some(
+        (a) => (a.description || "").includes("[Đang chạy RUNNING") || (a.description || "").includes("[Hàng đợi QUEUED")
+      );
     if (!hasRunning) return;
     const timer = setInterval(() => {
       loadCeoBoard();
@@ -1834,7 +1847,33 @@ export default function WorkDelegationPanel({
                         const issue = isTaskIssue(t.status);
                         return (
                           <tr key={t.task_id}>
-                            <td><code>{t.task_id}</code></td>
+                            <td>
+                              <code>{t.task_id}</code>
+                              <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
+                                <span
+                                  className={`pill ${
+                                    t.execution_engine === "managed_v2"
+                                      ? "pill-ok"
+                                      : t.execution_engine === "legacy"
+                                      ? "pill-warn"
+                                      : ""
+                                  }`}
+                                  style={{ fontSize: "0.66rem", padding: "1px 6px" }}
+                                >
+                                  {t.execution_engine === "managed_v2"
+                                    ? "Runtime v2"
+                                    : t.execution_engine === "legacy"
+                                    ? "Legacy"
+                                    : "Chưa rõ engine"}
+                                </span>
+                                {t.task_revision ? ` · rev.${t.task_revision}` : ""}
+                              </div>
+                              {t.run_id && (
+                                <div className="muted" style={{ fontSize: "0.68rem", marginTop: 2 }}>
+                                  <code>{t.run_id}</code>
+                                </div>
+                              )}
+                            </td>
                             <td>
                               <button
                                 type="button"
@@ -1953,6 +1992,21 @@ export default function WorkDelegationPanel({
                         <div className="row-head">
                           <div className="btn-row" style={{ gap: 6 }}>
                             <code>{t.task_id}</code>
+                            <span
+                              className={`pill ${
+                                t.execution_engine === "managed_v2"
+                                  ? "pill-ok"
+                                  : t.execution_engine === "legacy"
+                                  ? "pill-warn"
+                                  : ""
+                              }`}
+                            >
+                              {t.execution_engine === "managed_v2"
+                                ? "Runtime v2"
+                                : t.execution_engine === "legacy"
+                                ? "Legacy"
+                                : "Chưa rõ"}
+                            </span>
                             <span className={`pill ${t.task_type === "DAILY_RECURRING" ? "pill-blue" : ""}`}>
                               {t.task_type === "DAILY_RECURRING" ? <><Repeat size={11} /> Lặp hằng ngày</> : "Việc 1 lần"}
                             </span>
@@ -1964,6 +2018,12 @@ export default function WorkDelegationPanel({
                         {t.description && <div className="muted">{t.description}</div>}
 
                         <div className="kv-list">
+                          {t.run_id && (
+                            <div className="kv-row">
+                              <span className="kv-label">Phiên Runtime (run_id)</span>
+                              <span className="kv-value"><code>{t.run_id}</code>{t.task_revision ? ` · rev.${t.task_revision}` : ""}</span>
+                            </div>
+                          )}
                           <div className="kv-row">
                             <span className="kv-label">Agent phụ trách</span>
                             <span className="kv-value">

@@ -74,8 +74,109 @@ const ALL_SCOPES: RuntimeScope[] = [
   "runtime:cancel",
   "runtime:permission",
   "runtime:accept",
+  "runtime:worker_attest",
   "triggers:manage",
 ];
+
+export function getRuntimeAttestationKeyPath(root = getGroupRoot()): string {
+  return path.join(root, "00-BAO-CAO-CHU-TICH", "RUNTIME_ATTESTATION.key");
+}
+
+/**
+ * Per-workspace HMAC-SHA256 secret used to sign & verify MACHINE check receipts (CRIT-01).
+ * Prevents forged JSON receipts or direct SQLite row spoofing without server/worker attestation.
+ */
+export function getRuntimeAttestationSecret(root = getGroupRoot()): string {
+  const envKey = String(process.env.NEXTAI_RUNTIME_ATTESTATION_KEY || "").trim();
+  if (envKey.length >= 16) return envKey;
+  const keyPath = getRuntimeAttestationKeyPath(root);
+  try {
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, "utf-8").trim();
+      if (existing.length >= 32) return existing;
+    }
+    fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+    const generated = crypto.randomBytes(32).toString("hex");
+    try {
+      fs.writeFileSync(keyPath, generated + "\n", { encoding: "utf-8", flag: "wx", mode: 0o600 });
+      return generated;
+    } catch (e: any) {
+      if (e?.code === "EEXIST" && fs.existsSync(keyPath)) {
+        const raced = fs.readFileSync(keyPath, "utf-8").trim();
+        if (raced.length >= 32) return raced;
+      }
+      throw e;
+    }
+  } catch {
+    return sha256Hex(`nextai-fallback-attestation-key:${path.resolve(root)}`);
+  }
+}
+
+export function computeMachineCheckAttestation(
+  root: string,
+  fields: {
+    run_id: string;
+    task_id: string;
+    task_revision: number;
+    check_name: string;
+    command: string;
+    exit_code: number;
+    passed: boolean;
+    artifact_sha256: string;
+    raw_output_hash: string;
+  }
+): string {
+  const secret = getRuntimeAttestationSecret(root);
+  const payload = [
+    fields.run_id,
+    fields.task_id,
+    String(fields.task_revision),
+    fields.check_name,
+    fields.command,
+    String(fields.exit_code),
+    fields.passed ? "1" : "0",
+    fields.artifact_sha256 || "",
+    fields.raw_output_hash || "",
+  ].join("|");
+  const sig = crypto.createHmac("sha256", secret).update(payload, "utf-8").digest("hex");
+  return `hmac-sha256:${fields.raw_output_hash}:${sig}`;
+}
+
+export function verifyMachineCheckAttestation(
+  root: string,
+  receipt: {
+    run_id: string;
+    task_id: string;
+    task_revision: number;
+    check_name: string;
+    command: string;
+    exit_code: number | null;
+    passed: boolean;
+    artifact_sha256: string;
+    output_digest: string;
+  }
+): boolean {
+  const digest = String(receipt.output_digest || "").trim();
+  const match = /^hmac-sha256:([a-f0-9]{64}):([a-f0-9]{64})$/i.exec(digest);
+  if (!match || receipt.exit_code === null || !Number.isFinite(Number(receipt.exit_code))) {
+    return false;
+  }
+  const expected = computeMachineCheckAttestation(root, {
+    run_id: receipt.run_id,
+    task_id: receipt.task_id,
+    task_revision: receipt.task_revision,
+    check_name: receipt.check_name,
+    command: receipt.command,
+    exit_code: Number(receipt.exit_code),
+    passed: receipt.passed,
+    artifact_sha256: receipt.artifact_sha256 || "",
+    raw_output_hash: match[1].toLowerCase(),
+  });
+  const a = Buffer.from(digest.toLowerCase(), "utf-8");
+  const b = Buffer.from(expected.toLowerCase(), "utf-8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 function utcIso(): string {
   return new Date().toISOString();

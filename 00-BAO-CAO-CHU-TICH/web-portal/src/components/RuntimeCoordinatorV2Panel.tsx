@@ -54,9 +54,12 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [triggersData, setTriggersData] = useState<any>({ rules: [], trigger_runs: [], integration_events: [] });
 
-  // New run form
+  // New run form (MED-06: load real registered tasks from department instead of fake RT-PILOT IDs!)
+  const [deptTasks, setDeptTasks] = useState<any[]>([]);
   const [runForm, setRunForm] = useState({
-    task_id: `RT-PILOT-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
+    task_id: "",
+    task_revision: 1,
+    employee_id: "",
     department_id: departments[0]?.department_id || "orch-ceo",
     runtime: "native",
     prompt: "Kiểm tra nhanh trạng thái vận hành và xuất tóm tắt ngắn.",
@@ -70,6 +73,34 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   const [msgMode, setMsgMode] = useState<"queue" | "steer" | "interrupt">("queue");
   const [msgText, setMsgText] = useState("");
   const esRef = useRef<EventSource | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const deptId = runForm.department_id;
+    if (!deptId) return;
+    fetch(`/api/work/department/${encodeURIComponent(deptId)}`, { cache: "no-store" })
+      .then((x) => x.json())
+      .then((d) => {
+        if (cancelled) return;
+        const list = Array.isArray(d?.tasks) ? d.tasks : [];
+        setDeptTasks(list);
+        if (list.length > 0) {
+          const first = list.find((t: any) => t.status !== "COMPLETED") || list[0];
+          setRunForm((prev) => ({
+            ...prev,
+            task_id: first.task_id || "",
+            task_revision: Number(first.task_revision || 1),
+            employee_id: first.employee_code || first.agent_id || "",
+          }));
+        } else {
+          setRunForm((prev) => ({ ...prev, task_id: "", task_revision: 1, employee_id: "" }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [runForm.department_id]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -114,8 +145,14 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
         onNotify("Không tải được chi tiết Run.", true);
       }
 
-      if (typeof window !== "undefined" && typeof EventSource !== "undefined") {
-        const es = new EventSource(`/api/runtime/v1/runs/${encodeURIComponent(runId)}/events`);
+      const connectSseStream = (afterSeq?: number) => {
+        if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+        if (esRef.current) {
+          esRef.current.close();
+          esRef.current = null;
+        }
+        const qs = afterSeq !== undefined && afterSeq > 0 ? `?after_seq=${encodeURIComponent(String(afterSeq))}` : "";
+        const es = new EventSource(`/api/runtime/v1/runs/${encodeURIComponent(runId)}/events${qs}`);
         esRef.current = es;
         es.onopen = () => setSseConnected(true);
         es.addEventListener("runtime_event", (ev) => {
@@ -132,10 +169,45 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
             })
             .catch(() => {});
         });
+        // MED-06 & NEW-HIGH-05: Handle bounded page_end continuation (reading `next_after_seq`), reset_required resync, and auth_revoked termination!
+        es.addEventListener("page_end", (ev) => {
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            const nextSeq = Number(parsed?.next_after_seq ?? parsed?.last_event_seq);
+            if (parsed?.has_more && Number.isFinite(nextSeq)) {
+              es.close();
+              connectSseStream(nextSeq);
+            }
+          } catch {}
+        });
+        es.addEventListener("reset_required", () => {
+          es.close();
+          fetch(`/api/runtime/v1/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
+            .then((x) => x.json())
+            .then((d) => {
+              if (d.ok) {
+                setRunDetail(d);
+                setSseEvents(d.events || []);
+                connectSseStream(Number(d.run?.last_event_seq || 0));
+              }
+            })
+            .catch(() => {});
+        });
+        es.addEventListener("auth_revoked", (ev) => {
+          es.close();
+          setSseConnected(false);
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            onNotify(parsed?.reason || "Phiên SSE đã bị thu hồi quyền truy cập.", true);
+          } catch {
+            onNotify("Phiên SSE đã bị thu hồi quyền truy cập.", true);
+          }
+        });
         es.onerror = () => {
           setSseConnected(false);
         };
-      }
+      };
+      connectSseStream();
     },
     [onNotify]
   );
@@ -147,7 +219,10 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   }, []);
 
   const handleSubmitRun = async () => {
-    if (!runForm.task_id.trim()) return;
+    if (!runForm.task_id.trim()) {
+      onNotify("Vui lòng chọn một đầu việc hợp lệ trong sổ phòng ban trước khi tạo Run.", true);
+      return;
+    }
     setBusy(true);
     try {
       const idemKey = `ui-run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -156,16 +231,16 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
         headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
         body: JSON.stringify({
           task_id: runForm.task_id.trim(),
-          task_revision: 1,
+          task_revision: Number(runForm.task_revision || 1),
+          employee_id: runForm.employee_id || undefined,
           runtime: runForm.runtime,
           department_id: runForm.department_id,
           prompt: runForm.prompt.trim(),
-          dispatch: false,
+          dispatch: true,
         }),
       }).then((x) => x.json());
       if (!res.ok) throw new Error(res.error?.message || "Không tạo được Run");
       onNotify(`Đã tạo Run ${res.run.id} (${RUN_STATE_LABEL[res.run.run_state] || res.run.run_state}).`);
-      setRunForm((f) => ({ ...f, task_id: `RT-PILOT-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}` }));
       await loadAll();
     } catch (e: any) {
       onNotify(e?.message || "Lỗi tạo Run", true);
@@ -224,6 +299,9 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   const [checkedCriteria, setCheckedCriteria] = useState<Record<string, boolean>>({});
   const [acceptanceReason, setAcceptanceReason] = useState("");
 
+  const isManualCheck = (name: string) =>
+    /^(manual_review|manual:|human:|director_review|chairman_review)/i.test(String(name || "").trim());
+
   const handleAcceptance = async (runId: string, decision: "PASSED" | "FAILED") => {
     setBusy(true);
     try {
@@ -231,11 +309,14 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
       const lockedChecks: string[] = Array.isArray(targetRun?.policy_snapshot?.required_checks)
         ? targetRun.policy_snapshot.required_checks
         : [];
-      const checksPayload = lockedChecks.map((name) => ({
-        name,
-        passed: Boolean(checkedCriteria[name]),
-        detail: checkedCriteria[name] ? "Người duyệt đã xác nhận đạt trên Portal." : "Chưa đạt / chưa xác nhận.",
-      }));
+      // Priority 2 (v2.3): Only submit manual reviewer confirmations from UI checkboxes; machine checks MUST come from server receipts!
+      const manualChecksPayload = lockedChecks
+        .filter((name) => isManualCheck(name))
+        .map((name) => ({
+          name,
+          passed: Boolean(checkedCriteria[name]),
+          detail: checkedCriteria[name] ? "Người duyệt đã xác nhận duyệt tay trên Portal." : "Chưa xác nhận duyệt tay.",
+        }));
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (targetRun?.version !== undefined) {
         headers["If-Match"] = `"${targetRun.version}"`;
@@ -247,8 +328,8 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
           decision,
           reason:
             acceptanceReason.trim() ||
-            (decision === "PASSED" ? "Người duyệt đã kiểm tra artifact & tiêu chí đạt nghiệm thu." : "Yêu cầu làm lại."),
-          checks: checksPayload.length > 0 ? checksPayload : undefined,
+            (decision === "PASSED" ? "Người duyệt đã kiểm tra artifact & biên nhận kiểm tra đạt nghiệm thu." : "Yêu cầu làm lại."),
+          checks: manualChecksPayload.length > 0 ? manualChecksPayload : undefined,
           criteria_version: Number(targetRun?.policy_snapshot?.criteria_version || 1),
           expected_run_version: targetRun?.version,
         }),
@@ -442,11 +523,25 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
               alignItems: "center",
             }}
           >
-            <input
+            <select
               value={runForm.task_id}
-              onChange={(e) => setRunForm({ ...runForm, task_id: e.target.value })}
-              placeholder="Mã Task (vd: RT-PILOT-01)"
-            />
+              onChange={(e) => {
+                const picked = deptTasks.find((t) => t.task_id === e.target.value);
+                setRunForm({
+                  ...runForm,
+                  task_id: e.target.value,
+                  task_revision: Number(picked?.task_revision || 1),
+                  employee_id: picked?.employee_code || picked?.agent_id || "",
+                });
+              }}
+            >
+              {deptTasks.length === 0 && <option value="">(Phòng chưa có đầu việc)</option>}
+              {deptTasks.map((t) => (
+                <option key={t.task_id} value={t.task_id}>
+                  {t.task_id} (rev.{t.task_revision || 1} · {t.employee_code || t.agent_id}) — {String(t.title || "").slice(0, 42)}
+                </option>
+              ))}
+            </select>
             <select
               value={runForm.department_id}
               onChange={(e) => setRunForm({ ...runForm, department_id: e.target.value })}
@@ -719,8 +814,14 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                 }}
               >
                 <div style={{ fontWeight: 700 }}>
-                  Bằng chứng Artifact & Tiêu chí Nghiệm thu (criteria v{runDetail.run.policy_snapshot?.criteria_version || 1})
+                  Bằng chứng Artifact &amp; Tiêu chí Nghiệm thu (rev.{runDetail.run.task_revision || 1} · criteria v{runDetail.run.policy_snapshot?.criteria_version || 1})
                 </div>
+                {Array.isArray(runDetail.run.policy_snapshot?.required_artifact_roles) &&
+                  runDetail.run.policy_snapshot.required_artifact_roles.length > 0 && (
+                    <div className="muted" style={{ fontSize: "0.74rem" }}>
+                      Vai trò artifact bắt buộc: <code>{runDetail.run.policy_snapshot.required_artifact_roles.join(", ")}</code>
+                    </div>
+                  )}
                 {(runDetail.artifacts || []).length === 0 ? (
                   <div className="muted">Chưa có artifact hợp lệ nào được xuất ra BUSINESS DATA/OUT cho run này.</div>
                 ) : (
@@ -728,6 +829,9 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                     {(runDetail.artifacts || []).map((art: any) => (
                       <div key={art.id} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                         <span>
+                          <span className="pill" style={{ fontSize: "0.66rem", padding: "1px 5px", marginRight: 6 }}>
+                            {art.artifact_role || "primary_report"}
+                          </span>
                           <code>{art.output_relative_path}</code> ({art.byte_size} bytes)
                         </span>
                         <span className="muted">
@@ -740,18 +844,56 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
 
                 {Array.isArray(runDetail.run.policy_snapshot?.required_checks) &&
                   runDetail.run.policy_snapshot.required_checks.length > 0 && (
-                    <div style={{ display: "grid", gap: 4 }}>
-                      <div style={{ fontWeight: 600 }}>Tiêu chí bắt buộc đã khóa:</div>
-                      {runDetail.run.policy_snapshot.required_checks.map((chk: string) => (
-                        <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(checkedCriteria[chk])}
-                            onChange={(e) => setCheckedCriteria((prev) => ({ ...prev, [chk]: e.target.checked }))}
-                          />
-                          <span>{chk}</span>
-                        </label>
-                      ))}
+                    <div style={{ display: "grid", gap: 6 }}>
+                      <div style={{ fontWeight: 600 }}>Tiêu chí bắt buộc đã khóa (Biên nhận máy độc lập vs Duyệt tay):</div>
+                      {runDetail.run.policy_snapshot.required_checks.map((chk: string) => {
+                        if (isManualCheck(chk)) {
+                          return (
+                            <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(checkedCriteria[chk])}
+                                onChange={(e) => setCheckedCriteria((prev) => ({ ...prev, [chk]: e.target.checked }))}
+                              />
+                              <span>
+                                <b>[Duyệt tay]</b> {chk}
+                              </span>
+                            </label>
+                          );
+                        }
+                        const matchedReceipt = (runDetail.check_receipts || []).find(
+                          (r: any) =>
+                            r.check_kind === "MACHINE" &&
+                            r.check_name === chk &&
+                            r.passed === true &&
+                            r.exit_code === 0 &&
+                            Number(r.task_revision) === Number(runDetail.run.task_revision || 1)
+                        );
+                        return (
+                          <div
+                            key={chk}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 8,
+                              padding: "4px 8px",
+                              borderRadius: 6,
+                              background: matchedReceipt ? "#ecfdf5" : "#fef2f2",
+                              border: `1px solid ${matchedReceipt ? "#a7f3d0" : "#fecaca"}`,
+                            }}
+                          >
+                            <span>
+                              <b>[Biên nhận máy]</b> <code>{chk}</code>
+                            </span>
+                            <span className="muted" style={{ fontSize: "0.72rem" }}>
+                              {matchedReceipt
+                                ? `PASS (${matchedReceipt.id} · exit=0 · sha:${String(matchedReceipt.artifact_sha256 || "").slice(0, 8)})`
+                                : "CHƯA CÓ BIÊN NHẬN MÁY (không thể tick tay)"}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

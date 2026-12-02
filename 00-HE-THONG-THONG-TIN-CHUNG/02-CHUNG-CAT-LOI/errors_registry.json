@@ -234,6 +234,54 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-02 13:45:14"
+    },
+    {
+      "id": "ERR-021",
+      "title": "Coordinator nhận đánh thức của Portal nhưng hàng đợi Paseo không có consumer mặc định",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Paseo nhận 202 nhưng QUEUED; health HTTP 200 khi chưa có DB. Nhiều điều kiện còn thiếu theo bảng F01-F11. Snapshot build lần đầu thiếu package do git archive từ sai thư mục gốc và webpack không resolve dependency junction khác ổ; đã sửa môi trường, build đạt. Dọn thư mục tạm sau khi tháo junction bị công cụ chặn blocked by policy; còn đường dẫn trong báo cáo.",
+      "root_cause": "API coi đánh thức worker thành công là đã có nơi dispatch, trong khi worker chỉ lấy run native. Test đánh giá adapter và store riêng chưa chứng minh lệnh nhận qua HTTP của từng backend được thực thi.",
+      "guardrail": "Chỉ nhận việc cho backend có consumer sẵn sàng hoặc trả trạng thái thiếu năng lực ngay. Test receipt HTTP tới dispatch cho từng backend khi worker online, sau restart, xác nhận đúng một lần qua trace và kiểm readiness riêng cho DB/worker.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 14:38:03"
+    },
+    {
+      "id": "ERR-022",
+      "title": "Post-IO Worker Bare UPDATE & Orphaned Unserved Backend Queue",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "Worker ghi UPDATE SQLite theo id sau await mang khong kiem tra lai lease/version co the ghi de run da bi cancel/takeover; route submit tra 202 QUEUED cho backend khong co consumer tao run mo coi.",
+      "guardrail": "Bat buoc dung guardedUpdateRun (BEGIN IMMEDIATE CAS) sau moi await I/O va fail-fast 422 UNSUPPORTED_CAPABILITY truoc khi accept khi backend khong nam trong supported_backends.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 15:11:11"
+    },
+    {
+      "id": "ERR-023",
+      "title": "SSE kết thúc phát lại ở 10.000 sự kiện dù lịch sử run còn dữ liệu",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Paseo chỉ bật cờ thiếu URL nhận 202 và còn QUEUED sau bốn tick. SSE mở từ đầu khi run đã kết thúc đóng ở sự kiện 10.000 dù DB có 10.224. Client nối lại từ 10.000 nhận đủ 224 còn lại.",
+      "root_cause": "Nhánh catch-up ban đầu giới hạn 40 trang × 250 sự kiện rồi đóng dựa vào trạng thái terminal mà chưa đối chiếu cursor với seq cuối đã lưu.",
+      "guardrail": "Khi terminal chỉ đóng sau khi phát tới seq cuối hoặc gửi chỉ dẫn phân trang cho client. Test HTTP cả stream đang mở và reconnect sau khi run kết thúc với trên 10.000 sự kiện.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 15:49:57"
+    },
+    {
+      "id": "ERR-024",
+      "title": "Tu test qua de dai va thuc thi lenh kiem thu tu workspace untrusted trong Web Portal",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Vong 1-2 Red-Team QA phat hien 29 lo hong (gom RCE qua mode:execute chay package.json/tsc cua workspace trong Web Portal, /ready bo qua worker stale/backend down, thieu RUNTIME_ATTESTATION.key trong SQLite backup, va hoi sinh CANCEL_REQUESTED->RUNNING).",
+      "root_cause": "Thieu cong kiem toan doi khang doc lap truoc khi ban giao va de HTTP handler chay package.json/tsc cua workspace voi full process.env cua server.",
+      "guardrail": "Bat buoc 3 vong kiem toan doi khang doc lap (read-only red-team-auditor VERDICT: PASS) truoc khi ban giao; chi cho phep kiem tra artifact thuan in-process trong Web Portal, moi kiem tra ma nguon chay ngoai va chung thuc HMAC qua scope runtime:worker_attest.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 18:02:43"
     }
   ]
 }

@@ -670,7 +670,11 @@ export async function executeViaSelectedCli(req: CliExecRequest): Promise<CliExe
   if (req.effort && ["low", "medium", "high"].includes(String(req.effort).toLowerCase())) {
     claudeArgs.push("--effort", String(req.effort).toLowerCase());
   }
-  if (req.permission_mode === "full-access") claudeArgs.push("--dangerously-skip-permissions");
+  if (req.permission_mode === "full-access") {
+    claudeArgs.push("--dangerously-skip-permissions");
+  } else if (req.permission_mode === "read-only") {
+    claudeArgs.push("--permission-mode", "plan");
+  }
   const isCmd = /\.cmd$/i.test(bin.path);
   const spawnCmd = isCmd ? "cmd.exe" : bin.path;
   const spawnArgs = isCmd ? ["/c", bin.path, ...claudeArgs] : claudeArgs;

@@ -49,6 +49,7 @@ export type RuntimeScope =
   | "runtime:cancel"
   | "runtime:permission"
   | "runtime:accept"
+  | "runtime:worker_attest"
   | "triggers:manage";
 
 export type RuntimeErrorCode =
@@ -177,6 +178,7 @@ export interface RuntimeArtifactRecord {
   id: string;
   run_id: string;
   output_relative_path: string;
+  artifact_role?: string;
   media_type: string;
   byte_size: number;
   sha256: string;
@@ -191,12 +193,36 @@ export interface RuntimeArtifactRecord {
   created_at: string;
 }
 
+export interface RuntimeCheckReceiptRecord {
+  id: string;
+  run_id: string;
+  task_id: string;
+  task_revision: number;
+  check_name: string;
+  check_kind: "MACHINE" | "MANUAL";
+  passed: boolean;
+  command: string;
+  exit_code: number | null;
+  artifact_sha256: string;
+  reviewer_actor: string;
+  output_digest: string;
+  detail: string;
+  recorded_at: string;
+}
+
 export interface RuntimeAcceptanceRecord {
   id: string;
   run_id: string;
   criteria_version: number;
   artifact_hashes: string[];
-  checks: Array<{ name: string; passed: boolean; detail?: string }>;
+  checks: Array<{
+    name: string;
+    passed: boolean;
+    detail?: string;
+    check_kind?: "MACHINE" | "MANUAL";
+    receipt_id?: string;
+    reviewer_actor?: string;
+  }>;
   decision: "PASSED" | "FAILED" | "SUPERSEDED";
   reason: string;
   successor_run_id: string | null;

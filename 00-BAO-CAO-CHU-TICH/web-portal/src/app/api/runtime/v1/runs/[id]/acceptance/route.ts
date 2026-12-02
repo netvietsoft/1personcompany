@@ -28,6 +28,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
         id,
         {
           output_relative_path: String(body.output_relative_path || ""),
+          artifact_role: body.artifact_role ? String(body.artifact_role) : undefined,
           content: body.content !== undefined ? String(body.content) : undefined,
           source_file_path: body.source_file_path ? String(body.source_file_path) : undefined,
         },

@@ -20,6 +20,7 @@ import {
   type RuntimeAcceptanceRecord,
   type RuntimeArtifactRecord,
   type RuntimeBackendKind,
+  type RuntimeCheckReceiptRecord,
   type RuntimeCommandRecord,
   type RuntimeEventRecord,
   type RuntimeHostRecord,
@@ -417,6 +418,43 @@ export class RuntimeStore {
       this.db
         .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
         .run("003", "003_runtime_workspace_department.sql", checksum003, utcNowIso());
+    }
+    // Incremental migration 004 (v2.3 P2/P5): artifact_role + runtime_check_receipts + runtime_worker_heartbeats
+    const artCols = this.db.prepare("PRAGMA table_info(runtime_artifacts)").all();
+    const hasArtRole = artCols.some((c: any) => String(c.name) === "artifact_role");
+    if (!hasArtRole) {
+      this.db.exec("ALTER TABLE runtime_artifacts ADD COLUMN artifact_role TEXT NOT NULL DEFAULT 'primary_report';");
+    }
+    const migration004Sql = `
+      CREATE TABLE IF NOT EXISTS runtime_check_receipts (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        task_revision INTEGER NOT NULL DEFAULT 1,
+        check_name TEXT NOT NULL,
+        check_kind TEXT NOT NULL DEFAULT 'MACHINE',
+        passed INTEGER NOT NULL DEFAULT 0,
+        command TEXT NOT NULL DEFAULT '',
+        exit_code INTEGER,
+        artifact_sha256 TEXT NOT NULL DEFAULT '',
+        reviewer_actor TEXT NOT NULL DEFAULT '',
+        output_digest TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_check_receipts_run ON runtime_check_receipts (run_id, check_name);
+      CREATE TABLE IF NOT EXISTS runtime_worker_heartbeats (
+        owner_id TEXT PRIMARY KEY,
+        updated_at TEXT NOT NULL
+      );
+    `;
+    this.db.exec(migration004Sql);
+    const row004 = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("004");
+    if (!row004) {
+      const checksum004 = crypto.createHash("sha256").update(migration004Sql).digest("hex");
+      this.db
+        .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
+        .run("004", "004_runtime_check_receipts_and_roles.sql", checksum004, utcNowIso());
     }
   }
 
@@ -858,8 +896,9 @@ export class RuntimeStore {
         };
       }
 
-      // Invariant 1: One active claim per task!
+      // Invariant 1 & NEW-HIGH-03: Reap expired crashed external claims (e.g. legacy-runner) before checking!
       if (!input.skip_claim) {
+        this.reapExpiredExternalClaims(input.task_id);
         const existingClaim = this.getTaskClaim(input.task_id);
         if (existingClaim) {
           throw new RuntimeApiError(
@@ -965,6 +1004,69 @@ export class RuntimeStore {
       lease_until: r.lease_until,
       fencing_token: Number(r.fencing_token),
     };
+  }
+
+  /**
+   * NEW-HIGH-03: Evicts expired external claims (e.g. crashed `legacy-runner` / `LEGACY-*` claims with no row in `runtime_runs`)
+   * so a server crash can NEVER permanently deadlock a task!
+   */
+  reapExpiredExternalClaims(taskId?: string): number {
+    const now = utcNowIso();
+    const info = taskId
+      ? this.db
+          .prepare(
+            `DELETE FROM runtime_claims
+             WHERE task_id = ?
+               AND lease_until <= ?
+               AND (owner_id = 'legacy-runner' OR run_id LIKE 'LEGACY-%')
+               AND NOT EXISTS (SELECT 1 FROM runtime_runs r WHERE r.id = runtime_claims.run_id)`
+          )
+          .run(taskId, now)
+      : this.db
+          .prepare(
+            `DELETE FROM runtime_claims
+             WHERE lease_until <= ?
+               AND (owner_id = 'legacy-runner' OR run_id LIKE 'LEGACY-%')
+               AND NOT EXISTS (SELECT 1 FROM runtime_runs r WHERE r.id = runtime_claims.run_id)`
+          )
+          .run(now);
+    return Number(info?.changes || 0);
+  }
+
+  /**
+   * CRIT-04 & NEW-HIGH-03: Atomic cross-engine task claim for explicit legacy runner invocations.
+   * Ensures legacy runner and Runtime Coordinator v2 share ONE mutual-exclusion lock in SQLite,
+   * while automatically reaping expired external claims on retry!
+   */
+  acquireExternalTaskClaim(
+    taskId: string,
+    externalRunId: string,
+    ownerId = "legacy-runner",
+    leaseMs = 600_000
+  ): { ok: true; fencing_token: number } | { ok: false; existing_run_id: string; existing_owner: string } {
+    return this.withTransaction(() => {
+      this.reapExpiredExternalClaims(taskId);
+      const existing = this.getTaskClaim(taskId);
+      if (existing) {
+        return { ok: false as const, existing_run_id: existing.run_id, existing_owner: existing.owner_id };
+      }
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + Math.max(50, leaseMs)).toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO runtime_claims (task_id, run_id, owner_id, lease_until, fencing_token, updated_at)
+           VALUES (?, ?, ?, ?, 1, ?)`
+        )
+        .run(taskId, externalRunId, ownerId, leaseUntil, now);
+      return { ok: true as const, fencing_token: 1 };
+    });
+  }
+
+  releaseExternalTaskClaim(taskId: string, externalRunId: string): boolean {
+    const info = this.db
+      .prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?")
+      .run(taskId, externalRunId);
+    return Number(info?.changes || 0) > 0;
   }
 
   /**
@@ -1399,6 +1501,10 @@ export class RuntimeStore {
         const curRun = this.getRun(params.run_id);
         if (curRun && curRun.acceptance_state === "PASSED") {
           acceptanceInvalidated = true;
+          const prevAccRow = this.db
+            .prepare("SELECT id FROM runtime_acceptance WHERE run_id = ? AND decision = 'PASSED' ORDER BY created_at DESC LIMIT 1")
+            .get(params.run_id);
+          const invalidatedAcceptanceId = prevAccRow ? String(prevAccRow.id) : "";
           this.db
             .prepare("UPDATE runtime_runs SET acceptance_state = 'PENDING', version = version + 1, updated_at = ? WHERE id = ?")
             .run(now, params.run_id);
@@ -1410,10 +1516,11 @@ export class RuntimeStore {
             {
               previous_epoch: prev.source_epoch,
               new_epoch: params.source_epoch,
+              invalidated_acceptance_id: invalidatedAcceptanceId,
               reason: "Timeline epoch đã bị thay thế — nghiệm thu cũ hết hiệu lực, cần xuất & nghiệm thu lại.",
             }
           );
-          // Priority 5 (F-10): Enqueue compensating outbox projection so YEU-CAU/agent_tasks.json reverts from COMPLETED!
+          // Priority 4/5 (F-10): Enqueue compensating outbox projection carrying exact run_id + attempt_no + invalidated_acceptance_id!
           this.enqueueOutboxInternal({
             aggregate_id: curRun.task_id,
             aggregate_version: curRun.version + 1,
@@ -1424,15 +1531,19 @@ export class RuntimeStore {
               attempt_no: curRun.attempt_no,
               department_id: curRun.department_id,
               run_id: curRun.id,
+              invalidated_acceptance_id: invalidatedAcceptanceId,
               decision: "INVALIDATED_BY_EPOCH",
               previous_epoch: Number(prev.source_epoch || 1),
               new_epoch: params.source_epoch,
               actor: params.observer_owner,
             },
           });
-          // Re-acquire task claim so no competing run starts while re-acceptance is pending!
+          // Only re-acquire task claim if NO newer attempt exists for this task (protects newer runs!)
+          const newerAttempt = this.db
+            .prepare("SELECT id FROM runtime_runs WHERE task_id = ? AND attempt_no > ? LIMIT 1")
+            .get(curRun.task_id, curRun.attempt_no);
           const existingClaim = this.getTaskClaim(curRun.task_id);
-          if (!existingClaim) {
+          if (!existingClaim && !newerAttempt) {
             const nextLease = new Date(Date.now() + 30_000).toISOString();
             this.db
               .prepare(
@@ -1573,15 +1684,17 @@ export class RuntimeStore {
   recordArtifact(input: Omit<RuntimeArtifactRecord, "id" | "created_at">): RuntimeArtifactRecord {
     const id = genId("ART");
     const now = utcNowIso();
+    const role = (input.artifact_role || "primary_report").trim() || "primary_report";
     this.db
       .prepare(
-        `INSERT INTO runtime_artifacts (id, run_id, output_relative_path, media_type, byte_size, sha256, validation_result, exporter_version, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO runtime_artifacts (id, run_id, output_relative_path, artifact_role, media_type, byte_size, sha256, validation_result, exporter_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
         input.run_id,
         input.output_relative_path,
+        role,
         input.media_type,
         input.byte_size,
         input.sha256,
@@ -1591,11 +1704,12 @@ export class RuntimeStore {
       );
     this.appendEvent(input.run_id, "ARTIFACT_EXPORTED", {
       artifact_id: id,
+      artifact_role: role,
       path: input.output_relative_path,
       sha256: input.sha256,
       valid: input.validation_result.valid,
     });
-    return { id, ...input, created_at: now };
+    return { id, ...input, artifact_role: role, created_at: now };
   }
 
   listArtifactsForRun(runId: string): RuntimeArtifactRecord[] {
@@ -1604,6 +1718,7 @@ export class RuntimeStore {
       id: r.id,
       run_id: r.run_id,
       output_relative_path: r.output_relative_path,
+      artifact_role: r.artifact_role || "primary_report",
       media_type: r.media_type,
       byte_size: Number(r.byte_size),
       sha256: r.sha256,
@@ -1622,6 +1737,7 @@ export class RuntimeStore {
       id: r.id,
       run_id: r.run_id,
       output_relative_path: r.output_relative_path,
+      artifact_role: r.artifact_role || "primary_report",
       media_type: r.media_type,
       byte_size: Number(r.byte_size),
       sha256: r.sha256,
@@ -1629,6 +1745,123 @@ export class RuntimeStore {
       exporter_version: r.exporter_version,
       created_at: r.created_at,
     };
+  }
+
+  /* -------- CHECK RECEIPTS (v2.3 Priority 2: Machine vs Manual Receipts) -------- */
+  recordCheckReceipt(input: Omit<RuntimeCheckReceiptRecord, "id" | "recorded_at">): RuntimeCheckReceiptRecord {
+    const id = genId("CHK");
+    const now = utcNowIso();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_check_receipts (
+           id, run_id, task_id, task_revision, check_name, check_kind, passed, command, exit_code,
+           artifact_sha256, reviewer_actor, output_digest, detail, recorded_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.run_id,
+        input.task_id,
+        input.task_revision,
+        input.check_name,
+        input.check_kind,
+        input.passed ? 1 : 0,
+        input.command || "",
+        input.exit_code ?? null,
+        input.artifact_sha256 || "",
+        input.reviewer_actor || "",
+        input.output_digest || "",
+        input.detail || "",
+        now
+      );
+    this.appendEvent(input.run_id, "CHECK_RECEIPT_RECORDED", {
+      receipt_id: id,
+      check_name: input.check_name,
+      check_kind: input.check_kind,
+      passed: input.passed,
+      task_revision: input.task_revision,
+      artifact_sha256: input.artifact_sha256 || "",
+      reviewer_actor: input.reviewer_actor || "",
+    });
+    return { id, ...input, recorded_at: now };
+  }
+
+  listCheckReceiptsForRun(runId: string): RuntimeCheckReceiptRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_check_receipts WHERE run_id = ? ORDER BY recorded_at ASC, rowid ASC")
+      .all(runId);
+    return rows.map((r) => ({
+      id: r.id,
+      run_id: r.run_id,
+      task_id: r.task_id,
+      task_revision: Number(r.task_revision || 1),
+      check_name: r.check_name,
+      check_kind: (r.check_kind === "MANUAL" ? "MANUAL" : "MACHINE") as "MACHINE" | "MANUAL",
+      passed: Boolean(r.passed),
+      command: r.command || "",
+      exit_code: r.exit_code !== null && r.exit_code !== undefined ? Number(r.exit_code) : null,
+      artifact_sha256: r.artifact_sha256 || "",
+      reviewer_actor: r.reviewer_actor || "",
+      output_digest: r.output_digest || "",
+      detail: r.detail || "",
+      recorded_at: r.recorded_at,
+    }));
+  }
+
+  listCommandsForRun(runId: string): RuntimeCommandRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM runtime_commands WHERE run_id = ? ORDER BY created_at DESC")
+      .all(runId);
+    return rows.map((r) => ({
+      id: r.id,
+      company_id: r.company_id,
+      actor_id: r.actor_id,
+      operation: r.operation,
+      idempotency_key: r.idempotency_key,
+      request_hash: r.request_hash,
+      payload_json: parseJsonCol(r.payload_json, {}),
+      run_id: r.run_id ?? null,
+      target_session_id: r.target_session_id ?? null,
+      target_turn_id: r.target_turn_id ?? null,
+      successor_run_id: r.successor_run_id ?? null,
+      dispatch_state: r.dispatch_state,
+      backend_receipt: parseJsonCol(r.backend_receipt, null),
+      result_json: parseJsonCol(r.result_json, null),
+      error_code: r.error_code || "",
+      error_message: r.error_message || "",
+      version: Number(r.version),
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    }));
+  }
+
+  listPendingCancelCommandsForRun(runId: string): RuntimeCommandRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM runtime_commands WHERE run_id = ? AND operation = 'CANCEL_RUN' AND dispatch_state IN ('ACCEPTED','DISPATCHING','UNKNOWN') ORDER BY created_at DESC"
+      )
+      .all(runId);
+    return rows.map((r) => ({
+      id: r.id,
+      company_id: r.company_id,
+      actor_id: r.actor_id,
+      operation: r.operation,
+      idempotency_key: r.idempotency_key,
+      request_hash: r.request_hash,
+      payload_json: parseJsonCol(r.payload_json, {}),
+      run_id: r.run_id ?? null,
+      target_session_id: r.target_session_id ?? null,
+      target_turn_id: r.target_turn_id ?? null,
+      successor_run_id: r.successor_run_id ?? null,
+      dispatch_state: r.dispatch_state,
+      backend_receipt: parseJsonCol(r.backend_receipt, null),
+      result_json: parseJsonCol(r.result_json, null),
+      error_code: r.error_code || "",
+      error_message: r.error_message || "",
+      version: Number(r.version),
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    }));
   }
 
   recordAcceptance(input: Omit<RuntimeAcceptanceRecord, "id" | "created_at"> & { expected_run_version?: number }): {

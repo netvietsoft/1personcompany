@@ -9,8 +9,11 @@
  */
 
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { RuntimeApiError, type TriggerRuleRecord } from "./contracts";
 import type { RuntimeCoordinator } from "./coordinator";
+import { withFileLock } from "./event-projector";
 import {
   getEmergencyStopLatch,
   redactSensitiveData,
@@ -360,11 +363,68 @@ export async function ingestSignedWebhookEvent(
     }
 
     const taskId = `TRG-${rule.task_template_id}-${rec.event_id}`;
+    const targetDeptId = input.department_id_override || rule.allowed_scope;
+    // Register real business task in department's YEU-CAU/agent_tasks.json BEFORE submitRun so ownership/revision/projection are 100% real!
+    try {
+      const cfgPath = path.join(
+        store.root,
+        "00-HE-THONG-THONG-TIN-CHUNG",
+        "01-DINH-HUONG-TAM-NHIN",
+        "company.config.json"
+      );
+      if (fs.existsSync(cfgPath)) {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+        const dept = (cfg?.departments_registry || []).find((d: any) => d.id === targetDeptId || d.code === targetDeptId);
+        if (dept?.path) {
+          const tasksFile = path.join(store.root, dept.path, "YEU-CAU", "agent_tasks.json");
+          fs.mkdirSync(path.dirname(tasksFile), { recursive: true });
+          withFileLock(tasksFile, () => {
+            const existing = fs.existsSync(tasksFile)
+              ? JSON.parse(fs.readFileSync(tasksFile, "utf-8"))
+              : { schema_version: "1.2.0", department_id: dept.id, tasks: [] };
+            if (!Array.isArray(existing.tasks)) existing.tasks = [];
+            if (!existing.tasks.some((t: any) => t.task_id === taskId)) {
+              existing.tasks.unshift({
+                task_id: taskId,
+                ceo_assignment_id: null,
+                department_id: dept.id,
+                department_name: dept.name || dept.id,
+                agent_id: input.employee_id_override || "",
+                employee_code: input.employee_id_override || "",
+                agent_display_name: input.employee_id_override || "Webhook Trigger Agent",
+                title: `[Webhook ${input.connector_id}/${eventType}] ${rule.name}`,
+                description: `Triggered by ${externalEventId} (rule ${rule.rule_id})`,
+                task_type: "ONE_TIME",
+                schedule_label: "Webhook Trigger",
+                priority: "HIGH",
+                progress_pct: 0,
+                deadline: new Date(Date.now() + 86400_000).toISOString().slice(0, 10),
+                status: "IN_PROGRESS",
+                execution_stage: "QUEUED",
+                execution_engine: "managed_v2",
+                task_revision: 1,
+                criteria_version: 1,
+                required_checks: ["manual_review"],
+                required_artifact_roles: ["primary_report"],
+                issue_reason: "",
+                reported_to_director: false,
+                director_action_note: "",
+                escalated_level: "NONE",
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              });
+              fs.writeFileSync(tasksFile, JSON.stringify(existing, null, 2), "utf-8");
+            }
+          });
+        }
+      }
+    } catch {}
+
     const created = coordinator.submitRun(systemPrincipal, {
       task_id: taskId,
       task_revision: 1,
       runtime: input.runtime_override || "native",
-      department_id: input.department_id_override || rule.allowed_scope,
+      department_id: targetDeptId,
       employee_id: input.employee_id_override,
       origin_run_id: null,
       prompt: `[Webhook ${input.connector_id}/${eventType}] Rule: ${rule.name}\nEvent ID: ${externalEventId}\nPayload:\n${JSON.stringify(sanitized, null, 2)}`,

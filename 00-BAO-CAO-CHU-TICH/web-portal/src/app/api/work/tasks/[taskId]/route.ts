@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin, getSystemControlState } from "@/lib/corp-service";
+import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { deleteAgentTask, updateAgentTaskAction } from "@/lib/work-service";
 
 export const dynamic = "force-dynamic";
@@ -32,9 +33,15 @@ export async function PATCH(req: Request, context: { params: Promise<{ taskId: s
       output_artifact_path: body.output_artifact_path,
       output_summary: body.output_summary,
       executed_model: body.executed_model,
+      required_checks: Array.isArray(body.required_checks) ? body.required_checks : undefined,
+      required_artifact_roles: Array.isArray(body.required_artifact_roles) ? body.required_artifact_roles : undefined,
+      criteria_version: body.criteria_version !== undefined ? Number(body.criteria_version) : undefined,
     });
     return NextResponse.json({ ok: true, ...res });
   } catch (err) {
+    if (err instanceof RuntimeApiError) {
+      return NextResponse.json({ ok: false, code: err.code, error: err.message }, { status: err.httpStatus });
+    }
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }
 }

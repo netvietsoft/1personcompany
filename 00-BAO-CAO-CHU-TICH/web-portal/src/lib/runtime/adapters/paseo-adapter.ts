@@ -313,14 +313,22 @@ export class PaseoRuntimeAdapter implements AgentRuntimeAdapter {
 
   async probeHostHealth() {
     const ver = await this.getVersion();
+    const paseoUrl = (process.env.NEXTAI_PASEO_URL || "").trim();
+    let paseoUrlValid = false;
+    try {
+      if (paseoUrl) {
+        const u = new URL(paseoUrl);
+        paseoUrlValid = u.protocol === "http:" || u.protocol === "https:";
+      }
+    } catch {}
+    const explicitBackends = String(process.env.NEXTAI_COORDINATOR_BACKENDS || "")
+      .toLowerCase()
+      .split(",")
+      .map((s) => s.trim());
+    // Priority 3: Paseo consumer is ONLY enabled when BOTH enabled flag/list AND valid NEXTAI_PASEO_URL are configured!
     const consumerEnabled =
-      process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" ||
-      Boolean((process.env.NEXTAI_PASEO_URL || "").trim()) ||
-      String(process.env.NEXTAI_COORDINATOR_BACKENDS || "")
-        .toLowerCase()
-        .split(",")
-        .map((s) => s.trim())
-        .includes("paseo");
+      paseoUrlValid &&
+      (process.env.NEXTAI_ENABLE_PASEO_WORKER === "1" || explicitBackends.includes("paseo"));
     return {
       host_id: "local-paseo",
       backend: "paseo" as const,

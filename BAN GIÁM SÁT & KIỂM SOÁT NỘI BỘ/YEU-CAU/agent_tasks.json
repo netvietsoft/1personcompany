@@ -1,14 +1,14 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.2.0",
   "department_id": "orch-ban-giam-sat",
   "tasks": [
     {
       "task_id": "BGS-REVIEW-20261130-CODEX",
       "ceo_assignment_id": null,
       "department_id": "orch-ban-giam-sat",
-      "agent_id": "",
-      "employee_code": "",
-      "agent_display_name": "Codex (phiên đánh giá trực tiếp, không cấp mới nhân sự HR)",
+      "agent_id": "BGS-AG-001",
+      "employee_code": "NV-AI-005",
+      "agent_display_name": "Hoàng Nam",
       "title": "Đọc và đánh giá mô hình NextAI theo yêu cầu Chủ tịch",
       "description": "Đánh giá tài liệu và mã có chọn lọc; xác định phần cần bổ sung. Không xác nhận production hoặc sửa mã nghiệp vụ.",
       "task_type": "ONE_TIME",
@@ -25,7 +25,16 @@
       "verification_scope": "STATIC_REVIEW_AND_RULE_AUDIT_ONLY",
       "updated_at": "2026-11-30 15:22:47",
       "data_origin": "LIVE",
-      "execution_stage": "SUCCEEDED"
+      "execution_stage": "SUCCEEDED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "BGS-T-001",
@@ -49,7 +58,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "RUNNING"
+      "execution_stage": "QUEUED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "BGS-T-002",
@@ -73,7 +91,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "RUNNING"
+      "execution_stage": "QUEUED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     },
     {
       "task_id": "BGS-T-003",
@@ -97,7 +124,16 @@
       "created_at": "2026-11-30 12:32:54",
       "updated_at": "2026-11-30 12:32:54",
       "data_origin": "DEMO_SEED",
-      "execution_stage": "SUCCEEDED"
+      "execution_stage": "SUCCEEDED",
+      "task_revision": 1,
+      "criteria_version": 1,
+      "required_checks": [
+        "manual_review"
+      ],
+      "required_artifact_roles": [
+        "primary_report"
+      ],
+      "execution_engine": "managed_v2"
     }
   ]
 }

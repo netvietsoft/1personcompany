@@ -106,3 +106,33 @@ npm run runtime:restore -- backups/runtime_v2_2026-12-02 --root "<DUONG_DAN_THU_
 > **Ghi chú trung thực về phạm vi chưa bao phủ (`ERR-003`):**
 > - Các bài kiểm thử tự động trong `tests/runtime-v2.test.ts` chạy thật SQLite WAL, Git worktree, NTFS junction, HTTP route handler Next.js, tiến trình `runtime-coordinator.mjs` độc lập và HTTP daemon giả lập độ trễ mạng; **chưa bao gồm** bài chạy canary trực tiếp gọi API nhà cung cấp AI trả phí bên ngoài (`Anthropic`/`OpenAI`/`Google`).
 > - PoC Orca (`U-06`) và Mobile/Voice Đợt D (`RT-11`/`RT-12`) giữ nguyên trạng thái ngoài phạm vi gói v2.2 theo kế hoạch đã phê duyệt.
+
+
+---
+
+## 7. Cập nhật Nâng cấp v2.3 & Cổng Kiểm Toán Đối Kháng Độc Lập (`02/12/2026`)
+
+### 7.1. Đường chạy Mặc định Thống nhất (`MANAGED_V2`)
+- Biến môi trường `NEXTAI_WORK_USE_RUNTIME_V2=1` được cấu hình tường minh trong `.env.example` và `.env.local` (cả `1COMPANY` và `MINHCHAU`).
+- Mọi cổng giao việc (`/api/work/run`, `/api/work/ceo`, `/api/work/department/[id]`, `ceo-chat-service.ts`, `WorkDelegationPanel.tsx`) dùng chung bộ điều phối `dispatchManagedBusinessTask()` với khóa độc quyền `runtime_claims` dùng chung giữa Runtime v2 và legacy runner (tự động thu hồi claim `LEGACY-*` hết hạn nếu tiến trình cũ crash).
+- Chặn tuyệt đối thao tác `PATCH /api/work/tasks/[taskId]` đánh dấu `COMPLETED`/`DIRECTOR_RESOLVED` trực tiếp trên đầu việc `managed_v2` (HTTP `409 POLICY_BLOCKED` — bắt buộc qua cổng nghiệm thu `/api/runtime/v1/runs/{id}/acceptance`).
+
+### 7.2. Kiểm Soát Nghiệm Thu, Chứng Thực HMAC & An Toàn Thực Thi
+- **Chứng thực Kiểm tra Máy (`runtime:worker_attest`):** Mọi biên nhận `MACHINE` (`typecheck_pass`, `unit_tests_pass`, ...) bắt buộc có scope riêng `runtime:worker_attest`, actor độc lập (`actor_id !== run.employee_id`), chỉ định tường minh `artifact_sha256` và được ký HMAC-SHA256 bằng khóa riêng `00-BAO-CAO-CHU-TICH/RUNTIME_ATTESTATION.key`.
+- **Không chạy mã nguồn untrusted trong tiến trình Web Portal:** Chế độ `mode: "execute"` trên `/api/runtime/v1/runs/[id]/checks` chỉ cho phép 4 kiểm tra artifact thuần đọc in-process (`artifact_schema_valid`, `artifact_non_empty`, `artifact_integrity`, `file_naming_compliance`).
+- **Quy tắc mới nhất thắng (Latest-Wins):** Biên nhận `FAIL` mới hơn luôn vô hiệu hóa biên nhận `PASS` cũ hơn trên cùng `check_name`.
+- **Allowlist nghiêm ngặt trên `BUSINESS DATA/OUT/`:** Chặn tuyệt đối thư mục/tệp tiền tố `_`/`.` (kể cả `_workspaces`), chặn thư mục ngoài sở hữu phòng ban, yêu cầu quy ước `_PHONG-<MÃ>_<DD_MM_YYYY>.<ext>` cho tệp đặt tại gốc `OUT/`, và yêu cầu artifact độc lập cho từng vai trò trong `required_artifact_roles`.
+- **Siết chặt `read-only` (Fail-Closed):** Codex không bỏ `--sandbox read-only` khi resume, Claude nhận `--permission-mode plan`, kiểm tra `git status` trên `GIT_WORKTREE` và `SHARED_READONLY` (kể cả thư mục con) fail-closed khi có lỗi git.
+
+### 7.3. Sẵn sàng (`/ready`), SSE >10k sự kiện & Khôi phục Thảm họa (DR)
+- **Readiness trung thực (`GET /ready`):** Mặc định yêu cầu cả **SQLite ghi được thật** (`probeDbWritableReal` trên bảng `runtime_worker_heartbeats`), **worker không treo/không lỗi** (`!workerStale && !lastError`), **tất cả backend cấu hình đều truy cập được** (`require_backends=1` mặc định) và **không có backend cấu hình lỗi** (`misconfigured_backends.length === 0`). Trả `HTTP 503` khi bất kỳ điều kiện nào sai.
+- **SSE không cắt cụt:** Trả toàn bộ >10.220 sự kiện nối tiếp (kèm kiểm soát backpressure `desiredSize`), hỗ trợ phân trang rõ ràng `?max_events=N` với sự kiện `page_end` (`next_after_seq`) đã nối hoàn chỉnh từ server lên giao diện `RuntimeCoordinatorV2Panel`.
+- **Quy trình bắt buộc khi chạy `runtime:restore --allow-overwrite` trên Windows:**
+  1. **DỪNG CẢ `runtime-coordinator.mjs` (`:4790`) VÀ Web Portal Next.js (`:3000`/`:9999`)** trước khi chạy `npm run runtime:restore -- <backup-dir> --allow-overwrite` (tránh handle WAL còn mở gây `EBUSY` trên Windows).
+  2. Gói sao lưu v2 tự động bảo toàn cả `RUNTIME_ATTESTATION.key` (`0o600`), xác thực allowlist manifest (chặn path traversal), dọn tệp phụ thừa, kiểm tra `PRAGMA integrity_check` + đủ 3 bộ đếm (`runs_count`, `events_count`, `artifacts_count`) trên staging trước khi swap và rollback an toàn khi có lỗi.
+
+### 7.4. Bằng chứng Kiểm chứng & Diễn tập v2.3 (`02/12/2026`)
+- **Cổng Kiểm toán Đối kháng Độc lập (`red-team-auditor`, read-only):** Vòng 1 phát hiện 20 lỗi (`FAIL`) -> Vòng 2 phát hiện 1 CRITICAL + 5 HIGH + 3 MEDIUM (`FAIL`) -> Vòng 3 tái kiểm từng dòng mã đạt **`VERDICT: PASS` (0 CRITICAL, 0 HIGH, 0 MEDIUM trên cả 5 Gate)**.
+- **Kiểm thử tự động:** `npx tsc --noEmit` (**0 lỗi**) + `npm run test:runtime` (**35/35 PASS**, gồm `RED-TEAM-01..06`).
+- **Diễn tập vận hành 1 người:** 1 đầu việc Báo cáo (`MKT-DRILL-REPORT-01`: hủy giữa chừng + khởi động lại worker + đối soát + server check + duyệt tay + ghi sổ 6 mục) và 1 đầu việc Code (`SPCN-DRILL-CODE-01`: 2 vai trò artifact + chứng thực HMAC `typecheck_pass`/`unit_tests_pass` + duyệt tay + ghi sổ 6 mục) — **100% PASS**.
+- **Diễn tập MySQL v3 (`START TRANSACTION` + strict SQL mode + kiểm tra cột temporal):** `32/32` bảng, `14,906` dòng, `20/20` bảng trống khớp tuyệt đối, chặn ghi đè không có `--clean`, `mismatches: 0`, `content_digest_match: true`.

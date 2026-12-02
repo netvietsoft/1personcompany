@@ -91,3 +91,15 @@ npm run runtime:restore -- backups/runtime_snapshot_<timestamp> --root "<TARGET_
 ## 5. Hậu quả & Ràng buộc đã chấp nhận
 - **Ưu điểm:** NextAI hoàn toàn tự chủ 100% dữ liệu CRM & doanh nghiệp trong `nextai_corp`, đã diễn tập thực tế `db:backup` (`START TRANSACTION WITH CONSISTENT SNAPSHOT`) -> `db:migrate` -> `db:restore` sang DB trống với `0` sai lệch SHA-256 (`59.7 giây` đo local), kèm công cụ `runtime:backup`/`runtime:restore` (`VACUUM INTO`) cho SQLite.
 - **Ràng buộc:** Ở kiến trúc Single-Host hiện tại, `runtime_v2.sqlite` (WAL) yêu cầu Portal và `runtime-coordinator.mjs` nằm trên cùng một máy/volume cục bộ (không đặt SQLite trên NFS/SMB). Nếu cần chạy nhiều host điều phối song song, bắt buộc thực hiện bước chuyển `RuntimeStore` sang MySQL ở Phương án B.
+
+
+---
+
+## 6. Bổ sung Kiến trúc Lưu trữ & Khôi phục v2.3 (`02/12/2026`)
+- **Bảo toàn khóa chứng thực kiểm tra máy (`RUNTIME_ATTESTATION.key`):** `runtime-backup-restore.mjs` (format `nextai-runtime-sqlite-bundle-v2`) sao lưu và khôi phục kèm khóa HMAC `00-BAO-CAO-CHU-TICH/RUNTIME_ATTESTATION.key` (`0o600`), bảo đảm 100% biên nhận `runtime_check_receipts` tiếp tục xác thực thành công sau khi phục hồi DR sang máy chủ mới.
+- **Bảo vệ ghi đè & toàn vẹn MySQL v3 (`db-backup-restore.mjs`):**
+  - Toàn bộ chuỗi `DELETE` + `REPLACE INTO` + kiểm tra đối chiếu số dòng & SHA-256 chuẩn hóa chạy trong `START TRANSACTION` / `COMMIT` (tự động `ROLLBACK` khi có bất kỳ sai lệch nào; loại bỏ hoàn toàn `SET sql_mode = ''`).
+  - Chỉ chuyển chuỗi ISO-8601 sang `Date` cho các cột kiểu `datetime`/`timestamp`/`date` (giữ nguyên chuỗi trong `varchar`/`text`/`json`).
+  - Chặn tổ hợp cờ mâu thuẫn `--clean --merge`, chặn DB đích không rỗng thiếu `--clean`/`--merge`, và chặn bảng dư có dữ liệu ngoài snapshot (trừ khi bật `--allow-extra-tables`).
+  - Kết quả diễn tập v2.3 thực địa trên MySQL 8.4.3 (`drill_mysql_v3.mjs`): **`32/32` bảng, `14,906` dòng, `20/20` bảng rỗng khớp chính xác, `mismatches: 0`, `content_digest_match: true`**.
+- **Quy tắc vận hành Windows cho SQLite DR:** Luôn dừng cả Runtime Coordinator Daemon (`:4790`) và Web Portal (`:3000`/`:9999`) trước khi chạy `npm run runtime:restore -- <backup-dir> --allow-overwrite`.
