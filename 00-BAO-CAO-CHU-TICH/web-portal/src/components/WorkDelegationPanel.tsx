@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -475,17 +475,35 @@ export default function WorkDelegationPanel({
     return buildWorkDeptPath(selectedDeptDisplayName, "tasks");
   }, [subView, activeChairmanReq, activeCeoAsg, deptSubView, selectedDeptDisplayName, activeTaskLeaf, activeAgentLeaf]);
 
+  const chReqIdemRef = useRef<{ sig: string; key: string } | null>(null);
+  const ceoAsgIdemRef = useRef<{ sig: string; key: string } | null>(null);
+  const agentTaskIdemRef = useRef<{ sig: string; key: string } | null>(null);
+  const cascadeIdemRef = useRef<{ sig: string; key: string } | null>(null);
+  const submitLockRef = useRef<boolean>(false);
+
+  const getDraftIdemKey = (ref: React.MutableRefObject<{ sig: string; key: string } | null>, prefix: string, sig: string) => {
+    if (!ref.current || ref.current.sig !== sig) {
+      ref.current = { sig, key: `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` };
+    }
+    return ref.current.key;
+  };
+
   // Handlers
   const handleCreateChairmanRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setBusy(true);
     try {
+      const payload = { kind: "chairman_request", ...chReqForm };
+      const idemKey = getDraftIdemKey(chReqIdemRef, "ui-chreq", JSON.stringify(payload));
       const res = await fetch("/api/work/ceo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "chairman_request", ...chReqForm }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify(payload),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
+      chReqIdemRef.current = null;
       onNotify(
         res.dispatch_summary ||
           `Đã chuyển yêu cầu ${res.request.request_id} tới Phòng CEO` +
@@ -499,6 +517,7 @@ export default function WorkDelegationPanel({
     } catch (err: any) {
       onNotify(err?.message || "Lỗi gửi yêu cầu", true);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -526,14 +545,19 @@ export default function WorkDelegationPanel({
   };
 
   const handleCeoCascadeToAgents = async (asg: CeoAssignment) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setBusy(true);
     try {
+      const payload = { kind: "ceo_cascade_to_agents", assignment_id: asg.assignment_id };
+      const idemKey = getDraftIdemKey(cascadeIdemRef, "ui-cascade", asg.assignment_id);
       const res = await fetch("/api/work/ceo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "ceo_cascade_to_agents", assignment_id: asg.assignment_id }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify(payload),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
+      cascadeIdemRef.current = null;
       onNotify(`CEO đã phân công & kích hoạt Agent chạy thật cho phòng ${asg.department_name} (${res.runtime_label}).`);
       await loadCeoBoard();
       await loadDeptBoard(asg.department_id);
@@ -541,6 +565,7 @@ export default function WorkDelegationPanel({
     } catch (err: any) {
       onNotify(err?.message || "Lỗi CEO gọi phân công", true);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -611,18 +636,23 @@ export default function WorkDelegationPanel({
 
   const handleCreateCeoAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setBusy(true);
     try {
+      const payload = {
+        kind: "ceo_assignment",
+        ...ceoAsgForm,
+        chairman_request_id: ceoAsgForm.chairman_request_id || null,
+      };
+      const idemKey = getDraftIdemKey(ceoAsgIdemRef, "ui-ceoasg", JSON.stringify(payload));
       const res = await fetch("/api/work/ceo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: "ceo_assignment",
-          ...ceoAsgForm,
-          chairman_request_id: ceoAsgForm.chairman_request_id || null,
-        }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify(payload),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
+      ceoAsgIdemRef.current = null;
       onNotify(`CEO đã phân công ${res.assignment.assignment_id} xuống ${res.assignment.department_name}.`);
       setShowCeoAssignModal(false);
       setCeoAsgForm({ ...ceoAsgForm, title: "", description: "" });
@@ -631,6 +661,7 @@ export default function WorkDelegationPanel({
     } catch (err: any) {
       onNotify(err?.message || "Lỗi CEO phân công", true);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -773,6 +804,8 @@ export default function WorkDelegationPanel({
           progress_pct: editingAgentTask.progress_pct,
           status: editingAgentTask.status,
           issue_reason: editingAgentTask.issue_reason,
+          expected_revision: editingAgentTask.task_revision,
+          expected_record_version: editingAgentTask.record_version ?? editingAgentTask.task_revision ?? 1,
         }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
@@ -810,19 +843,24 @@ export default function WorkDelegationPanel({
 
   const handleCreateAgentTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const chosenAgentId = agentTaskForm.agent_id || deptAgents[0]?.id || "";
+      const payload = {
+        ...agentTaskForm,
+        agent_id: chosenAgentId,
+        ceo_assignment_id: agentTaskForm.ceo_assignment_id || null,
+      };
+      const idemKey = getDraftIdemKey(agentTaskIdemRef, "ui-depttask", `${selectedDeptId}:${JSON.stringify(payload)}`);
       const res = await fetch(`/api/work/department/${encodeURIComponent(selectedDeptId)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...agentTaskForm,
-          agent_id: chosenAgentId,
-          ceo_assignment_id: agentTaskForm.ceo_assignment_id || null,
-        }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+        body: JSON.stringify(payload),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
+      agentTaskIdemRef.current = null;
       onNotify(`Đã giao việc ${res.task.task_id} cho ${res.task.agent_display_name}.`);
       setShowAgentTaskModal(false);
       setAgentTaskForm({ ...agentTaskForm, title: "", description: "" });
@@ -832,6 +870,7 @@ export default function WorkDelegationPanel({
     } catch (err: any) {
       onNotify(err?.message || "Lỗi giao việc Agent", true);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   };
@@ -858,6 +897,8 @@ export default function WorkDelegationPanel({
           status: statusUpdateForm.status,
           progress_pct: statusUpdateForm.progress_pct,
           issue_reason: statusUpdateForm.issue_reason,
+          expected_revision: statusModalTask.task_revision,
+          expected_record_version: statusModalTask.record_version ?? statusModalTask.task_revision ?? 1,
         }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);
@@ -903,6 +944,8 @@ export default function WorkDelegationPanel({
           new_agent_id: directorForm.mode === "REASSIGN_AGENT" ? directorForm.new_agent_id : undefined,
           escalate_to: directorForm.mode === "ESCALATE_UP" ? directorForm.escalate_to : undefined,
           director_action_note: directorForm.note,
+          expected_revision: directorModalTask.task_revision,
+          expected_record_version: directorModalTask.record_version ?? directorModalTask.task_revision ?? 1,
         }),
       }).then((r) => r.json());
       if (!res.ok) throw new Error(res.error);

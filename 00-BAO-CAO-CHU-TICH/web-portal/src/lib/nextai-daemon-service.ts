@@ -385,13 +385,25 @@ export function resolveAgyCliModel(requested?: string, effort?: string): string 
   return clean;
 }
 
-export async function cancelCliJob(jobId: string): Promise<{ ok: boolean; cancelled: boolean }> {
+export async function cancelCliJob(jobId: string): Promise<{
+  ok: boolean;
+  accepted: boolean;
+  cancelled: boolean;
+  process_exited?: boolean;
+  already_finished?: boolean;
+  status?: string;
+}> {
   let cancelled = false;
+  let accepted = false;
+  let processExited: boolean | undefined;
+  let alreadyFinished = false;
+  let status: string | undefined;
+
   const local = activeLocalJobs.get(jobId);
   if (local) {
     try {
       local.kill();
-      cancelled = true;
+      accepted = true;
     } catch {}
     activeLocalJobs.delete(jobId);
   }
@@ -400,14 +412,18 @@ export async function cancelCliJob(jobId: string): Promise<{ ok: boolean; cancel
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ job_id: jobId }),
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(2500),
     });
     if (res.ok) {
       const d: any = await res.json();
-      if (d?.cancelled) cancelled = true;
+      if (d?.accepted) accepted = true;
+      if (d?.already_finished) alreadyFinished = true;
+      if (typeof d?.process_exited === "boolean") processExited = d.process_exited;
+      if (d?.status) status = String(d.status);
+      if (d?.cancelled === true && d?.process_exited === true) cancelled = true;
     }
   } catch {}
-  return { ok: true, cancelled };
+  return { ok: true, accepted, cancelled, process_exited: processExited, already_finished: alreadyFinished, status };
 }
 
 /**

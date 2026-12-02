@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { evaluateEffectiveCheckReceipts } from "@/lib/runtime/artifact-validator";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
 import { getRuntimeCoordinator } from "@/lib/runtime/coordinator";
 import { getCorrelationId, handleRuntimeApiError } from "@/lib/runtime/http-helpers";
@@ -29,6 +30,15 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
 
     const artifacts = coordinator.store.listArtifactsForRun(id);
     const checkReceipts = coordinator.store.listCheckReceiptsForRun(id);
+    const activeValidArtifacts = artifacts.filter(
+      (a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch
+    );
+    const evaluated = evaluateEffectiveCheckReceipts(
+      coordinator.store.root,
+      run,
+      activeValidArtifacts,
+      checkReceipts
+    );
     const acceptances = coordinator.store.listAcceptancesForRun(id);
     const permissions = coordinator.store.listPermissionsForRun(id);
     const messages = coordinator.store.listMessagesForRun(id);
@@ -46,6 +56,8 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
         workspace,
         active_claim: activeClaim,
         artifacts,
+        artifact_catalog_sha256: evaluated.catalogSha,
+        effective_checks: evaluated.effectiveChecks,
         check_receipts: checkReceipts,
         acceptances,
         permissions,

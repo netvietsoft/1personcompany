@@ -47,7 +47,7 @@ export interface EmergencyJournalEntry {
   session_id?: string;
   external_agent_id?: string;
   external_turn_id?: string;
-  receipt_state: "CONFIRMED" | "FAILED" | "UNKNOWN" | "UNRESOLVED";
+  receipt_state: "ACCEPTED" | "CONFIRMED" | "FAILED" | "UNKNOWN" | "UNRESOLVED";
   detail: string;
   reconciled?: boolean;
 }
@@ -83,17 +83,28 @@ export function getRuntimeAttestationKeyPath(root = getGroupRoot()): string {
 }
 
 /**
- * Per-workspace HMAC-SHA256 secret used to sign & verify MACHINE check receipts (CRIT-01).
- * Prevents forged JSON receipts or direct SQLite row spoofing without server/worker attestation.
+ * Per-workspace HMAC-SHA256 secret used to sign & verify MACHINE check receipts (CRIT-01 + v2.4 Finding #4).
+ * FAIL-CLOSED: NEVER falls back to a predictable root-derived hash when key I/O or key validation fails!
  */
 export function getRuntimeAttestationSecret(root = getGroupRoot()): string {
-  const envKey = String(process.env.NEXTAI_RUNTIME_ATTESTATION_KEY || "").trim();
-  if (envKey.length >= 16) return envKey;
+  const envKeyRaw = process.env.NEXTAI_RUNTIME_ATTESTATION_KEY;
+  if (envKeyRaw !== undefined && envKeyRaw.trim().length > 0) {
+    const envKey = envKeyRaw.trim();
+    if (envKey.length >= 32) return envKey;
+    // MED-04: Weak non-empty env key MUST fail closed (NEVER fall through to file!)
+    console.error(`[runtime-attestation] ATTESTATION_KEY_UNAVAILABLE source=env code=WEAK_ENV_KEY length=${envKey.length}`);
+    throw new RuntimeApiError(
+      503,
+      "ATTESTATION_KEY_UNAVAILABLE",
+      `Biến môi trường NEXTAI_RUNTIME_ATTESTATION_KEY không đạt độ dài tối thiểu 32 ký tự (hiện có ${envKey.length}). Đã dừng ký biên nhận để bảo vệ tính toàn vẹn.`
+    );
+  }
   const keyPath = getRuntimeAttestationKeyPath(root);
   try {
     if (fs.existsSync(keyPath)) {
       const existing = fs.readFileSync(keyPath, "utf-8").trim();
       if (existing.length >= 32) return existing;
+      throw new Error(`Attestation key file is malformed or shorter than 32 characters (length=${existing.length}).`);
     }
     fs.mkdirSync(path.dirname(keyPath), { recursive: true });
     const generated = crypto.randomBytes(32).toString("hex");
@@ -107,8 +118,65 @@ export function getRuntimeAttestationSecret(root = getGroupRoot()): string {
       }
       throw e;
     }
-  } catch {
-    return sha256Hex(`nextai-fallback-attestation-key:${path.resolve(root)}`);
+  } catch (err: any) {
+    const code = String(err?.code || "KEY_IO_ERROR");
+    const reason = err instanceof Error ? err.message : String(err);
+    // Log operator diagnostics WITHOUT ever logging key contents!
+    console.error(`[runtime-attestation] ATTESTATION_KEY_UNAVAILABLE key_path=${keyPath} code=${code} reason=${reason}`);
+    throw new RuntimeApiError(
+      503,
+      "ATTESTATION_KEY_UNAVAILABLE",
+      `Không thể đọc hoặc tạo khóa ký biên nhận hợp lệ tại '${path.basename(keyPath)}' (${code}). Đã dừng ký biên nhận để bảo vệ tính toàn vẹn — vui lòng kiểm tra quyền truy cập tệp khóa hoặc khôi phục từ bản sao lưu.`
+    );
+  }
+}
+
+export function getAttestationKeyHealth(root = getGroupRoot()): {
+  ready: boolean;
+  source: "env" | "file" | "unavailable";
+  key_path: string;
+  error?: string;
+} {
+  const keyPath = getRuntimeAttestationKeyPath(root);
+  const envKeyRaw = process.env.NEXTAI_RUNTIME_ATTESTATION_KEY;
+  if (envKeyRaw !== undefined && envKeyRaw.trim().length > 0) {
+    const envKey = envKeyRaw.trim();
+    if (envKey.length >= 32) {
+      return { ready: true, source: "env", key_path: keyPath };
+    }
+    return {
+      ready: false,
+      source: "unavailable",
+      key_path: keyPath,
+      error: `NEXTAI_RUNTIME_ATTESTATION_KEY shorter than 32 chars (length=${envKey.length})`,
+    };
+  }
+  try {
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, "utf-8").trim();
+      if (existing.length >= 32) {
+        return { ready: true, source: "file", key_path: keyPath };
+      }
+      return {
+        ready: false,
+        source: "unavailable",
+        key_path: keyPath,
+        error: "Attestation key file shorter than 32 chars",
+      };
+    }
+    return {
+      ready: false,
+      source: "unavailable",
+      key_path: keyPath,
+      error: "Attestation key file not initialized yet",
+    };
+  } catch (err: any) {
+    return {
+      ready: false,
+      source: "unavailable",
+      key_path: keyPath,
+      error: `${err?.code || "KEY_IO_ERROR"}: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
 
@@ -161,17 +229,22 @@ export function verifyMachineCheckAttestation(
   if (!match || receipt.exit_code === null || !Number.isFinite(Number(receipt.exit_code))) {
     return false;
   }
-  const expected = computeMachineCheckAttestation(root, {
-    run_id: receipt.run_id,
-    task_id: receipt.task_id,
-    task_revision: receipt.task_revision,
-    check_name: receipt.check_name,
-    command: receipt.command,
-    exit_code: Number(receipt.exit_code),
-    passed: receipt.passed,
-    artifact_sha256: receipt.artifact_sha256 || "",
-    raw_output_hash: match[1].toLowerCase(),
-  });
+  let expected = "";
+  try {
+    expected = computeMachineCheckAttestation(root, {
+      run_id: receipt.run_id,
+      task_id: receipt.task_id,
+      task_revision: receipt.task_revision,
+      check_name: receipt.check_name,
+      command: receipt.command,
+      exit_code: Number(receipt.exit_code),
+      passed: receipt.passed,
+      artifact_sha256: receipt.artifact_sha256 || "",
+      raw_output_hash: match[1].toLowerCase(),
+    });
+  } catch {
+    return false;
+  }
   const a = Buffer.from(digest.toLowerCase(), "utf-8");
   const b = Buffer.from(expected.toLowerCase(), "utf-8");
   if (a.length !== b.length) return false;

@@ -36,6 +36,14 @@ export async function PATCH(req: Request, context: { params: Promise<{ taskId: s
       required_checks: Array.isArray(body.required_checks) ? body.required_checks : undefined,
       required_artifact_roles: Array.isArray(body.required_artifact_roles) ? body.required_artifact_roles : undefined,
       criteria_version: body.criteria_version !== undefined ? Number(body.criteria_version) : undefined,
+      expected_revision:
+        body.expected_revision !== undefined && body.expected_revision !== null
+          ? Number(body.expected_revision)
+          : undefined,
+      expected_record_version:
+        body.expected_record_version !== undefined && body.expected_record_version !== null
+          ? Number(body.expected_record_version)
+          : undefined,
     });
     return NextResponse.json({ ok: true, ...res });
   } catch (err) {

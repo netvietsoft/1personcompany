@@ -1930,6 +1930,7 @@ async function runExecutiveTurnWorker(params: {
               const d = await dispatchManagedBusinessTask({
                 taskId: dt.task_id,
                 runtime: requestedRuntime,
+                idempotencyKey: `ceochat:${created.request.request_id}:dept:${dt.department_id}:task:${dt.task_id}`,
               });
               dt.run_id = d.run_id;
               managedRunByTask.set(dt.task_id, d.run_id);

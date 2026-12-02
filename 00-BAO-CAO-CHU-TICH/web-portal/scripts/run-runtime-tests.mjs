@@ -30,8 +30,9 @@ if (compile.status !== 0) {
   process.exit(compile.status || 1);
 }
 
+const unitTestFile = path.join(cwd, "tests", "runtime-unit.test.mjs");
 const testFile = path.join(outDir, "tests", "runtime-v2.test.js");
-const run = spawnSync(process.execPath, ["--test", testFile], {
+const run = spawnSync(process.execPath, ["--test", unitTestFile, testFile], {
   cwd,
   stdio: "inherit",
 });

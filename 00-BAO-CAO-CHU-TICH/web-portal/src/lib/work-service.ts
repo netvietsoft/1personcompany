@@ -99,6 +99,7 @@ export interface AgentTask {
   execution_stage?: ExecutionStage;
   execution_engine?: "managed_v2" | "legacy";
   task_revision?: number;
+  record_version?: number;
   criteria_version?: number;
   required_checks?: string[];
   required_artifact_roles?: string[];
@@ -794,37 +795,39 @@ function recalculateParentRequestInBoard(board: CeoBoardStore, requestId: string
 function recalculateParentAssignmentFromTasks(ceoAssignmentId: string | null | undefined): void {
   if (!ceoAssignmentId) return;
   const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
+  withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const asgIdx = board.ceo_assignments.findIndex((a) => a.assignment_id === ceoAssignmentId);
+    if (asgIdx === -1) return;
+    const cfg = getCompanyConfig();
+    const linkedTasks: AgentTask[] = [];
+    for (const d of cfg.departments_registry || []) {
+      const p = getDeptTasksPath(d.path);
+      const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+      for (const t of s.tasks || []) {
+        if (t.ceo_assignment_id === ceoAssignmentId) linkedTasks.push(t);
+      }
+    }
+    if (linkedTasks.length > 0) {
+      const avg = Math.round(linkedTasks.reduce((acc, t) => acc + (t.progress_pct || 0), 0) / linkedTasks.length);
+      board.ceo_assignments[asgIdx].progress_pct = avg;
+      if (avg >= 100) board.ceo_assignments[asgIdx].status = "COMPLETED";
+      else if (linkedTasks.some((t) => t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE")) {
+        board.ceo_assignments[asgIdx].status = "BLOCKED_ISSUE";
+      } else if (linkedTasks.some((t) => t.status === "DELAYED")) {
+        board.ceo_assignments[asgIdx].status = "DELAYED";
+      } else {
+        board.ceo_assignments[asgIdx].status = "IN_PROGRESS";
+      }
+      board.ceo_assignments[asgIdx].updated_at = nowStr();
+      recalculateParentRequestInBoard(board, board.ceo_assignments[asgIdx].chairman_request_id);
+      writeJsonSafe(ceoPath, board);
+    }
   });
-  const asgIdx = board.ceo_assignments.findIndex((a) => a.assignment_id === ceoAssignmentId);
-  if (asgIdx === -1) return;
-  const cfg = getCompanyConfig();
-  const linkedTasks: AgentTask[] = [];
-  for (const d of cfg.departments_registry || []) {
-    const p = getDeptTasksPath(d.path);
-    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
-    for (const t of s.tasks || []) {
-      if (t.ceo_assignment_id === ceoAssignmentId) linkedTasks.push(t);
-    }
-  }
-  if (linkedTasks.length > 0) {
-    const avg = Math.round(linkedTasks.reduce((acc, t) => acc + (t.progress_pct || 0), 0) / linkedTasks.length);
-    board.ceo_assignments[asgIdx].progress_pct = avg;
-    if (avg >= 100) board.ceo_assignments[asgIdx].status = "COMPLETED";
-    else if (linkedTasks.some((t) => t.status === "AGENT_ERROR" || t.status === "CANNOT_HANDLE")) {
-      board.ceo_assignments[asgIdx].status = "BLOCKED_ISSUE";
-    } else if (linkedTasks.some((t) => t.status === "DELAYED")) {
-      board.ceo_assignments[asgIdx].status = "DELAYED";
-    } else {
-      board.ceo_assignments[asgIdx].status = "IN_PROGRESS";
-    }
-    board.ceo_assignments[asgIdx].updated_at = nowStr();
-    recalculateParentRequestInBoard(board, board.ceo_assignments[asgIdx].chairman_request_id);
-    writeJsonSafe(ceoPath, board);
-  }
 }
 
 async function deleteWorkRowsFromMySql(opts: {
@@ -868,35 +871,11 @@ export async function createChairmanRequest(payload: {
   if (sysCtrl.emergency_stop) {
     throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
   }
-  const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
-  });
-  const now = nowStr();
-  const reqId = nextSequenceId("CH-REQ-", board.chairman_requests.map((r) => r.request_id));
-  const reqObj: ChairmanRequest = {
-    request_id: reqId,
-    title: payload.title.trim(),
-    description: (payload.description || "").trim(),
-    priority: payload.priority || "HIGH",
-    deadline: payload.deadline || "2026-12-30",
-    status: "IN_PROGRESS",
-    progress_pct: 0,
-    created_by: "Chủ tịch Tony Phạm",
-    created_at: now,
-  };
-  board.chairman_requests.unshift(reqObj);
-
   const routing = await getModelRoutingConfig();
   const shouldCascade =
     payload.auto_cascade_to_agents !== undefined
       ? payload.auto_cascade_to_agents
       : routing.ceo_dispatch_policy.auto_cascade_to_department_agents;
-
-  const createdAssignments: CeoAssignment[] = [];
-  const dispatchedTasks: AgentTask[] = [];
   const cfg = getCompanyConfig();
   const allAgents = getAllAgentsMaster();
 
@@ -905,94 +884,122 @@ export async function createChairmanRequest(payload: {
       ? payload.auto_assign_departments
       : ["orch-marketing", "orch-san-pham-cong-nghe"];
 
-  for (const deptId of targetDeptIds) {
-    const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
-    if (!dept) continue;
-    const deptAgents = allAgents.filter((a) => a.department_id === deptId);
-    const lead = deptAgents[0];
-    const prof = routing.department_model_profiles[deptId];
-    const res = prof?.resolution;
-    const isBlockedCap = res?.runtime_mode === "BLOCKED_CAPABILITY";
-    const plannedModelStr =
-      res && res.effective_provider
-        ? `${res.effective_provider}/${res.effective_model}`
-        : `${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}`;
-    const runtimeTag = isBlockedCap
-      ? `[ĐANG CHỜ / BLOCKED_CAPABILITY: ${res?.runtime_note}]`
-      : `[Hàng đợi QUEUED · Model dự kiến: ${plannedModelStr} — ${res?.runtime_note || "chờ worker nhận việc"}]`;
+  const ceoPath = getCeoBoardPath();
+  const now = nowStr();
 
-    const asg: CeoAssignment = {
-      assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
-      chairman_request_id: reqId,
-      department_id: dept.id,
-      department_name: dept.name,
-      director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
-      title: `[Triển khai từ ${reqId}] ${reqObj.title}`,
-      description: `${reqObj.description ? `${reqObj.description}\n` : ""}${runtimeTag}`,
-      priority: reqObj.priority,
+  const { reqObj, createdAssignments, dispatchedTasks } = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const reqId = nextSequenceId("CH-REQ-", board.chairman_requests.map((r) => r.request_id));
+    const reqItem: ChairmanRequest = {
+      request_id: reqId,
+      title: payload.title.trim(),
+      description: (payload.description || "").trim(),
+      priority: payload.priority || "HIGH",
+      deadline: payload.deadline || "2026-12-30",
+      status: "IN_PROGRESS",
       progress_pct: 0,
-      deadline: reqObj.deadline,
-      status: isBlockedCap ? "BLOCKED_ISSUE" : "IN_PROGRESS",
-      escalation_note: isBlockedCap ? res?.runtime_note || "" : "",
+      created_by: "Chủ tịch Tony Phạm",
       created_at: now,
-      updated_at: now,
     };
-    board.ceo_assignments.unshift(asg);
-    createdAssignments.push(asg);
+    board.chairman_requests.unshift(reqItem);
 
-    // Automatically cascade down to concrete Agent(s) underneath if enabled
-    if (shouldCascade && deptAgents.length > 0) {
-      const specialist = deptAgents[1] || deptAgents[0];
-      const tPath = getDeptTasksPath(dept.path);
-      const task = withFileLock(tPath, () => {
-        const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
-        // MED-04: Do NOT pre-write a fake synthetic run_id before Runtime Coordinator v2 actually creates one!
-        const gov = inferDefaultTaskGovernance(dept.id, reqObj.title);
-        const createdTask: AgentTask = {
-          task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
-          ceo_assignment_id: asg.assignment_id,
-          department_id: dept.id,
-          department_name: dept.name,
-          agent_id: specialist.id,
-          employee_code: specialist.employee_code,
-          agent_display_name: specialist.display_name,
-          title: `[CEO phân công] ${reqObj.title}`,
-          description: `${reqObj.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
-          task_type: "ONE_TIME",
-          schedule_label: "Việc 1 lần · Hàng đợi CEO",
-          priority: reqObj.priority,
-          progress_pct: 0,
-          deadline: reqObj.deadline,
-          status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
-          execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
-          execution_engine: "managed_v2",
-          task_revision: gov.task_revision,
-          criteria_version: gov.criteria_version,
-          required_checks: gov.required_checks,
-          required_artifact_roles: gov.required_artifact_roles,
-          run_id: "",
-          requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
-          planned_model: isBlockedCap ? "" : plannedModelStr,
-          executed_model: "",
-          output_artifact_path: "",
-          output_summary: "",
-          data_origin: "LIVE",
-          issue_reason: isBlockedCap ? res?.runtime_note || "" : "",
-          reported_to_director: isBlockedCap,
-          director_action_note: "",
-          escalated_level: isBlockedCap ? "DIRECTOR" : "NONE",
-          created_at: now,
-          updated_at: now,
-        };
-        store.tasks.unshift(createdTask);
-        writeJsonSafe(tPath, store);
-        return createdTask;
-      });
-      dispatchedTasks.push(task);
+    const assignments: CeoAssignment[] = [];
+    const tasks: AgentTask[] = [];
+
+    for (const deptId of targetDeptIds) {
+      const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
+      if (!dept) continue;
+      const deptAgents = allAgents.filter((a) => a.department_id === deptId);
+      const lead = deptAgents[0];
+      const prof = routing.department_model_profiles[deptId];
+      const res = prof?.resolution;
+      const isBlockedCap = res?.runtime_mode === "BLOCKED_CAPABILITY";
+      const plannedModelStr =
+        res && res.effective_provider
+          ? `${res.effective_provider}/${res.effective_model}`
+          : `${routing.effective_ceo_brain.provider}/${routing.effective_ceo_brain.model}`;
+      const runtimeTag = isBlockedCap
+        ? `[ĐANG CHỜ / BLOCKED_CAPABILITY: ${res?.runtime_note}]`
+        : `[Hàng đợi QUEUED · Model dự kiến: ${plannedModelStr} — ${res?.runtime_note || "chờ worker nhận việc"}]`;
+
+      const asg: CeoAssignment = {
+        assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
+        chairman_request_id: reqId,
+        department_id: dept.id,
+        department_name: dept.name,
+        director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
+        title: `[Triển khai từ ${reqId}] ${reqItem.title}`,
+        description: `${reqItem.description ? `${reqItem.description}\n` : ""}${runtimeTag}`,
+        priority: reqItem.priority,
+        progress_pct: 0,
+        deadline: reqItem.deadline,
+        status: isBlockedCap ? "BLOCKED_ISSUE" : "IN_PROGRESS",
+        escalation_note: isBlockedCap ? res?.runtime_note || "" : "",
+        created_at: now,
+        updated_at: now,
+      };
+      board.ceo_assignments.unshift(asg);
+      assignments.push(asg);
+
+      // Automatically cascade down to concrete Agent(s) underneath if enabled
+      if (shouldCascade && deptAgents.length > 0) {
+        const specialist = deptAgents[1] || deptAgents[0];
+        const tPath = getDeptTasksPath(dept.path);
+        const task = withFileLock(tPath, () => {
+          const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
+          // MED-04: Do NOT pre-write a fake synthetic run_id before Runtime Coordinator v2 actually creates one!
+          const gov = inferDefaultTaskGovernance(dept.id, reqItem.title);
+          const createdTask: AgentTask = {
+            task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((t) => t.task_id)),
+            ceo_assignment_id: asg.assignment_id,
+            department_id: dept.id,
+            department_name: dept.name,
+            agent_id: specialist.id,
+            employee_code: specialist.employee_code,
+            agent_display_name: specialist.display_name,
+            title: `[CEO phân công] ${reqItem.title}`,
+            description: `${reqItem.description || "Thực thi mục tiêu theo chỉ đạo Chủ tịch."}\n${runtimeTag}`,
+            task_type: "ONE_TIME",
+            schedule_label: "Việc 1 lần · Hàng đợi CEO",
+            priority: reqItem.priority,
+            progress_pct: 0,
+            deadline: reqItem.deadline,
+            status: isBlockedCap ? "CANNOT_HANDLE" : "TODO",
+            execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
+            execution_engine: "managed_v2",
+            task_revision: gov.task_revision,
+            criteria_version: gov.criteria_version,
+            required_checks: gov.required_checks,
+            required_artifact_roles: gov.required_artifact_roles,
+            run_id: "",
+            requested_model: res?.configured || `${specialist.ai_provider}/${specialist.ai_model}`,
+            planned_model: isBlockedCap ? "" : plannedModelStr,
+            executed_model: "",
+            output_artifact_path: "",
+            output_summary: "",
+            data_origin: "LIVE",
+            issue_reason: isBlockedCap ? res?.runtime_note || "" : "",
+            reported_to_director: isBlockedCap,
+            director_action_note: "",
+            escalated_level: isBlockedCap ? "DIRECTOR" : "NONE",
+            created_at: now,
+            updated_at: now,
+          };
+          store.tasks.unshift(createdTask);
+          writeJsonSafe(tPath, store);
+          return createdTask;
+        });
+        tasks.push(task);
+      }
     }
-  }
 
-  writeJsonSafe(ceoPath, board);
+    writeJsonSafe(ceoPath, board);
+    return { reqObj: reqItem, createdAssignments: assignments, dispatchedTasks: tasks };
+  });
   await syncWorkTablesToMySql();
 
   const modeLabel =
@@ -1113,27 +1120,30 @@ export async function updateChairmanRequest(
     throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
   }
   const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
+  const item = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const idx = board.chairman_requests.findIndex((r) => r.request_id === requestId);
+    if (idx === -1) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
+
+    const updated = { ...board.chairman_requests[idx] };
+    if (payload.title !== undefined && payload.title.trim()) updated.title = payload.title.trim();
+    if (payload.description !== undefined) updated.description = payload.description.trim();
+    if (payload.priority) updated.priority = payload.priority;
+    if (payload.deadline !== undefined) updated.deadline = payload.deadline.trim();
+    if (payload.progress_pct !== undefined) {
+      updated.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+    }
+    if (payload.status) updated.status = payload.status;
+    if (updated.progress_pct === 100 && !payload.status) updated.status = "COMPLETED";
+
+    board.chairman_requests[idx] = updated;
+    writeJsonSafe(ceoPath, board);
+    return updated;
   });
-  const idx = board.chairman_requests.findIndex((r) => r.request_id === requestId);
-  if (idx === -1) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
-
-  const item = { ...board.chairman_requests[idx] };
-  if (payload.title !== undefined && payload.title.trim()) item.title = payload.title.trim();
-  if (payload.description !== undefined) item.description = payload.description.trim();
-  if (payload.priority) item.priority = payload.priority;
-  if (payload.deadline !== undefined) item.deadline = payload.deadline.trim();
-  if (payload.progress_pct !== undefined) {
-    item.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
-  }
-  if (payload.status) item.status = payload.status;
-  if (item.progress_pct === 100 && !payload.status) item.status = "COMPLETED";
-
-  board.chairman_requests[idx] = item;
-  writeJsonSafe(ceoPath, board);
   await syncWorkTablesToMySql();
   return item;
 }
@@ -1148,52 +1158,57 @@ export async function deleteChairmanRequest(
     throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
   }
   const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
-  });
-  const exists = board.chairman_requests.some((r) => r.request_id === requestId);
-  if (!exists) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
+  const { deletedAssignments, deletedTasks } = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const exists = board.chairman_requests.some((r) => r.request_id === requestId);
+    if (!exists) throw new Error(`Không tìm thấy yêu cầu Chủ tịch '${requestId}'`);
 
-  board.chairman_requests = board.chairman_requests.filter((r) => r.request_id !== requestId);
-  const deletedAssignments: string[] = [];
-  const deletedTasks: string[] = [];
+    board.chairman_requests = board.chairman_requests.filter((r) => r.request_id !== requestId);
+    const delAssignments: string[] = [];
+    const delTasks: string[] = [];
 
-  if (cascade) {
-    const linkedAsgs = board.ceo_assignments.filter((a) => a.chairman_request_id === requestId);
-    for (const a of linkedAsgs) deletedAssignments.push(a.assignment_id);
-    board.ceo_assignments = board.ceo_assignments.filter((a) => a.chairman_request_id !== requestId);
+    if (cascade) {
+      const linkedAsgs = board.ceo_assignments.filter((a) => a.chairman_request_id === requestId);
+      for (const a of linkedAsgs) delAssignments.push(a.assignment_id);
+      board.ceo_assignments = board.ceo_assignments.filter((a) => a.chairman_request_id !== requestId);
 
-    if (deletedAssignments.length > 0) {
-      const asgSet = new Set(deletedAssignments);
-      const cfg = getCompanyConfig();
-      for (const d of cfg.departments_registry || []) {
-        const p = getDeptTasksPath(d.path);
-        const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
-        const kept: AgentTask[] = [];
-        let changed = false;
-        for (const t of s.tasks || []) {
-          if (t.ceo_assignment_id && asgSet.has(t.ceo_assignment_id)) {
-            deletedTasks.push(t.task_id);
-            changed = true;
-          } else {
-            kept.push(t);
-          }
-        }
-        if (changed) {
-          s.tasks = kept;
-          writeJsonSafe(p, s);
+      if (delAssignments.length > 0) {
+        const asgSet = new Set(delAssignments);
+        const cfg = getCompanyConfig();
+        for (const d of cfg.departments_registry || []) {
+          const p = getDeptTasksPath(d.path);
+          withFileLock(p, () => {
+            const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+            const kept: AgentTask[] = [];
+            let changed = false;
+            for (const t of s.tasks || []) {
+              if (t.ceo_assignment_id && asgSet.has(t.ceo_assignment_id)) {
+                delTasks.push(t.task_id);
+                changed = true;
+              } else {
+                kept.push(t);
+              }
+            }
+            if (changed) {
+              s.tasks = kept;
+              writeJsonSafe(p, s);
+            }
+          });
         }
       }
+    } else {
+      board.ceo_assignments = board.ceo_assignments.map((a) =>
+        a.chairman_request_id === requestId ? { ...a, chairman_request_id: null } : a
+      );
     }
-  } else {
-    board.ceo_assignments = board.ceo_assignments.map((a) =>
-      a.chairman_request_id === requestId ? { ...a, chairman_request_id: null } : a
-    );
-  }
 
-  writeJsonSafe(ceoPath, board);
+    writeJsonSafe(ceoPath, board);
+    return { deletedAssignments: delAssignments, deletedTasks: delTasks };
+  });
   await deleteWorkRowsFromMySql({
     requestIds: [requestId],
     assignmentIds: deletedAssignments,
@@ -1224,34 +1239,37 @@ export async function createCeoAssignment(payload: {
   const dept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
   if (!dept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
 
-  const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
-  });
   const allAgents = getAllAgentsMaster();
   const lead = allAgents.find((a) => a.department_id === dept.id);
   const now = nowStr();
+  const ceoPath = getCeoBoardPath();
 
-  const asg: CeoAssignment = {
-    assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
-    chairman_request_id: payload.chairman_request_id || null,
-    department_id: dept.id,
-    department_name: dept.name,
-    director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
-    title: payload.title.trim(),
-    description: (payload.description || "").trim(),
-    priority: payload.priority || "HIGH",
-    progress_pct: 0,
-    deadline: payload.deadline || "2026-12-20",
-    status: "IN_PROGRESS",
-    escalation_note: "",
-    created_at: now,
-    updated_at: now,
-  };
-  board.ceo_assignments.unshift(asg);
-  writeJsonSafe(ceoPath, board);
+  const asg = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const created: CeoAssignment = {
+      assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
+      chairman_request_id: payload.chairman_request_id || null,
+      department_id: dept.id,
+      department_name: dept.name,
+      director_name: lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng",
+      title: payload.title.trim(),
+      description: (payload.description || "").trim(),
+      priority: payload.priority || "HIGH",
+      progress_pct: 0,
+      deadline: payload.deadline || "2026-12-20",
+      status: "IN_PROGRESS",
+      escalation_note: "",
+      created_at: now,
+      updated_at: now,
+    };
+    board.ceo_assignments.unshift(created);
+    writeJsonSafe(ceoPath, board);
+    return created;
+  });
   await syncWorkTablesToMySql();
   return asg;
 }
@@ -1275,39 +1293,42 @@ export async function updateCeoAssignment(
     throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
   }
   const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
+  const item = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const idx = board.ceo_assignments.findIndex((a) => a.assignment_id === assignmentId);
+    if (idx === -1) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
+
+    const now = nowStr();
+    const updated = { ...board.ceo_assignments[idx] };
+    if (payload.title !== undefined && payload.title.trim()) updated.title = payload.title.trim();
+    if (payload.description !== undefined) updated.description = payload.description.trim();
+    if (payload.priority) updated.priority = payload.priority;
+    if (payload.department_id && payload.department_id !== updated.department_id) {
+      const cfg = getCompanyConfig();
+      const nextDept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
+      if (!nextDept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
+      const lead = getAllAgentsMaster().find((a) => a.department_id === nextDept.id);
+      updated.department_id = nextDept.id;
+      updated.department_name = nextDept.name;
+      updated.director_name = lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng";
+    }
+    if (payload.progress_pct !== undefined) updated.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+    if (payload.status) updated.status = payload.status;
+    if (payload.deadline !== undefined) updated.deadline = payload.deadline.trim();
+    if (payload.escalation_note !== undefined) updated.escalation_note = payload.escalation_note.trim();
+    if (updated.progress_pct === 100 && !payload.status) updated.status = "COMPLETED";
+    updated.updated_at = now;
+    board.ceo_assignments[idx] = updated;
+
+    recalculateParentRequestInBoard(board, updated.chairman_request_id);
+
+    writeJsonSafe(ceoPath, board);
+    return updated;
   });
-  const idx = board.ceo_assignments.findIndex((a) => a.assignment_id === assignmentId);
-  if (idx === -1) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
-
-  const now = nowStr();
-  const item = { ...board.ceo_assignments[idx] };
-  if (payload.title !== undefined && payload.title.trim()) item.title = payload.title.trim();
-  if (payload.description !== undefined) item.description = payload.description.trim();
-  if (payload.priority) item.priority = payload.priority;
-  if (payload.department_id && payload.department_id !== item.department_id) {
-    const cfg = getCompanyConfig();
-    const nextDept = (cfg.departments_registry || []).find((d: any) => d.id === payload.department_id);
-    if (!nextDept) throw new Error(`Không tìm thấy phòng ban '${payload.department_id}'`);
-    const lead = getAllAgentsMaster().find((a) => a.department_id === nextDept.id);
-    item.department_id = nextDept.id;
-    item.department_name = nextDept.name;
-    item.director_name = lead ? `${lead.display_name} (${lead.employee_code})` : "Giám đốc phòng";
-  }
-  if (payload.progress_pct !== undefined) item.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
-  if (payload.status) item.status = payload.status;
-  if (payload.deadline !== undefined) item.deadline = payload.deadline.trim();
-  if (payload.escalation_note !== undefined) item.escalation_note = payload.escalation_note.trim();
-  if (item.progress_pct === 100 && !payload.status) item.status = "COMPLETED";
-  item.updated_at = now;
-  board.ceo_assignments[idx] = item;
-
-  recalculateParentRequestInBoard(board, item.chairman_request_id);
-
-  writeJsonSafe(ceoPath, board);
   await syncWorkTablesToMySql();
   return item;
 }
@@ -1322,46 +1343,51 @@ export async function deleteCeoAssignment(
     throw new Error(`Hệ thống đang Dừng khẩn (Emergency Stop): ${sysCtrl.reason}`);
   }
   const ceoPath = getCeoBoardPath();
-  const board = readJsonSafe<CeoBoardStore>(ceoPath, {
-    schema_version: "1.0.0",
-    chairman_requests: [],
-    ceo_assignments: [],
-  });
-  const target = board.ceo_assignments.find((a) => a.assignment_id === assignmentId);
-  if (!target) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
+  const deletedTasks = withFileLock(ceoPath, () => {
+    const board = readJsonSafe<CeoBoardStore>(ceoPath, {
+      schema_version: "1.0.0",
+      chairman_requests: [],
+      ceo_assignments: [],
+    });
+    const target = board.ceo_assignments.find((a) => a.assignment_id === assignmentId);
+    if (!target) throw new Error(`Không tìm thấy đầu việc CEO '${assignmentId}'`);
 
-  board.ceo_assignments = board.ceo_assignments.filter((a) => a.assignment_id !== assignmentId);
-  recalculateParentRequestInBoard(board, target.chairman_request_id);
+    board.ceo_assignments = board.ceo_assignments.filter((a) => a.assignment_id !== assignmentId);
+    recalculateParentRequestInBoard(board, target.chairman_request_id);
 
-  const deletedTasks: string[] = [];
-  const cfg = getCompanyConfig();
-  for (const d of cfg.departments_registry || []) {
-    const p = getDeptTasksPath(d.path);
-    const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
-    let changed = false;
-    if (cascadeTasks) {
-      const kept: AgentTask[] = [];
-      for (const t of s.tasks || []) {
-        if (t.ceo_assignment_id === assignmentId) {
-          deletedTasks.push(t.task_id);
-          changed = true;
+    const delTasks: string[] = [];
+    const cfg = getCompanyConfig();
+    for (const d of cfg.departments_registry || []) {
+      const p = getDeptTasksPath(d.path);
+      withFileLock(p, () => {
+        const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
+        let changed = false;
+        if (cascadeTasks) {
+          const kept: AgentTask[] = [];
+          for (const t of s.tasks || []) {
+            if (t.ceo_assignment_id === assignmentId) {
+              delTasks.push(t.task_id);
+              changed = true;
+            } else {
+              kept.push(t);
+            }
+          }
+          if (changed) s.tasks = kept;
         } else {
-          kept.push(t);
+          for (const t of s.tasks || []) {
+            if (t.ceo_assignment_id === assignmentId) {
+              t.ceo_assignment_id = null;
+              changed = true;
+            }
+          }
         }
-      }
-      if (changed) s.tasks = kept;
-    } else {
-      for (const t of s.tasks || []) {
-        if (t.ceo_assignment_id === assignmentId) {
-          t.ceo_assignment_id = null;
-          changed = true;
-        }
-      }
+        if (changed) writeJsonSafe(p, s);
+      });
     }
-    if (changed) writeJsonSafe(p, s);
-  }
 
-  writeJsonSafe(ceoPath, board);
+    writeJsonSafe(ceoPath, board);
+    return delTasks;
+  });
   await deleteWorkRowsFromMySql({
     assignmentIds: [assignmentId],
     taskIds: deletedTasks,
@@ -1479,6 +1505,8 @@ export async function updateAgentTaskAction(
     required_checks?: string[];
     required_artifact_roles?: string[];
     criteria_version?: number;
+    expected_revision?: number;
+    expected_record_version?: number;
   }
 ): Promise<{ task: AgentTask; escalation_created?: any }> {
   seedDefaultWorkIfMissing();
@@ -1491,239 +1519,277 @@ export async function updateAgentTaskAction(
   const now = nowStr();
 
   let foundDept: any = null;
-  let foundStore: DeptTasksStore | null = null;
   let foundPath = "";
-  let idx = -1;
 
   for (const d of cfg.departments_registry || []) {
     const p = getDeptTasksPath(d.path);
     const s = readJsonSafe<DeptTasksStore>(p, { schema_version: "1.0.0", department_id: d.id, tasks: [] });
-    const i = (s.tasks || []).findIndex((t) => t.task_id === taskId);
-    if (i !== -1) {
+    if ((s.tasks || []).some((t) => t.task_id === taskId)) {
       foundDept = d;
-      foundStore = s;
       foundPath = p;
-      idx = i;
       break;
     }
   }
 
-  if (!foundDept || !foundStore || idx === -1) {
+  if (!foundDept || !foundPath) {
     throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
   }
 
-  const task = { ...foundStore.tasks[idx] };
-  const defaultGov = inferDefaultTaskGovernance(foundDept.id, task.title);
-  if (!task.task_revision || task.task_revision < 1) task.task_revision = defaultGov.task_revision;
-  if (!task.criteria_version || task.criteria_version < 1) task.criteria_version = defaultGov.criteria_version;
-  if (!Array.isArray(task.required_checks) || task.required_checks.length === 0) task.required_checks = defaultGov.required_checks;
-  if (!Array.isArray(task.required_artifact_roles) || task.required_artifact_roles.length === 0) {
-    task.required_artifact_roles = defaultGov.required_artifact_roles;
-  }
-  const prevStatus = task.status;
   const mode = payload.action_mode || "UPDATE_STATUS";
   let createdEsc: any = null;
 
-  // CRIT-04: Block direct completion bypass (COMPLETED / DIRECTOR_RESOLVED / DIRECTOR_RESOLVE)
-  // on any managed_v2 task (including default managed_v2 when NEXTAI_WORK_USE_RUNTIME_V2 !== "0") OR active Runtime v2 claim!
-  const attemptsDirectCompletion =
-    mode === "DIRECTOR_RESOLVE" ||
-    payload.status === "COMPLETED" ||
-    payload.status === "DIRECTOR_RESOLVED";
-  if (attemptsDirectCompletion) {
-    const managedByDefault = String(process.env.NEXTAI_WORK_USE_RUNTIME_V2 ?? "1").trim() !== "0";
-    const isManagedTask =
-      task.execution_engine === "managed_v2" || (!task.execution_engine && managedByDefault);
-    let activeClaimRunId = "";
-    try {
-      const claim = getRuntimeStore().getTaskClaim(taskId);
-      if (claim) activeClaimRunId = claim.run_id;
-    } catch {
-      if (isManagedTask) {
+  // v2.4 Finding #3: Perform the ENTIRE read -> expected_revision CAS -> mutate -> revision bump -> write
+  // atomically INSIDE `withFileLock(foundPath)` so concurrent edits NEVER lose updates or clobber revisions!
+  const lockedResult = withFileLock(foundPath, () => {
+    const latest = readJsonSafe<DeptTasksStore>(foundPath, {
+      schema_version: "1.0.0",
+      department_id: foundDept.id,
+      tasks: [],
+    });
+    const latestIdx = (latest.tasks || []).findIndex((t) => t.task_id === taskId);
+    if (latestIdx === -1) {
+      throw new Error(`Không tìm thấy đầu việc '${taskId}'`);
+    }
+
+    const cur = latest.tasks[latestIdx] as AgentTask & Record<string, any>;
+    const task: AgentTask = { ...cur };
+    const defaultGov = inferDefaultTaskGovernance(foundDept.id, task.title);
+    if (!task.task_revision || task.task_revision < 1) task.task_revision = defaultGov.task_revision;
+    if (!task.criteria_version || task.criteria_version < 1) task.criteria_version = defaultGov.criteria_version;
+    if (!Array.isArray(task.required_checks) || task.required_checks.length === 0) task.required_checks = defaultGov.required_checks;
+    if (!Array.isArray(task.required_artifact_roles) || task.required_artifact_roles.length === 0) {
+      task.required_artifact_roles = defaultGov.required_artifact_roles;
+    }
+
+    if (
+      payload.expected_revision !== undefined &&
+      Number.isFinite(Number(payload.expected_revision)) &&
+      Number(task.task_revision) !== Number(payload.expected_revision)
+    ) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Đầu việc '${taskId}' đã thay đổi lên revision ${task.task_revision} (client gửi expected_revision=${payload.expected_revision}) — vui lòng tải lại trước khi sửa.`
+      );
+    }
+    const currentRecordVersion = Number(cur.record_version ?? task.task_revision ?? 1);
+    if (
+      payload.expected_record_version !== undefined &&
+      Number.isFinite(Number(payload.expected_record_version)) &&
+      currentRecordVersion !== Number(payload.expected_record_version)
+    ) {
+      throw new RuntimeApiError(
+        409,
+        "VERSION_CONFLICT",
+        `Đầu việc '${taskId}' đã được cập nhật lên phiên bản bản ghi ${currentRecordVersion} (client gửi expected_record_version=${payload.expected_record_version}) — vui lòng tải lại trước khi sửa.`
+      );
+    }
+
+    const prevStatus = task.status;
+
+    // CRIT-04: Block direct completion bypass (COMPLETED / DIRECTOR_RESOLVED / DIRECTOR_RESOLVE)
+    // on any managed_v2 task (including default managed_v2 when NEXTAI_WORK_USE_RUNTIME_V2 !== "0") OR active Runtime v2 claim!
+    const attemptsDirectCompletion =
+      mode === "DIRECTOR_RESOLVE" ||
+      payload.status === "COMPLETED" ||
+      payload.status === "DIRECTOR_RESOLVED";
+    if (attemptsDirectCompletion) {
+      const managedByDefault = String(process.env.NEXTAI_WORK_USE_RUNTIME_V2 ?? "1").trim() !== "0";
+      const isManagedTask =
+        task.execution_engine === "managed_v2" || (!task.execution_engine && managedByDefault);
+      let activeClaimRunId = "";
+      try {
+        const claim = getRuntimeStore().getTaskClaim(taskId);
+        if (claim) activeClaimRunId = claim.run_id;
+      } catch {
+        if (isManagedTask) {
+          throw new RuntimeApiError(
+            409,
+            "POLICY_BLOCKED",
+            `Không thể xác minh claim của đầu việc managed_v2 '${taskId}' — chặn đánh dấu hoàn tất trực tiếp (fail-closed).`
+          );
+        }
+      }
+      if (isManagedTask || activeClaimRunId) {
         throw new RuntimeApiError(
           409,
           "POLICY_BLOCKED",
-          `Không thể xác minh claim của đầu việc managed_v2 '${taskId}' — chặn đánh dấu hoàn tất trực tiếp (fail-closed).`
+          `Đầu việc '${taskId}' đang quản trị qua Runtime Coordinator v2${activeClaimRunId ? ` (claim: ${activeClaimRunId})` : ""} — cấm đánh dấu COMPLETED/DIRECTOR_RESOLVED trực tiếp qua PATCH. Bắt buộc hoàn tất qua cổng nghiệm thu /api/runtime/v1/runs/{run_id}/acceptance.`
         );
       }
     }
-    if (isManagedTask || activeClaimRunId) {
-      throw new RuntimeApiError(
-        409,
-        "POLICY_BLOCKED",
-        `Đầu việc '${taskId}' đang quản trị qua Runtime Coordinator v2${activeClaimRunId ? ` (claim: ${activeClaimRunId})` : ""} — cấm đánh dấu COMPLETED/DIRECTOR_RESOLVED trực tiếp qua PATCH. Bắt buộc hoàn tất qua cổng nghiệm thu /api/runtime/v1/runs/{run_id}/acceptance.`
-      );
-    }
-  }
 
-  if (mode === "EDIT_DETAILS") {
-    let revisionBumped = false;
-    let criteriaBumped = false;
-    if (payload.title !== undefined && payload.title.trim() && payload.title.trim() !== task.title) {
-      task.title = payload.title.trim();
-      revisionBumped = true;
-    }
-    if (payload.description !== undefined && payload.description.trim() !== task.description) {
-      task.description = payload.description.trim();
-      revisionBumped = true;
-    }
-    if (payload.task_type) task.task_type = payload.task_type;
-    if (payload.schedule_label !== undefined) task.schedule_label = payload.schedule_label.trim();
-    if (payload.priority) task.priority = payload.priority;
-    if (payload.deadline !== undefined && payload.deadline.trim() !== task.deadline) {
-      task.deadline = payload.deadline.trim();
-      revisionBumped = true;
-    }
-    if (payload.new_agent_id && payload.new_agent_id !== task.agent_id) {
+    if (mode === "EDIT_DETAILS") {
+      let revisionBumped = false;
+      let criteriaBumped = false;
+      if (payload.title !== undefined && payload.title.trim() && payload.title.trim() !== task.title) {
+        task.title = payload.title.trim();
+        revisionBumped = true;
+      }
+      if (payload.description !== undefined && payload.description.trim() !== task.description) {
+        task.description = payload.description.trim();
+        revisionBumped = true;
+      }
+      if (payload.task_type) task.task_type = payload.task_type;
+      if (payload.schedule_label !== undefined) task.schedule_label = payload.schedule_label.trim();
+      if (payload.priority) task.priority = payload.priority;
+      if (payload.deadline !== undefined && payload.deadline.trim() !== task.deadline) {
+        task.deadline = payload.deadline.trim();
+        revisionBumped = true;
+      }
+      if (payload.new_agent_id && payload.new_agent_id !== task.agent_id) {
+        const newAg = allAgents.find((a) => a.id === payload.new_agent_id && a.department_id === foundDept.id);
+        if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}' thuộc phòng ${foundDept.name}`);
+        task.agent_id = newAg.id;
+        task.employee_code = newAg.employee_code;
+        task.agent_display_name = newAg.display_name;
+        revisionBumped = true;
+      }
+      if (Array.isArray(payload.required_checks)) {
+        const cleaned = Array.from(new Set(payload.required_checks.map((s) => String(s || "").trim()).filter(Boolean)));
+        if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_checks)) {
+          task.required_checks = cleaned;
+          criteriaBumped = true;
+          revisionBumped = true;
+        }
+      }
+      if (Array.isArray(payload.required_artifact_roles)) {
+        const cleaned = Array.from(new Set(payload.required_artifact_roles.map((s) => String(s || "").trim()).filter(Boolean)));
+        if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_artifact_roles)) {
+          task.required_artifact_roles = cleaned;
+          criteriaBumped = true;
+          revisionBumped = true;
+        }
+      }
+      if (payload.criteria_version && Number(payload.criteria_version) > Number(task.criteria_version || 1)) {
+        task.criteria_version = Math.floor(Number(payload.criteria_version));
+        revisionBumped = true;
+      } else if (criteriaBumped) {
+        task.criteria_version = Number(task.criteria_version || 1) + 1;
+      }
+      if (revisionBumped) {
+        task.task_revision = Number(task.task_revision || 1) + 1;
+      }
+      if (payload.status) task.status = payload.status;
+      if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+      if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
+      if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
+      else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
+      else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
+      else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
+      if (isIssueStatus(task.status)) {
+        task.reported_to_director = true;
+        task.escalated_level = "DIRECTOR";
+      }
+    } else if (mode === "DIRECTOR_RESOLVE") {
+      task.status = "DIRECTOR_RESOLVED";
+      task.progress_pct = 100;
+      task.director_action_note = payload.director_action_note?.trim() || "Giám đốc phòng đã trực tiếp xử lý và đóng sự cố.";
+      task.reported_to_director = true;
+      task.escalated_level = "DIRECTOR";
+    } else if (mode === "REASSIGN_AGENT" && payload.new_agent_id) {
       const newAg = allAgents.find((a) => a.id === payload.new_agent_id && a.department_id === foundDept.id);
       if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}' thuộc phòng ${foundDept.name}`);
       task.agent_id = newAg.id;
       task.employee_code = newAg.employee_code;
       task.agent_display_name = newAg.display_name;
-      revisionBumped = true;
-    }
-    if (Array.isArray(payload.required_checks)) {
-      const cleaned = Array.from(new Set(payload.required_checks.map((s) => String(s || "").trim()).filter(Boolean)));
-      if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_checks)) {
-        task.required_checks = cleaned;
-        criteriaBumped = true;
-        revisionBumped = true;
-      }
-    }
-    if (Array.isArray(payload.required_artifact_roles)) {
-      const cleaned = Array.from(new Set(payload.required_artifact_roles.map((s) => String(s || "").trim()).filter(Boolean)));
-      if (cleaned.length > 0 && JSON.stringify(cleaned) !== JSON.stringify(task.required_artifact_roles)) {
-        task.required_artifact_roles = cleaned;
-        criteriaBumped = true;
-        revisionBumped = true;
-      }
-    }
-    if (payload.criteria_version && Number(payload.criteria_version) > Number(task.criteria_version || 1)) {
-      task.criteria_version = Math.floor(Number(payload.criteria_version));
-      revisionBumped = true;
-    } else if (criteriaBumped) {
-      task.criteria_version = Number(task.criteria_version || 1) + 1;
-    }
-    if (revisionBumped) {
       task.task_revision = Number(task.task_revision || 1) + 1;
-    }
-    if (payload.status) task.status = payload.status;
-    if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
-    if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
-    if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
-    else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
-    else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
-    else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
-    if (isIssueStatus(task.status)) {
+      task.status = "IN_PROGRESS";
+      task.director_action_note =
+        payload.director_action_note?.trim() ||
+        `Giám đốc phòng đã điều phối giao lại cho ${newAg.display_name} (${newAg.employee_code}) xử lý tiếp.`;
+      task.issue_reason = "";
+    } else if (mode === "ESCALATE_UP") {
+      const targetLevel = payload.escalate_to || "CHAIRMAN";
+      task.status = "ESCALATED_TO_CEO";
       task.reported_to_director = true;
-      task.escalated_level = "DIRECTOR";
-    }
-  } else if (mode === "DIRECTOR_RESOLVE") {
-    task.status = "DIRECTOR_RESOLVED";
-    task.progress_pct = 100;
-    task.director_action_note = payload.director_action_note?.trim() || "Giám đốc phòng đã trực tiếp xử lý và đóng sự cố.";
-    task.reported_to_director = true;
-    task.escalated_level = "DIRECTOR";
-  } else if (mode === "REASSIGN_AGENT" && payload.new_agent_id) {
-    const newAg = allAgents.find((a) => a.id === payload.new_agent_id && a.department_id === foundDept.id);
-    if (!newAg) throw new Error(`Không tìm thấy nhân sự '${payload.new_agent_id}' thuộc phòng ${foundDept.name}`);
-    task.agent_id = newAg.id;
-    task.employee_code = newAg.employee_code;
-    task.agent_display_name = newAg.display_name;
-    task.task_revision = Number(task.task_revision || 1) + 1;
-    task.status = "IN_PROGRESS";
-    task.director_action_note =
-      payload.director_action_note?.trim() ||
-      `Giám đốc phòng đã điều phối giao lại cho ${newAg.display_name} (${newAg.employee_code}) xử lý tiếp.`;
-    task.issue_reason = "";
-  } else if (mode === "ESCALATE_UP") {
-    const targetLevel = payload.escalate_to || "CHAIRMAN";
-    task.status = "ESCALATED_TO_CEO";
-    task.reported_to_director = true;
-    task.escalated_level = targetLevel;
-    task.director_action_note =
-      payload.director_action_note?.trim() ||
-      `Giám đốc ${foundDept.name} đã đẩy sự cố lên cấp ${targetLevel === "CHAIRMAN" ? "Chủ tịch" : "CEO"} xử lý.`;
-
-    // Also update linked CEO Assignment status & add to Chairman Escalation queue if escalated to CHAIRMAN
-    const ceoPath = getCeoBoardPath();
-    const board = readJsonSafe<CeoBoardStore>(ceoPath, { schema_version: "1.0.0", chairman_requests: [], ceo_assignments: [] });
-    if (task.ceo_assignment_id) {
-      const asg = board.ceo_assignments.find((a) => a.assignment_id === task.ceo_assignment_id);
-      if (asg) {
-        asg.status = targetLevel === "CHAIRMAN" ? "ESCALATED_TO_CHAIRMAN" : "BLOCKED_ISSUE";
-        asg.escalation_note = `[${task.task_id}] ${task.issue_reason || task.director_action_note}`;
-        asg.updated_at = now;
-        writeJsonSafe(ceoPath, board);
+      task.escalated_level = targetLevel;
+      task.director_action_note =
+        payload.director_action_note?.trim() ||
+        `Giám đốc ${foundDept.name} đã đẩy sự cố lên cấp ${targetLevel === "CHAIRMAN" ? "Chủ tịch" : "CEO"} xử lý.`;
+    } else {
+      // Normal status / progress update
+      if (payload.status) task.status = payload.status;
+      if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
+      if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
+      if (payload.output_artifact_path !== undefined) task.output_artifact_path = payload.output_artifact_path.trim();
+      if (payload.output_summary !== undefined) task.output_summary = payload.output_summary.trim();
+      if (payload.executed_model !== undefined) task.executed_model = payload.executed_model.trim();
+      task.data_origin = "LIVE";
+      if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
+      else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
+      else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
+      else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
+      if (isIssueStatus(task.status)) {
+        task.reported_to_director = true;
+        task.escalated_level = "DIRECTOR";
+        if (!task.issue_reason) {
+          task.issue_reason =
+            task.status === "AGENT_ERROR"
+              ? "Agent gặp lỗi trong quá trình thực thi — tự động báo cáo Giám đốc phòng."
+              : task.status === "CANNOT_HANDLE"
+              ? "Vượt khả năng/thẩm quyền của Agent — tự động báo cáo Giám đốc phòng."
+              : "Công việc chậm tiến độ so với Deadline — tự động báo cáo Giám đốc phòng.";
+        }
       }
+    }
+
+    // R2-HIGH-01: Bump optimistic concurrency `record_version` on EVERY mutation inside lock,
+    // while keeping semantic `task_revision` bumped ONLY on spec-changing edits (EDIT_DETAILS spec fields / REASSIGN_AGENT)
+    // so routine UPDATE_STATUS / progress_pct / ESCALATE_UP NEVER breaks active run acceptance projection!
+    task.record_version = currentRecordVersion + 1;
+    task.updated_at = now;
+    latest.tasks[latestIdx] = {
+      ...task,
+      ...(cur.run_id && !task.run_id ? { run_id: cur.run_id } : {}),
+      ...(cur.last_projected_run_id ? { last_projected_run_id: cur.last_projected_run_id } : {}),
+      ...(cur.last_projected_attempt_no ? { last_projected_attempt_no: cur.last_projected_attempt_no } : {}),
+      ...(cur.last_projected_task_revision ? { last_projected_task_revision: cur.last_projected_task_revision } : {}),
+      ...(cur.last_acceptance_id ? { last_acceptance_id: cur.last_acceptance_id } : {}),
+    } as AgentTask;
+    writeJsonSafe(foundPath, latest);
+    return { task: latest.tasks[latestIdx], prevStatus };
+  });
+
+  const { task, prevStatus } = lockedResult;
+
+  if (mode === "ESCALATE_UP") {
+    const targetLevel = payload.escalate_to || "CHAIRMAN";
+    const ceoPath = getCeoBoardPath();
+    if (task.ceo_assignment_id) {
+      withFileLock(ceoPath, () => {
+        const board = readJsonSafe<CeoBoardStore>(ceoPath, { schema_version: "1.0.0", chairman_requests: [], ceo_assignments: [] });
+        const asg = board.ceo_assignments.find((a) => a.assignment_id === task.ceo_assignment_id);
+        if (asg) {
+          asg.status = targetLevel === "CHAIRMAN" ? "ESCALATED_TO_CHAIRMAN" : "BLOCKED_ISSUE";
+          asg.escalation_note = `[${task.task_id}] ${task.issue_reason || task.director_action_note}`;
+          asg.updated_at = now;
+          writeJsonSafe(ceoPath, board);
+        }
+      });
     }
 
     if (targetLevel === "CHAIRMAN") {
       const escPath = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json");
-      const escList = readJsonSafe<any[]>(escPath, []);
-      createdEsc = {
-        escalation_id: `ESC-${String(escList.length + 1).padStart(3, "0")}`,
-        priority: "HIGH",
-        status: "PENDING",
-        from_department: foundDept.id,
-        from_agent: `Giám đốc ${foundDept.name} (từ sự cố ${task.task_id} — ${task.agent_display_name})`,
-        title: `Xử lý sự cố công việc ${task.task_id}: ${task.title}`,
-        question: `Nhân sự ${task.agent_display_name} (${task.employee_code}) báo cáo tình trạng [${prevStatus}]: ${task.issue_reason || "Cần cấp trên tháo gỡ"}. ${task.director_action_note}`,
-        action_required: "Chủ tịch duyệt cấp tài nguyên, tháo gỡ vướng mắc hoặc chỉ đạo trực tiếp phòng ban.",
-        created_at: now,
-        chairman_decision_note: "",
-      };
-      escList.unshift(createdEsc);
-      writeJsonSafe(escPath, escList);
-    }
-  } else {
-    // Normal status / progress update
-    if (payload.status) task.status = payload.status;
-    if (payload.progress_pct !== undefined) task.progress_pct = Math.max(0, Math.min(100, Number(payload.progress_pct)));
-    if (payload.issue_reason !== undefined) task.issue_reason = payload.issue_reason.trim();
-    if (payload.output_artifact_path !== undefined) task.output_artifact_path = payload.output_artifact_path.trim();
-    if (payload.output_summary !== undefined) task.output_summary = payload.output_summary.trim();
-    if (payload.executed_model !== undefined) task.executed_model = payload.executed_model.trim();
-    task.data_origin = "LIVE";
-    if (task.status === "COMPLETED" || task.status === "DIRECTOR_RESOLVED") task.execution_stage = "SUCCEEDED";
-    else if (task.status === "IN_PROGRESS") task.execution_stage = "RUNNING";
-    else if (task.status === "AGENT_ERROR") task.execution_stage = "FAILED";
-    else if (task.status === "CANNOT_HANDLE") task.execution_stage = "BLOCKED_CAPABILITY";
-    if (isIssueStatus(task.status)) {
-      task.reported_to_director = true;
-      task.escalated_level = "DIRECTOR";
-      if (!task.issue_reason) {
-        task.issue_reason =
-          task.status === "AGENT_ERROR"
-            ? "Agent gặp lỗi trong quá trình thực thi — tự động báo cáo Giám đốc phòng."
-            : task.status === "CANNOT_HANDLE"
-            ? "Vượt khả năng/thẩm quyền của Agent — tự động báo cáo Giám đốc phòng."
-            : "Công việc chậm tiến độ so với Deadline — tự động báo cáo Giám đốc phòng.";
-      }
+      withFileLock(escPath, () => {
+        const escList = readJsonSafe<any[]>(escPath, []);
+        createdEsc = {
+          escalation_id: `ESC-${String(escList.length + 1).padStart(3, "0")}`,
+          priority: "HIGH",
+          status: "PENDING",
+          from_department: foundDept.id,
+          from_agent: `Giám đốc ${foundDept.name} (từ sự cố ${task.task_id} — ${task.agent_display_name})`,
+          title: `Xử lý sự cố công việc ${task.task_id}: ${task.title}`,
+          question: `Nhân sự ${task.agent_display_name} (${task.employee_code}) báo cáo tình trạng [${prevStatus}]: ${task.issue_reason || "Cần cấp trên tháo gỡ"}. ${task.director_action_note}`,
+          action_required: "Chủ tịch duyệt cấp tài nguyên, tháo gỡ vướng mắc hoặc chỉ đạo trực tiếp phòng ban.",
+          created_at: now,
+          chairman_decision_note: "",
+        };
+        escList.unshift(createdEsc);
+        writeJsonSafe(escPath, escList);
+      });
     }
   }
-
-  task.updated_at = now;
-  withFileLock(foundPath, () => {
-    const latest = readJsonSafe<DeptTasksStore>(foundPath, { schema_version: "1.0.0", department_id: foundDept.id, tasks: [] });
-    const latestIdx = (latest.tasks || []).findIndex((t) => t.task_id === taskId);
-    if (latestIdx !== -1) {
-      // HIGH-05: Preserve ALL runtime projection metadata if projector updated in parallel!
-      const cur = latest.tasks[latestIdx] as any;
-      latest.tasks[latestIdx] = {
-        ...task,
-        ...(cur.run_id && !task.run_id ? { run_id: cur.run_id } : {}),
-        ...(cur.last_projected_run_id ? { last_projected_run_id: cur.last_projected_run_id } : {}),
-        ...(cur.last_projected_attempt_no ? { last_projected_attempt_no: cur.last_projected_attempt_no } : {}),
-        ...(cur.last_projected_task_revision ? { last_projected_task_revision: cur.last_projected_task_revision } : {}),
-        ...(cur.last_acceptance_id ? { last_acceptance_id: cur.last_acceptance_id } : {}),
-      } as AgentTask;
-      writeJsonSafe(foundPath, latest);
-    } else {
-      foundStore.tasks[idx] = task;
-      writeJsonSafe(foundPath, foundStore);
-    }
-  });
 
   if (task.ceo_assignment_id && mode !== "ESCALATE_UP") {
     recalculateParentAssignmentFromTasks(task.ceo_assignment_id);

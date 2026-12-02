@@ -60,6 +60,9 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       reason: body.reason,
       checks: Array.isArray(body.checks) ? body.checks : undefined,
       artifact_hashes: Array.isArray(body.artifact_hashes) ? body.artifact_hashes : undefined,
+      expected_artifact_catalog_sha256: body.expected_artifact_catalog_sha256
+        ? String(body.expected_artifact_catalog_sha256)
+        : undefined,
       criteria_version: body.criteria_version ? Number(body.criteria_version) : undefined,
       expected_run_version: expectedRunVersion,
       successor_run_id: body.successor_run_id ?? null,

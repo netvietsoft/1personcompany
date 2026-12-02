@@ -133,8 +133,37 @@ export async function reconcileRunWithBackend(params: {
         }
 
         if (cancelReceipt.status === "ALREADY_FINISHED") {
+          // HIGH-05: Strict terminal mapping in Case 1 — NEVER coerce UNKNOWN/non-terminal into SUCCEEDED,
+          // and NEVER downgrade CANCEL_REQUESTED to RECONCILING!
           const snapAfter = await adapter.inspectSession(refForCancel);
-          const realEnd = snapAfter.state === "FAILED" ? "FAILED" : "SUCCEEDED";
+          const realEnd =
+            snapAfter.state === "COMPLETED"
+              ? "SUCCEEDED"
+              : snapAfter.state === "FAILED"
+              ? "FAILED"
+              : snapAfter.state === "CANCELLED"
+              ? "CANCELLED"
+              : null;
+          if (!realEnd) {
+            const unresolved = store.transitionRun(run.id, {
+              run_state: "CANCEL_REQUESTED",
+              observation_state: "STALE",
+              session_id: attached.id,
+              external_turn_id: m.external_turn_id || run.external_turn_id,
+              fencing_token: fencingToken,
+              event_type: "CANCEL_ALREADY_FINISHED_UNVERIFIED",
+              event_payload: {
+                external_agent_id: m.external_agent_id,
+                observed_state: snapAfter.state,
+              },
+            });
+            return {
+              run_id: runId,
+              action: "KEPT_RECONCILING",
+              run: unresolved,
+              detail: `Phiên '${m.external_agent_id}' báo ALREADY_FINISHED nhưng trạng thái đối soát là '${snapAfter.state}' — giữ CANCEL_REQUESTED/STALE, không tự suy diễn SUCCEEDED.`,
+            };
+          }
           const finRun = store.transitionRun(run.id, {
             run_state: realEnd,
             acceptance_state: realEnd === "SUCCEEDED" ? "PENDING" : undefined,
@@ -146,7 +175,7 @@ export async function reconcileRunWithBackend(params: {
             event_payload: { preserved_state: realEnd },
           });
           store.releaseSessionClaim(attached.id, run.id);
-          if (realEnd === "FAILED") store.releaseTaskClaim(run.task_id, run.id);
+          if (realEnd === "FAILED" || realEnd === "CANCELLED") store.releaseTaskClaim(run.task_id, run.id);
           confirmAllPendingCancelCommands(store, run.id, {
             target_session_id: attached.id,
             target_turn_id: m.external_turn_id || run.external_turn_id,
@@ -304,27 +333,37 @@ export async function reconcileRunWithBackend(params: {
     };
   }
 
+  const pendingCancelCmdsEarly = store.listPendingCancelCommandsForRun(run.id);
+  const hasCancelIntent = run.run_state === "CANCEL_REQUESTED" || pendingCancelCmdsEarly.length > 0;
+
   if (snap.state === "UNKNOWN") {
     const staleRun = store.transitionRun(run.id, {
-      run_state: "RECONCILING",
+      run_state: hasCancelIntent ? "CANCEL_REQUESTED" : "RECONCILING",
       observation_state: "DISCONNECTED",
       fencing_token: fencingToken,
       event_type: "OBSERVATION_DISCONNECTED",
       event_payload: { external_agent_id: session.external_agent_id },
     });
-    return { run_id: runId, action: "KEPT_RECONCILING", run: staleRun, detail: "Backend không trả trạng thái rõ — giữ RECONCILING." };
+    return {
+      run_id: runId,
+      action: "KEPT_RECONCILING",
+      run: staleRun,
+      detail: hasCancelIntent
+        ? "Backend không trả trạng thái rõ — giữ CANCEL_REQUESTED/DISCONNECTED."
+        : "Backend không trả trạng thái rõ — giữ RECONCILING.",
+    };
   }
 
   // Note (Section 7.3): Never deduce completion solely from IDLE snapshot when history is incomplete!
   if (snap.state === "IDLE" && !hist.history_complete) {
     const r = store.transitionRun(run.id, {
-      run_state: "RECONCILING",
+      run_state: hasCancelIntent ? "CANCEL_REQUESTED" : "RECONCILING",
       observation_state: "STALE",
       fencing_token: fencingToken,
       event_type: "IDLE_WITHOUT_COMPLETE_HISTORY",
       event_payload: { note: "Không suy hoàn thành chỉ từ snapshot IDLE khi thiếu lịch sử turn." },
     });
-    return { run_id: runId, action: "KEPT_RECONCILING", run: r, detail: "IDLE nhưng thiếu history_complete — giữ RECONCILING." };
+    return { run_id: runId, action: "KEPT_RECONCILING", run: r, detail: "IDLE nhưng thiếu history_complete — giữ nguyên trạng thái chờ đối soát." };
   }
 
   if (snap.state === "COMPLETED") {
@@ -383,9 +422,10 @@ export async function reconcileRunWithBackend(params: {
     return { run_id: runId, action: "UPDATED", run: cancRun, detail: "Đã xác nhận hủy phiên từ backend." };
   }
 
-  // Priority 3 & HIGH-04: If run is CANCEL_REQUESTED while known backend session is still active, forward cancel!
-  if (run.run_state === "CANCEL_REQUESTED" && !["COMPLETED", "FAILED", "CANCELLED"].includes(snap.state)) {
-    const pendingCancelCmds = store.listPendingCancelCommandsForRun(run.id);
+  // Priority 3 & HIGH-05: If run is CANCEL_REQUESTED OR has ANY pending CANCEL_RUN command while backend is active,
+  // ALWAYS forward cancel and NEVER resurrect to RUNNING!
+  const pendingCancelCmds = store.listPendingCancelCommandsForRun(run.id);
+  if ((run.run_state === "CANCEL_REQUESTED" || pendingCancelCmds.length > 0) && !["COMPLETED", "FAILED", "CANCELLED"].includes(snap.state)) {
     const primaryCancelCmd = pendingCancelCmds[0];
     const cancelReceipt = await adapter.cancel({
       run_id: run.id,
@@ -411,9 +451,54 @@ export async function reconcileRunWithBackend(params: {
       });
       return { run_id: runId, action: "UPDATED", run: cancRun, detail: "Đã chuyển tiếp lệnh hủy và xác nhận CANCELLED." };
     }
+    if (cancelReceipt.status === "ACCEPTED") {
+      const waitCancel = store.transitionRun(run.id, {
+        run_state: "CANCEL_REQUESTED",
+        observation_state: "FRESH",
+        fencing_token: fencingToken,
+        event_type: "CANCEL_ACCEPTED_WAITING_EXIT",
+        event_payload: {
+          external_agent_id: session.external_agent_id,
+          detail: cancelReceipt.error || "Backend đã nhận lệnh hủy, đang chờ tiến trình thoát hẳn.",
+        },
+      });
+      return {
+        run_id: runId,
+        action: "KEPT_RECONCILING",
+        run: waitCancel,
+        detail: "Backend đã nhận lệnh hủy (ACCEPTED), giữ CANCEL_REQUESTED chờ tiến trình thoát hẳn.",
+      };
+    }
     if (cancelReceipt.status === "ALREADY_FINISHED") {
+      // v2.4 Finding #5 (HIGH-05): NEVER coerce UNKNOWN / non-terminal states into SUCCEEDED,
+      // and NEVER downgrade CANCEL_REQUESTED -> RECONCILING!
       const snapAfter = await adapter.inspectSession(ref);
-      const realEnd = snapAfter.state === "FAILED" ? "FAILED" : "SUCCEEDED";
+      const realEnd =
+        snapAfter.state === "COMPLETED"
+          ? "SUCCEEDED"
+          : snapAfter.state === "FAILED"
+          ? "FAILED"
+          : snapAfter.state === "CANCELLED"
+          ? "CANCELLED"
+          : null;
+      if (!realEnd) {
+        const unresolved = store.transitionRun(run.id, {
+          run_state: "CANCEL_REQUESTED",
+          observation_state: "STALE",
+          fencing_token: fencingToken,
+          event_type: "CANCEL_ALREADY_FINISHED_UNVERIFIED",
+          event_payload: {
+            observed_state: snapAfter.state,
+            detail: "Backend báo ALREADY_FINISHED nhưng inspectSession không trả trạng thái kết thúc xác thực.",
+          },
+        });
+        return {
+          run_id: runId,
+          action: "KEPT_RECONCILING",
+          run: unresolved,
+          detail: `Backend báo ALREADY_FINISHED nhưng trạng thái đối soát là '${snapAfter.state}' — giữ CANCEL_REQUESTED/STALE, không tự suy diễn SUCCEEDED.`,
+        };
+      }
       const finRun = store.transitionRun(run.id, {
         run_state: realEnd,
         acceptance_state: realEnd === "SUCCEEDED" ? "PENDING" : undefined,
@@ -423,7 +508,7 @@ export async function reconcileRunWithBackend(params: {
         event_payload: { preserved_state: realEnd },
       });
       store.releaseSessionClaim(session.id, run.id);
-      if (realEnd === "FAILED") store.releaseTaskClaim(run.task_id, run.id);
+      if (realEnd === "FAILED" || realEnd === "CANCELLED") store.releaseTaskClaim(run.task_id, run.id);
       confirmAllPendingCancelCommands(store, run.id, {
         target_session_id: session.id,
         target_turn_id: run.external_turn_id,

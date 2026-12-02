@@ -515,6 +515,202 @@ export interface RecordCheckReceiptInput {
   output_text?: string;
   output_digest?: string;
   detail?: string;
+  expected_artifact_catalog_sha256?: string;
+  execution_id?: string;
+  commit_sha?: string;
+  tree_digest?: string;
+}
+
+/**
+ * v2.4 Finding #3: Deterministic digest of the active verified artifact catalog for a run.
+ * Changing, adding, or superseding ANY artifact changes this digest and invalidates stale manual approvals!
+ */
+export function computeArtifactCatalogSha256(artifacts: RuntimeArtifactRecord[]): string {
+  const active = (artifacts || [])
+    .filter((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch)
+    .map((a) => [
+      String(a.artifact_role || "primary_report"),
+      String(a.output_relative_path || "").replace(/\\/g, "/"),
+      String(a.sha256 || ""),
+    ])
+    .sort((x, y) => x.join("|").localeCompare(y.join("|")));
+  return crypto.createHash("sha256").update(JSON.stringify(active), "utf-8").digest("hex");
+}
+
+export interface EffectiveCheckStatus {
+  check_name: string;
+  check_kind: "MACHINE" | "MANUAL";
+  status: "PASSED" | "FAILED" | "MISSING" | "STALE_CATALOG";
+  passed: boolean;
+  receipt_id?: string;
+  reviewer_actor?: string;
+  artifact_sha256?: string;
+  artifact_catalog_sha256?: string;
+  execution_id?: string;
+  commit_sha?: string;
+  tree_digest?: string;
+  exit_code?: number | null;
+  command?: string;
+  detail?: string;
+  recorded_at?: string;
+}
+
+/**
+ * Single source of truth for effective check state shared by BOTH server acceptance (`submitAcceptanceDecision`)
+ * AND Web Portal API/UI (`GET /api/runtime/v1/runs/[id]` -> `RuntimeCoordinatorV2Panel`).
+ * - Latest-wins chronological evaluation (newer FAIL ALWAYS invalidates older PASS!).
+ * - MACHINE receipts MUST pass HMAC attestation, exit_code === 0, task_revision, non-executing actor, and active artifact SHA.
+ * - MANUAL receipts MUST match BOTH `run.task_revision` AND current `artifact_catalog_sha256` (changing artifacts requires re-review!).
+ */
+export function evaluateEffectiveCheckReceipts(
+  root: string,
+  run: RuntimeRunRecord,
+  activeValidArtifacts: RuntimeArtifactRecord[],
+  persistedReceipts: RuntimeCheckReceiptRecord[]
+): {
+  catalogSha: string;
+  validMachineReceiptsByName: Map<string, RuntimeCheckReceiptRecord>;
+  failedMachineReceiptsByName: Map<string, RuntimeCheckReceiptRecord>;
+  validManualReceiptsByName: Map<string, RuntimeCheckReceiptRecord>;
+  failedManualReceiptsByName: Map<string, RuntimeCheckReceiptRecord>;
+  staleManualReceiptsByName: Map<string, RuntimeCheckReceiptRecord>;
+  effectiveChecks: Record<string, EffectiveCheckStatus>;
+} {
+  const catalogSha = computeArtifactCatalogSha256(activeValidArtifacts);
+  const verifiedSet = new Set(activeValidArtifacts.map((a) => a.sha256));
+  const validMachineReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
+  const failedMachineReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
+  const validManualReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
+  const failedManualReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
+  const staleManualReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
+  const effectiveChecks: Record<string, EffectiveCheckStatus> = {};
+
+  for (const r of persistedReceipts) {
+    if (r.task_revision !== run.task_revision) continue;
+    const expectedKindForName = isManualCheckName(r.check_name) ? "MANUAL" : "MACHINE";
+    // HIGH-04: Ignore any mismatched (check_name, check_kind) receipt so a MANUAL receipt can NEVER spoof a MACHINE check!
+    if (r.check_kind !== expectedKindForName) continue;
+    if (r.check_kind === "MACHINE") {
+      const shaBoundOk = verifiedSet.size === 0 || (Boolean(r.artifact_sha256) && verifiedSet.has(r.artifact_sha256));
+      let hmacOk = false;
+      try {
+        hmacOk = verifyMachineCheckAttestation(root, r);
+      } catch {
+        hmacOk = false;
+      }
+      const actorOk = !run.employee_id || r.reviewer_actor !== run.employee_id;
+      if (r.passed && r.exit_code === 0 && shaBoundOk && hmacOk && actorOk) {
+        validMachineReceiptsByName.set(r.check_name, r);
+        failedMachineReceiptsByName.delete(r.check_name);
+        effectiveChecks[r.check_name] = {
+          check_name: r.check_name,
+          check_kind: "MACHINE",
+          status: "PASSED",
+          passed: true,
+          receipt_id: r.id,
+          reviewer_actor: r.reviewer_actor,
+          artifact_sha256: r.artifact_sha256,
+          artifact_catalog_sha256: r.artifact_catalog_sha256,
+          execution_id: r.execution_id,
+          commit_sha: r.commit_sha,
+          tree_digest: r.tree_digest,
+          exit_code: r.exit_code,
+          command: r.command,
+          detail: r.detail,
+          recorded_at: r.recorded_at,
+        };
+      } else {
+        validMachineReceiptsByName.delete(r.check_name);
+        failedMachineReceiptsByName.set(r.check_name, r);
+        const failReason = !r.passed || r.exit_code !== 0
+          ? `exit=${r.exit_code}`
+          : !shaBoundOk
+            ? "artifact_sha_stale"
+            : !hmacOk
+              ? "hmac_invalid"
+              : "self_attestation_blocked";
+        effectiveChecks[r.check_name] = {
+          check_name: r.check_name,
+          check_kind: "MACHINE",
+          status: "FAILED",
+          passed: false,
+          receipt_id: r.id,
+          reviewer_actor: r.reviewer_actor,
+          artifact_sha256: r.artifact_sha256,
+          artifact_catalog_sha256: r.artifact_catalog_sha256,
+          execution_id: r.execution_id,
+          commit_sha: r.commit_sha,
+          tree_digest: r.tree_digest,
+          exit_code: r.exit_code,
+          command: r.command,
+          detail: `${failReason}: ${r.detail || r.command}`,
+          recorded_at: r.recorded_at,
+        };
+      }
+    } else if (r.check_kind === "MANUAL") {
+      const reviewerOk = !run.employee_id || r.reviewer_actor !== run.employee_id;
+      const catalogBoundOk = Boolean(r.artifact_catalog_sha256) && r.artifact_catalog_sha256 === catalogSha;
+      if (r.passed && reviewerOk && catalogBoundOk) {
+        validManualReceiptsByName.set(r.check_name, r);
+        failedManualReceiptsByName.delete(r.check_name);
+        staleManualReceiptsByName.delete(r.check_name);
+        effectiveChecks[r.check_name] = {
+          check_name: r.check_name,
+          check_kind: "MANUAL",
+          status: "PASSED",
+          passed: true,
+          receipt_id: r.id,
+          reviewer_actor: r.reviewer_actor,
+          artifact_sha256: r.artifact_sha256,
+          artifact_catalog_sha256: r.artifact_catalog_sha256,
+          detail: r.detail,
+          recorded_at: r.recorded_at,
+        };
+      } else if (r.passed && reviewerOk && !catalogBoundOk) {
+        validManualReceiptsByName.delete(r.check_name);
+        failedManualReceiptsByName.delete(r.check_name);
+        staleManualReceiptsByName.set(r.check_name, r);
+        effectiveChecks[r.check_name] = {
+          check_name: r.check_name,
+          check_kind: "MANUAL",
+          status: "STALE_CATALOG",
+          passed: false,
+          receipt_id: r.id,
+          reviewer_actor: r.reviewer_actor,
+          artifact_sha256: r.artifact_sha256,
+          artifact_catalog_sha256: r.artifact_catalog_sha256,
+          detail: "Danh mục artifact đã thay đổi sau lần duyệt tay trước — bắt buộc duyệt lại.",
+          recorded_at: r.recorded_at,
+        };
+      } else {
+        validManualReceiptsByName.delete(r.check_name);
+        staleManualReceiptsByName.delete(r.check_name);
+        failedManualReceiptsByName.set(r.check_name, r);
+        effectiveChecks[r.check_name] = {
+          check_name: r.check_name,
+          check_kind: "MANUAL",
+          status: "FAILED",
+          passed: false,
+          receipt_id: r.id,
+          reviewer_actor: r.reviewer_actor,
+          artifact_sha256: r.artifact_sha256,
+          artifact_catalog_sha256: r.artifact_catalog_sha256,
+          detail: r.detail || "manual_review_failed",
+          recorded_at: r.recorded_at,
+        };
+      }
+    }
+  }
+
+  return {
+    catalogSha,
+    validMachineReceiptsByName,
+    failedMachineReceiptsByName,
+    validManualReceiptsByName,
+    failedManualReceiptsByName,
+    staleManualReceiptsByName,
+    effectiveChecks,
+  };
 }
 
 // NEW-CRIT-01: ONLY pure, read-only, in-process artifact verification checks are executable in Web Portal HTTP routes!
@@ -644,13 +840,33 @@ export function recordCheckReceiptForRun(
   if (!checkName) {
     throw new RuntimeApiError(400, "INVALID_REQUEST", "Thiếu tên tiêu chí kiểm tra (check_name).");
   }
-  const kind: "MACHINE" | "MANUAL" = input.check_kind || (isManualCheckName(checkName) ? "MANUAL" : "MACHINE");
+  const expectedKind: "MACHINE" | "MANUAL" = isManualCheckName(checkName) ? "MANUAL" : "MACHINE";
+  // HIGH-04: Reject mismatched (check_name, check_kind) so MANUAL can NEVER spoof a MACHINE check or vice versa!
+  if (input.check_kind && input.check_kind !== expectedKind) {
+    throw new RuntimeApiError(
+      422,
+      "POLICY_BLOCKED",
+      `Tiêu chí '${checkName}' bắt buộc phải có loại '${expectedKind}', không được ghi loại '${input.check_kind}'.`
+    );
+  }
+  const kind: "MACHINE" | "MANUAL" = expectedKind;
   const mode: "execute" | "attest" = input.mode === "execute" ? "execute" : "attest";
 
   // Bind against active verified artifacts of THIS run on disk!
   const activeArtifacts = store
     .listArtifactsForRun(runId)
     .filter((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch);
+  const catalogSha = computeArtifactCatalogSha256(activeArtifacts);
+  if (
+    input.expected_artifact_catalog_sha256 &&
+    String(input.expected_artifact_catalog_sha256).trim() !== catalogSha
+  ) {
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      `Danh mục artifact đã thay đổi (${catalogSha.slice(0, 12)} != ${String(input.expected_artifact_catalog_sha256).slice(0, 12)}) — cần kiểm tra lại phiên bản tệp hiện tại.`
+    );
+  }
   let boundSha = String(input.artifact_sha256 || "").trim();
   if (boundSha) {
     const matched = activeArtifacts.find((a) => a.sha256 === boundSha);
@@ -701,6 +917,7 @@ export function recordCheckReceiptForRun(
       command: "",
       exit_code: null,
       artifact_sha256: boundSha,
+      artifact_catalog_sha256: catalogSha,
       reviewer_actor: principal.actor_id,
       output_digest: "",
       detail: String(input.detail || `Duyệt tay bởi ${principal.actor_id}`).slice(0, 500),
@@ -735,6 +952,10 @@ export function recordCheckReceiptForRun(
       command: execRes.command.slice(0, 300),
       exit_code: execRes.exitCode,
       artifact_sha256: boundSha,
+      artifact_catalog_sha256: catalogSha,
+      execution_id: String(input.execution_id || ""),
+      commit_sha: String(input.commit_sha || ""),
+      tree_digest: String(input.tree_digest || ""),
       reviewer_actor: `server-verifier:${principal.actor_id}`,
       output_digest: attestedDigest,
       detail: execRes.detail.slice(0, 500),
@@ -803,6 +1024,10 @@ export function recordCheckReceiptForRun(
     command: command.slice(0, 300),
     exit_code: exitCode,
     artifact_sha256: boundSha,
+    artifact_catalog_sha256: catalogSha,
+    execution_id: String(input.execution_id || ""),
+    commit_sha: String(input.commit_sha || ""),
+    tree_digest: String(input.tree_digest || ""),
     reviewer_actor: principal.actor_id,
     output_digest: attestedDigest,
     detail: String(input.detail || `cmd="${command}" exit=${exitCode}`).slice(0, 500),
@@ -814,6 +1039,7 @@ export interface SubmitAcceptanceInput {
   reason?: string;
   checks?: Array<{ name: string; passed: boolean; detail?: string }>;
   artifact_hashes?: string[];
+  expected_artifact_catalog_sha256?: string;
   criteria_version?: number;
   expected_run_version?: number;
   successor_run_id?: string | null;
@@ -998,36 +1224,34 @@ export function submitAcceptanceDecision(
     }
   }
 
-  // CRIT-01: Latest-wins chronological receipt evaluation + mandatory HMAC attestation verification!
+  // CRIT-01 + v2.4 Finding #3: Shared single-source-of-truth evaluation (latest-wins + catalog binding for MANUAL)!
   const persistedReceipts = store.listCheckReceiptsForRun(runId);
-  const validMachineReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
-  const failedMachineReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
-  const validManualReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
-  const failedManualReceiptsByName = new Map<string, RuntimeCheckReceiptRecord>();
-  for (const r of persistedReceipts) {
-    if (r.task_revision !== run.task_revision) continue;
-    if (r.check_kind === "MACHINE") {
-      const shaBoundOk = verifiedSet.size === 0 || (Boolean(r.artifact_sha256) && verifiedSet.has(r.artifact_sha256));
-      const hmacOk = verifyMachineCheckAttestation(store.root, r);
-      const actorOk = !run.employee_id || r.reviewer_actor !== run.employee_id;
-      if (r.passed && r.exit_code === 0 && shaBoundOk && hmacOk && actorOk) {
-        validMachineReceiptsByName.set(r.check_name, r);
-        failedMachineReceiptsByName.delete(r.check_name);
-      } else {
-        // Newer FAIL, non-zero exit, stale SHA, or tampered HMAC invalidates any older PASS!
-        validMachineReceiptsByName.delete(r.check_name);
-        failedMachineReceiptsByName.set(r.check_name, r);
-      }
-    } else if (r.check_kind === "MANUAL") {
-      const reviewerOk = !run.employee_id || r.reviewer_actor !== run.employee_id;
-      if (r.passed && reviewerOk) {
-        validManualReceiptsByName.set(r.check_name, r);
-        failedManualReceiptsByName.delete(r.check_name);
-      } else {
-        validManualReceiptsByName.delete(r.check_name);
-        failedManualReceiptsByName.set(r.check_name, r);
-      }
-    }
+  const verifiedArtifactsList = validArtifacts.filter((a) => verifiedSet.has(a.sha256));
+  const evaluated = evaluateEffectiveCheckReceipts(store.root, run, verifiedArtifactsList, persistedReceipts);
+  const {
+    catalogSha,
+    validMachineReceiptsByName,
+    failedMachineReceiptsByName,
+    validManualReceiptsByName,
+    failedManualReceiptsByName,
+    staleManualReceiptsByName,
+  } = evaluated;
+
+  const providedCatalogSha = String(input.expected_artifact_catalog_sha256 || "").trim();
+  if (input.decision === "PASSED" && providedCatalogSha && providedCatalogSha !== catalogSha) {
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      `Danh mục artifact đã thay đổi (${catalogSha.slice(0, 12)} != ${providedCatalogSha.slice(0, 12)}) — bắt buộc xem lại tệp mới trước khi duyệt.`
+    );
+  }
+  // CRIT-03: Whenever an earlier manual review became STALE_CATALOG (artifacts changed), caller CANNOT omit expected_artifact_catalog_sha256!
+  if (input.decision === "PASSED" && staleManualReceiptsByName.size > 0 && providedCatalogSha !== catalogSha) {
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      `Danh mục artifact đã thay đổi sau lần duyệt tay trước (catalog hiện tại: ${catalogSha.slice(0, 12)}) — bắt buộc xác nhận expected_artifact_catalog_sha256 mới và duyệt lại.`
+    );
   }
 
   const callerChecks = Array.isArray(input.checks)
@@ -1043,6 +1267,22 @@ export function submitAcceptanceDecision(
         };
       })
     : [];
+
+  // CRIT-03: If caller sends inline manual approval alongside explicit artifact_hashes, it must cover ALL active disk artifacts (block stale subset!)
+  const hasInlineManualApproval = callerChecks.some((c) => c.check_kind === "MANUAL" && c.passed === true);
+  if (
+    input.decision === "PASSED" &&
+    hasInlineManualApproval &&
+    Array.isArray(input.artifact_hashes) &&
+    input.artifact_hashes.length > 0 &&
+    verifiedHashes.some((h) => !input.artifact_hashes!.includes(h))
+  ) {
+    throw new RuntimeApiError(
+      409,
+      "VERSION_CONFLICT",
+      "Danh sách artifact_hashes khi duyệt tay không khớp toàn bộ tệp hiệu lực hiện tại trên ổ đĩa — bắt buộc duyệt lại bộ tệp đầy đủ."
+    );
+  }
 
   const receiptChecks: Array<{
     name: string;
@@ -1094,6 +1334,7 @@ export function submitAcceptanceDecision(
   }
 
   const mergedChecks = [...serverChecks, ...receiptChecks, ...callerChecks];
+  const pendingInlineManualReceipts: string[] = [];
 
   if (input.decision === "PASSED") {
     // Priority 2 & 4 (F-02): Enforce task-locked required checks — MACHINE checks MUST have persisted attested MACHINE receipts!
@@ -1106,25 +1347,22 @@ export function submitAcceptanceDecision(
         if (isManualCheckName(reqName)) {
           const hasManualReceipt = validManualReceiptsByName.has(reqName);
           const hasFailedManualReceipt = failedManualReceiptsByName.has(reqName);
-          const hasCallerManualPass = !hasFailedManualReceipt && callerChecks.some((c) => c.name === reqName && c.passed === true);
+          const hasStaleManualReceipt = staleManualReceiptsByName.has(reqName);
+          // CRIT-03: If an earlier manual receipt became STALE_CATALOG, inline approval is ONLY valid when caller explicitly confirmed current catalogSha!
+          const catalogConfirmed = providedCatalogSha === catalogSha;
+          const hasCallerManualPass =
+            !hasFailedManualReceipt &&
+            (!hasStaleManualReceipt || catalogConfirmed) &&
+            callerChecks.some((c) => c.name === reqName && c.passed === true);
           if (!hasManualReceipt && !hasCallerManualPass) {
-            missingOrInvalid.push(`${reqName} (cần xác nhận duyệt tay đạt bởi người duyệt độc lập)`);
+            missingOrInvalid.push(
+              hasStaleManualReceipt
+                ? `${reqName} (lần duyệt tay trước gắn với danh mục artifact cũ — tệp đã thay đổi nên bắt buộc duyệt lại)`
+                : `${reqName} (cần xác nhận duyệt tay đạt bởi người duyệt độc lập)`
+            );
           } else if (!hasManualReceipt && hasCallerManualPass) {
-            // Persist manual review receipt with reviewer identity for audit trail!
-            store.recordCheckReceipt({
-              run_id: run.id,
-              task_id: run.task_id,
-              task_revision: run.task_revision,
-              check_name: reqName,
-              check_kind: "MANUAL",
-              passed: true,
-              command: "",
-              exit_code: null,
-              artifact_sha256: verifiedHashes[0] || "",
-              reviewer_actor: principal.actor_id,
-              output_digest: "",
-              detail: `Xác nhận duyệt tay khi nghiệm thu bởi ${principal.actor_id}`,
-            });
+            // Defer persistence into atomic acceptance transaction AFTER all validations & version CAS pass!
+            pendingInlineManualReceipts.push(reqName);
           }
         } else {
           // MACHINE check: caller checkbox CANNOT bypass missing/failed/unverified attested MACHINE receipt!
@@ -1154,16 +1392,38 @@ export function submitAcceptanceDecision(
     }
   }
 
-  const result = store.recordAcceptance({
-    run_id: runId,
-    criteria_version: lockedCriteriaVersion,
-    artifact_hashes: verifiedHashes,
-    checks: mergedChecks,
-    decision: input.decision,
-    reason: (input.reason || "").trim() || (input.decision === "PASSED" ? "Đạt tiêu chí nghiệm thu." : "Không đạt / Đã bị thay thế."),
-    successor_run_id: input.successor_run_id ?? null,
-    actor: principal.actor_id,
-    expected_run_version: input.expected_run_version,
+  // CRIT-03: Execute acceptance CAS + any inline manual check receipts atomically inside ONE SQLite transaction!
+  // If expected_run_version conflicts (409), zero stray MANUAL receipts are written!
+  const result = store.withTransaction(() => {
+    const accRes = store.recordAcceptance({
+      run_id: runId,
+      criteria_version: lockedCriteriaVersion,
+      artifact_hashes: verifiedHashes,
+      checks: mergedChecks,
+      decision: input.decision,
+      reason: (input.reason || "").trim() || (input.decision === "PASSED" ? "Đạt tiêu chí nghiệm thu." : "Không đạt / Đã bị thay thế."),
+      successor_run_id: input.successor_run_id ?? null,
+      actor: principal.actor_id,
+      expected_run_version: input.expected_run_version,
+    });
+    for (const reqName of pendingInlineManualReceipts) {
+      store.recordCheckReceipt({
+        run_id: run.id,
+        task_id: run.task_id,
+        task_revision: run.task_revision,
+        check_name: reqName,
+        check_kind: "MANUAL",
+        passed: true,
+        command: "",
+        exit_code: null,
+        artifact_sha256: verifiedHashes[0] || "",
+        artifact_catalog_sha256: catalogSha,
+        reviewer_actor: principal.actor_id,
+        output_digest: "",
+        detail: `Xác nhận duyệt tay khi nghiệm thu bởi ${principal.actor_id} (catalog:${catalogSha.slice(0, 12)})`,
+      });
+    }
+    return accRes;
   });
 
   const projection = drainRuntimeOutbox(store);

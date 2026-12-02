@@ -132,7 +132,7 @@ export class NativeNextAiAdapter implements AgentRuntimeAdapter {
         ? "FAILED"
         : st === "CANCELLED"
         ? "CANCELLED"
-        : st === "RUNNING" || st === "QUEUED"
+        : st === "RUNNING" || st === "QUEUED" || st === "CANCEL_REQUESTED"
         ? "RUNNING"
         : "UNKNOWN";
     return {
@@ -143,6 +143,10 @@ export class NativeNextAiAdapter implements AgentRuntimeAdapter {
       output_text: j.result_text || "",
       error: j.error || "",
       observed_at: nowIso(),
+      raw: {
+        daemon_status: st,
+        process_exited: j.process_exited ?? null,
+      },
     };
   }
 
@@ -222,8 +226,32 @@ export class NativeNextAiAdapter implements AgentRuntimeAdapter {
     }
     try {
       const r = await cancelCliJob(jobId);
+      if (r.already_finished) {
+        return {
+          status: "ALREADY_FINISHED",
+          external_turn_id: jobId,
+          observed_at: nowIso(),
+          raw: r,
+        };
+      }
+      if (r.cancelled && r.process_exited === true) {
+        return {
+          status: "CONFIRMED",
+          external_turn_id: jobId,
+          observed_at: nowIso(),
+          raw: r,
+        };
+      }
+      if (r.accepted) {
+        return {
+          status: "ACCEPTED",
+          external_turn_id: jobId,
+          observed_at: nowIso(),
+          raw: r,
+        };
+      }
       return {
-        status: r.cancelled ? "CONFIRMED" : "UNKNOWN",
+        status: "UNKNOWN",
         external_turn_id: jobId,
         observed_at: nowIso(),
         raw: r,

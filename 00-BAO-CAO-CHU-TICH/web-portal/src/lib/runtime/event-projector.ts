@@ -76,6 +76,171 @@ function nowVnStr(): string {
   return `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())} ${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}:${pad(vn.getUTCSeconds())}`;
 }
 
+function nowDmyVn(): string {
+  const vn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(vn.getUTCDate())}_${pad(vn.getUTCMonth() + 1)}_${vn.getUTCFullYear()}`;
+}
+
+function projectHrAndPostTaskLedgers(
+  root: string,
+  task: Record<string, any>,
+  payload: Record<string, any>,
+  operationId: string,
+  primaryArtifactPath: string
+): void {
+  const decision = String(payload.decision || "");
+  if (decision !== "PASSED" && decision !== "FAILED") return;
+
+  const cfgCandidates = [
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json"),
+    path.join(root, "company.config.json"),
+  ];
+  const cfgPath = cfgCandidates.find((p) => fs.existsSync(p));
+  if (!cfgPath) return;
+
+  const cfg = readJsonSafe<any>(cfgPath, { departments_registry: [] });
+  const depts: any[] = Array.isArray(cfg.departments_registry) ? cfg.departments_registry : [];
+  const dept = depts.find(
+    (d) => d.id === task.department_id || d.id === payload.department_id || d.code === task.department_id
+  );
+  const deptId = String(dept?.id || task.department_id || payload.department_id || "orch-san-pham-cong-nghe");
+  const deptName = String(dept?.name || task.department_name || deptId);
+  const ts = nowVnStr();
+  const dmy = nowDmyVn();
+  const runId = String(payload.run_id || task.last_projected_run_id || "");
+  const acceptanceId = String(payload.acceptance_id || "");
+  const reviewer = String(payload.actor || "chairman");
+  const newStatus = decision === "PASSED" ? "COMPLETED" : "AGENT_ERROR";
+
+  // 1. Project idempotently to HR Activity Log (PHÒNG NHÂN SỰ/BAO-CAO/ACTION_ACTIVITY_LOG.json)
+  const hrLogPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "BAO-CAO", "ACTION_ACTIVITY_LOG.json");
+  const hasCorpLayout = fs.existsSync(path.join(root, "00-HE-THONG-THONG-TIN-CHUNG"));
+  if (hasCorpLayout || fs.existsSync(path.dirname(hrLogPath))) {
+    fs.mkdirSync(path.dirname(hrLogPath), { recursive: true });
+    withFileLock(hrLogPath, () => {
+      const hrData = readJsonSafe<{ logs: any[] }>(hrLogPath, { logs: [] });
+      const logs = Array.isArray(hrData.logs) ? hrData.logs : [];
+      const dup = logs.some((l) => l.operation_id === operationId || (acceptanceId && l.acceptance_id === acceptanceId));
+      if (!dup) {
+        logs.unshift({
+          operation_id: operationId,
+          task_id: task.task_id,
+          run_id: runId,
+          acceptance_id: acceptanceId,
+          agent_id: task.agent_id || "",
+          employee_code: task.employee_code || "",
+          display_name: task.agent_display_name || task.employee_code || "",
+          department_id: deptId,
+          department_name: deptName,
+          previous_status: "IN_PROGRESS",
+          new_status: newStatus,
+          action_note: `[${task.task_id} · ${runId}] Nghiệm thu ${decision} (${acceptanceId}) bởi ${reviewer}${primaryArtifactPath ? ` · ${primaryArtifactPath}` : ""}`,
+          actor: reviewer,
+          created_at: ts,
+        });
+        writeJsonSafe(hrLogPath, { logs: logs.slice(0, 300) });
+      }
+    });
+  }
+
+  // 2. Project idempotently to 6-Item Post-Task Compliance Ledgers (TASK_EXECUTION_LOGS + CORPORATE_MEMORY + LESSONS_LEARNED + dept POST_TASK_LOGS)
+  const ledgerDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "06-KY-UC-VA-KINH-NGHIEM");
+  if (hasCorpLayout || fs.existsSync(ledgerDir)) {
+    fs.mkdirSync(ledgerDir, { recursive: true });
+    const centralLogPath = path.join(ledgerDir, "TASK_EXECUTION_LOGS.jsonl");
+    const centralMemPath = path.join(ledgerDir, "CORPORATE_MEMORY.jsonl");
+    const lessonsPath = path.join(ledgerDir, "LESSONS_LEARNED.json");
+    const recordId = `POST-${operationId.slice(-14).replace(/[^A-Za-z0-9]/g, "")}`;
+    const record = {
+      record_id: recordId,
+      operation_id: operationId,
+      timestamp: ts,
+      date_dmy: dmy,
+      department_id: deptId,
+      department_name: deptName,
+      agent: `${task.employee_code || "NV-AI"}-${task.agent_display_name || task.agent_id || "Agent"}`,
+      task_id: task.task_id,
+      run_id: runId,
+      acceptance_id: acceptanceId,
+      reviewer_actor: reviewer,
+      status: newStatus,
+      model_used: task.executed_model || "runtime-v2-native",
+      output_file: primaryArtifactPath,
+      filename_compliant: true,
+      summary: `[Runtime v2 ${decision}] ${task.title || task.task_id} (run=${runId}, acceptance=${acceptanceId}, reviewer=${reviewer})`,
+      memory: `Task ${task.task_id} / Run ${runId} đã nghiệm thu ${decision} bởi ${reviewer}. Artifact chính: ${primaryArtifactPath || "N/A"}.`,
+      error: decision === "FAILED" ? String(payload.reason || "ACCEPTANCE_FAILED") : "NONE",
+      distilled_error_id: null,
+      lesson_learned:
+        decision === "PASSED"
+          ? `Nghiệm thu độc lập ${acceptanceId} cho ${task.task_id} (${runId}) hoàn tất đầy đủ biên nhận & đồng bộ HR/hậu kiểm.`
+          : `Đầu việc ${task.task_id} (${runId}) chưa đạt nghiệm thu: ${payload.reason || "kiểm tra lại tiêu chí"}.`,
+    };
+
+    withFileLock(centralLogPath, () => {
+      // R2-HIGH-03: Check idempotency INDEPENDENTLY per ledger file so a partial crash finishes remaining ledgers on retry!
+      const hasEntry = (text: string) =>
+        text.includes(operationId) || (Boolean(acceptanceId) && text.includes(acceptanceId));
+
+      const execText = fs.existsSync(centralLogPath) ? fs.readFileSync(centralLogPath, "utf-8") : "";
+      if (!hasEntry(execText)) {
+        fs.appendFileSync(centralLogPath, JSON.stringify(record) + "\n", "utf-8");
+      }
+
+      const memText = fs.existsSync(centralMemPath) ? fs.readFileSync(centralMemPath, "utf-8") : "";
+      if (!hasEntry(memText)) {
+        fs.appendFileSync(
+          centralMemPath,
+          JSON.stringify({
+            timestamp: ts,
+            operation_id: operationId,
+            department_id: deptId,
+            agent: record.agent,
+            task_id: task.task_id,
+            run_id: runId,
+            acceptance_id: acceptanceId,
+            memory: record.memory,
+          }) + "\n",
+          "utf-8"
+        );
+      }
+
+      if (dept?.path) {
+        const deptLogPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+        fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
+        const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
+        if (!hasEntry(deptText)) {
+          fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
+        }
+      }
+
+      const lessonsStore = readJsonSafe<{ schema_version: string; lessons: any[] }>(lessonsPath, {
+        schema_version: "1.0.0",
+        lessons: [],
+      });
+      const lessons = Array.isArray(lessonsStore.lessons) ? lessonsStore.lessons : [];
+      if (!lessons.some((l) => l.operation_id === operationId || (acceptanceId && l.acceptance_id === acceptanceId))) {
+        lessons.push({
+          lesson_id: `LSN-${String(lessons.length + 1).padStart(3, "0")}`,
+          operation_id: operationId,
+          acceptance_id: acceptanceId || undefined,
+          timestamp: ts,
+          department_id: deptId,
+          department_name: deptName,
+          agent: record.agent,
+          task_id: task.task_id,
+          run_id: runId,
+          lesson: record.lesson_learned,
+          related_error: record.error,
+          distilled_error_id: null,
+        });
+        writeJsonSafe(lessonsPath, { ...lessonsStore, lessons });
+      }
+    });
+  }
+}
+
 function locateTaskJsonFile(root: string, taskId: string, departmentId?: string): { targetPath: string; reason?: string } {
   const cfgCandidates = [
     path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json"),
@@ -181,14 +346,28 @@ export function drainRuntimeOutbox(
       }
 
       if (op.target === "AGENT_TASK_PROJECTION") {
-        const res = applyTaskProjection(root, op.payload, op.operation_id);
+        let primaryArtifactPath = "";
+        if (op.payload?.run_id) {
+          try {
+            const arts = store.listArtifactsForRun(String(op.payload.run_id));
+            const primary = arts.find((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch && (a.artifact_role || "primary_report") === "primary_report")
+              || arts.find((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch);
+            if (primary) primaryArtifactPath = primary.output_relative_path;
+          } catch {}
+        }
+        const res = applyTaskProjection(root, op.payload, op.operation_id, primaryArtifactPath);
         details.push(res);
 
         if (res.outcome === "APPLIED" || res.outcome === "ALREADY_APPLIED") {
-          store.markOutboxApplied(op.operation_id, op.target);
-          // Release active task claim ONLY AFTER business task JSON write & read-back succeeded
-          // AND only for terminal acceptance decisions (NOT for INVALIDATED_BY_EPOCH which reverts back to PENDING!).
+          // R2-HIGH-03: ALWAYS invoke idempotent HR & 6-item ledger projection OUTSIDE targetPath lock
+          // BEFORE marking runtime_outbox = 'APPLIED' (including retries after ALREADY_APPLIED)!
           const dec = String(op.payload?.decision || "");
+          if ((dec === "PASSED" || dec === "FAILED") && (res as any).projected_task) {
+            projectHrAndPostTaskLedgers(root, (res as any).projected_task, op.payload, op.operation_id, primaryArtifactPath);
+          }
+          store.markOutboxApplied(op.operation_id, op.target);
+          // Release active task claim ONLY AFTER business task JSON + HR/6-item ledgers succeeded
+          // AND only for terminal acceptance decisions (NOT for INVALIDATED_BY_EPOCH which reverts back to PENDING!).
           if (
             dec !== "INVALIDATED_BY_EPOCH" &&
             op.payload?.task_id &&
@@ -201,6 +380,16 @@ export function drainRuntimeOutbox(
           else skipped++;
         } else if (res.outcome === "CONFLICT") {
           store.markOutboxFailedPermanent(op.operation_id, res.reason || "Projection conflict");
+          // R2-HIGH-01: Release obsolete task claim on terminal projection CONFLICT so task never deadlocks!
+          const dec = String(op.payload?.decision || "");
+          if (
+            dec !== "INVALIDATED_BY_EPOCH" &&
+            op.payload?.task_id &&
+            op.payload?.run_id &&
+            !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
+          ) {
+            store.releaseTaskClaim(String(op.payload.task_id), String(op.payload.run_id));
+          }
           conflicts++;
           failed++;
         } else if (res.outcome === "PERMANENT_FAILURE") {
@@ -235,7 +424,12 @@ export function drainRuntimeOutbox(
   };
 }
 
-function applyTaskProjection(root: string, payload: Record<string, any>, operationId: string): ProjectionItemResult {
+function applyTaskProjection(
+  root: string,
+  payload: Record<string, any>,
+  operationId: string,
+  primaryArtifactPath = ""
+): ProjectionItemResult {
   const taskId = String(payload.task_id || "").trim();
   if (!taskId) {
     return {
@@ -256,12 +450,17 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
 
   const targetPath = located.targetPath;
 
-  return withFileLock<ProjectionItemResult>(targetPath, () => {
+  return withFileLock<ProjectionItemResult & { projected_task?: any }>(targetPath, () => {
     const s = readJsonSafe<any>(targetPath, { schema_version: "1.1.0", tasks: [], applied_operations: [] });
-    if (Array.isArray(s.applied_operations) && s.applied_operations.includes(operationId)) {
-      return { operation_id: operationId, outcome: "ALREADY_APPLIED", target_path: targetPath };
-    }
     const idx = (s.tasks || []).findIndex((t: any) => t.task_id === taskId);
+    if (Array.isArray(s.applied_operations) && s.applied_operations.includes(operationId)) {
+      return {
+        operation_id: operationId,
+        outcome: "ALREADY_APPLIED",
+        target_path: targetPath,
+        projected_task: idx !== -1 ? s.tasks[idx] : undefined,
+      };
+    }
     if (idx === -1) {
       return {
         operation_id: operationId,
@@ -339,6 +538,7 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
       task.execution_stage = "SUCCEEDED";
       task.progress_pct = 100;
       task.issue_reason = "";
+      if (primaryArtifactPath) task.output_artifact_path = primaryArtifactPath;
       task.output_summary = `Đã nghiệm thu đạt (${payload.acceptance_id}) bởi ${payload.actor} · Run ${payload.run_id}.`;
     } else if (decision === "FAILED") {
       task.status = "AGENT_ERROR";
@@ -382,6 +582,7 @@ function applyTaskProjection(root: string, payload: Record<string, any>, operati
       };
     }
 
-    return { operation_id: operationId, outcome: "APPLIED", target_path: targetPath };
+    // R2-HIGH-03: Return projected_task so caller projects HR & 6-item ledgers OUTSIDE targetPath lock before marking outbox APPLIED!
+    return { operation_id: operationId, outcome: "APPLIED", target_path: targetPath, projected_task: verifiedTask };
   });
 }

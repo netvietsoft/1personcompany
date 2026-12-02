@@ -38,15 +38,20 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     const { id } = await context.params;
     const body = await parseJsonBody<Record<string, any>>(req);
     const checkName = String(body.check_name || "").trim();
+    if (!checkName) {
+      throw new RuntimeApiError(400, "INVALID_REQUEST", "Thiếu tên tiêu chí kiểm tra (check_name).");
+    }
     const explicitKind = String(body.check_kind || "").toUpperCase();
-    const effectiveKind =
-      explicitKind === "MANUAL"
-        ? "MANUAL"
-        : explicitKind === "MACHINE"
-          ? "MACHINE"
-          : isManualCheckName(checkName)
-            ? "MANUAL"
-            : "MACHINE";
+    const expectedKind = isManualCheckName(checkName) ? "MANUAL" : "MACHINE";
+    // HIGH-04: Reject mismatched (check_name, check_kind) BEFORE auth/scope routing so MANUAL can NEVER spoof MACHINE!
+    if ((explicitKind === "MANUAL" || explicitKind === "MACHINE") && explicitKind !== expectedKind) {
+      throw new RuntimeApiError(
+        422,
+        "POLICY_BLOCKED",
+        `Tiêu chí '${checkName}' bắt buộc phải có loại '${expectedKind}', không được ghi loại '${explicitKind}'.`
+      );
+    }
+    const effectiveKind = expectedKind;
     const mode = String(body.mode || "").toLowerCase() === "execute" ? "execute" : "attest";
 
     // CRIT-01 & NEW-CRIT-01: Ordinary `runtime:run` tokens can ONLY invoke pure in-process artifact verification checks!
@@ -68,6 +73,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       command: body.command ? String(body.command) : undefined,
       exit_code: body.exit_code !== undefined ? Number(body.exit_code) : undefined,
       artifact_sha256: body.artifact_sha256 ? String(body.artifact_sha256) : undefined,
+      expected_artifact_catalog_sha256: body.expected_artifact_catalog_sha256
+        ? String(body.expected_artifact_catalog_sha256)
+        : undefined,
+      execution_id: body.execution_id ? String(body.execution_id) : undefined,
+      commit_sha: body.commit_sha ? String(body.commit_sha) : undefined,
+      tree_digest: body.tree_digest ? String(body.tree_digest) : undefined,
       output_text: body.output_text ? String(body.output_text) : undefined,
       output_digest: body.output_digest ? String(body.output_digest) : undefined,
       detail: body.detail ? String(body.detail) : undefined,

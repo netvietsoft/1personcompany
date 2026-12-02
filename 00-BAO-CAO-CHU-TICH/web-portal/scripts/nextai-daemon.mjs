@@ -70,6 +70,36 @@ function writeJsonAtomic(filePath, data) {
   }
 }
 
+function killChildProcessTree(child) {
+  if (!child) return;
+  if (process.platform === "win32" && Number.isFinite(child.pid) && child.pid > 0) {
+    // HIGH-06: Run taskkill /T /F FIRST so cmd.exe wrapper isn't killed before taskkill walks grandchild tree;
+    // fall back to child.kill("SIGKILL") in callback if still alive!
+    try {
+      execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {
+        try {
+          if (child.exitCode === null) child.kill("SIGKILL");
+        } catch {}
+      });
+      return;
+    } catch {}
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {}
+}
+
+function registerJobKiller(jobId, killer) {
+  if (!jobId || typeof killer !== "function") return;
+  activeKillers.set(jobId, killer);
+  const job = jobsMap.get(jobId);
+  if (job && job.status === "CANCEL_REQUESTED") {
+    try {
+      killer();
+    } catch {}
+  }
+}
+
 function cleanCliError(stderr, stdout, fallback) {
   const noiseRx =
     /^(?:[0-9T:.\-Z]+\s+(?:ERROR|WARN)\s+(?:codex_skills_extension|codex_core::session|rmcp::transport)|warning:\s*(?:Exceeded skills context budget|--mode plan has no effect)|OpenAI Codex v|-{4,}|(?:workdir|model|provider|approval|sandbox|reasoning effort|reasoning summaries|session id):|hook:\s|tokens used$|\d[\d,]*$|Reading additional input)/i;
@@ -520,6 +550,8 @@ class AgyWarmHost {
         turn.resolve({
           ok: false,
           cancelled: true,
+          process_exited: true,
+          exit_code: code,
           error: "Chủ tịch đã dừng phiên trả lời.",
           conversationId: this.conversationId,
         });
@@ -621,9 +653,13 @@ class AgyWarmHost {
   kill(signal = "SIGKILL") {
     this.closed = true;
     warmAgyHosts.delete(this.sessionKey);
-    try {
-      this.child?.kill(signal);
-    } catch {}
+    if (signal === "SIGKILL") {
+      killChildProcessTree(this.child);
+    } else {
+      try {
+        this.child?.kill(signal);
+      } catch {}
+    }
   }
 }
 
@@ -698,7 +734,7 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
     writeState("ONLINE");
 
     let res = await host.runTurn(promptWithImgs, limitMs, (killer) => {
-      if (jobId) activeKillers.set(jobId, killer);
+      registerJobKiller(jobId, killer);
     });
 
     // If resuming an expired/stale native conversation failed, auto-recover once with a fresh warm host!
@@ -717,7 +753,7 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
       wasResumed = false;
       wasWarmHit = false;
       res = await freshHost.runTurn(promptWithImgs, limitMs, (killer) => {
-        if (jobId) activeKillers.set(jobId, killer);
+        registerJobKiller(jobId, killer);
       });
       host = freshHost;
     }
@@ -762,6 +798,8 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
     return {
       ok: false,
       cancelled: Boolean(res.cancelled),
+      process_exited: Boolean(res.process_exited),
+      exit_code: res.exit_code ?? null,
       error: res.error || "agy warm host error",
       engine: `antigravity/${resolvedModel}`,
     };
@@ -794,9 +832,9 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
       }
     };
     if (jobId) {
-      activeKillers.set(jobId, () => {
+      registerJobKiller(jobId, () => {
         cancelled = true;
-        try { child.kill("SIGKILL"); } catch {}
+        killChildProcessTree(child);
       });
     }
     const timer = setTimeout(() => {
@@ -820,14 +858,22 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
         resolve({ ok: false, error: err.message, engine: `antigravity/${resolvedModel}` });
       }
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
         if (jobId) activeKillers.delete(jobId);
         cleanup();
         if (cancelled) {
-          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `antigravity/${resolvedModel}` });
+          resolve({
+            ok: false,
+            cancelled: true,
+            process_exited: true,
+            exit_code: code,
+            exit_signal: signal || null,
+            error: "Chủ tịch đã dừng phiên trả lời.",
+            engine: `antigravity/${resolvedModel}`,
+          });
           return;
         }
         const out = stdout.trim();
@@ -901,9 +947,9 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
     let done = false;
     let cancelled = false;
     if (jobId) {
-      activeKillers.set(jobId, () => {
+      registerJobKiller(jobId, () => {
         cancelled = true;
-        try { child.kill("SIGKILL"); } catch {}
+        killChildProcessTree(child);
       });
     }
     const timer = setTimeout(() => {
@@ -926,7 +972,7 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
         resolve({ ok: false, error: err.message, sessionId: "" });
       }
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
@@ -944,7 +990,15 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
         const mSid = stderr.match(/session id:\s*([0-9a-fA-F-]{8,})/i);
         const capturedSid = mSid ? mSid[1] : resumeSessionId || "";
         if (cancelled) {
-          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", sessionId: capturedSid });
+          resolve({
+            ok: false,
+            cancelled: true,
+            process_exited: true,
+            exit_code: code,
+            exit_signal: signal || null,
+            error: "Chủ tịch đã dừng phiên trả lời.",
+            sessionId: capturedSid,
+          });
           return;
         }
         if (code === 0 && reply) {
@@ -1052,6 +1106,9 @@ async function execCodex({ jobId, model, effort, prompt, permissionMode, images,
   return {
     ok: false,
     cancelled: Boolean(res.cancelled),
+    process_exited: Boolean(res.process_exited),
+    exit_code: res.exit_code ?? null,
+    exit_signal: res.exit_signal ?? null,
     error: res.error,
     engine: `codex/${resolvedModel || model}`,
   };
@@ -1101,9 +1158,9 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
     let done = false;
     let cancelled = false;
     if (jobId) {
-      activeKillers.set(jobId, () => {
+      registerJobKiller(jobId, () => {
         cancelled = true;
-        try { child.kill("SIGKILL"); } catch {}
+        killChildProcessTree(child);
       });
     }
     const timer = setTimeout(() => {
@@ -1125,13 +1182,21 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
         resolve({ ok: false, error: err.message, engine: `claude/${model}` });
       }
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
         if (jobId) activeKillers.delete(jobId);
         if (cancelled) {
-          resolve({ ok: false, cancelled: true, error: "Chủ tịch đã dừng phiên trả lời.", engine: `claude/${model}` });
+          resolve({
+            ok: false,
+            cancelled: true,
+            process_exited: true,
+            exit_code: code,
+            exit_signal: signal || null,
+            error: "Chủ tịch đã dừng phiên trả lời.",
+            engine: `claude/${model}`,
+          });
           return;
         }
         const out = stdout.trim();
@@ -1307,7 +1372,17 @@ async function startJobExecution(job, req) {
 
   let result;
   try {
-    if (req.cliTool === "codex") {
+    if (job.status === "CANCEL_REQUESTED") {
+      result = {
+        ok: false,
+        cancelled: true,
+        process_exited: true,
+        exit_code: null,
+        exit_signal: null,
+        error: "Chủ tịch đã dừng phiên trả lời trước khi khởi chạy tiến trình.",
+        engine: `${req.cliTool}/${req.model}`,
+      };
+    } else if (req.cliTool === "codex") {
       result = await execCodex(req);
     } else if (req.cliTool === "claude") {
       result = await execClaude(req);
@@ -1323,8 +1398,9 @@ async function startJobExecution(job, req) {
     activeKillers.delete(job.job_id);
   }
 
-  // Only update if not already marked CANCELLED externally
+  // v2.4 Finding #5: Transition CANCEL_REQUESTED -> CANCELLED ONLY HERE after child process has actually exited!
   if (job.status !== "CANCELLED") {
+    const cancelWasRequested = job.status === "CANCEL_REQUESTED";
     job.finished_at = nowStr();
     job.updated_at = job.finished_at;
     job.elapsed_ms = job.started_ms ? Date.now() - job.started_ms : 0;
@@ -1333,15 +1409,20 @@ async function startJobExecution(job, req) {
     job.warm_hit = Boolean(result.warm_hit);
     job.resumed = Boolean(result.resumed);
     job.usage = result.usage || null;
-    if (result.cancelled) {
-      job.status = "CANCELLED";
-      job.activity_state = "cancelled";
-      job.error = result.error || "Chủ tịch đã dừng phiên trả lời.";
-    } else if (result.ok) {
+    job.process_exited = true;
+    job.exit_code = result.exit_code ?? null;
+    job.exit_signal = result.exit_signal ?? null;
+    // HIGH-06 / AC-07: Check natural completion (`result.ok && !result.cancelled`) BEFORE `cancelWasRequested`
+    // so a late cancel arriving right as the CLI finishes NEVER erases a real COMPLETED result!
+    if (result.ok && !result.cancelled) {
       job.status = "COMPLETED";
       job.activity_state = "completed";
       job.result_text = result.text || "";
       job.error = "";
+    } else if (result.cancelled || cancelWasRequested) {
+      job.status = "CANCELLED";
+      job.activity_state = "cancelled";
+      job.error = result.error || "Chủ tịch đã dừng phiên trả lời.";
     } else {
       job.status = "FAILED";
       job.activity_state = "failed";
@@ -1357,59 +1438,122 @@ async function startJobExecution(job, req) {
 }
 
 function cancelJobById(targetId) {
-  let cancelled = false;
   if (targetId) {
-    // 1. Check queued jobs
+    const job = jobsMap.get(targetId);
+    // 0. Already terminal — return truthful terminal status without pretending to cancel!
+    if (job && ["COMPLETED", "FAILED", "CANCELLED"].includes(job.status)) {
+      return {
+        cancelled: job.status === "CANCELLED",
+        accepted: false,
+        process_exited: true,
+        already_finished: job.status !== "CANCELLED",
+        status: job.status,
+      };
+    }
+
+    // 1. Pre-spawn queued job: safe to mark CANCELLED immediately because no child process was spawned!
     const qIdx = pendingQueue.findIndex((x) => x.job_id === targetId);
     if (qIdx !== -1) {
       pendingQueue.splice(qIdx, 1);
-      cancelled = true;
+      if (job) {
+        job.status = "CANCELLED";
+        job.activity_state = "cancelled";
+        job.process_exited = true;
+        job.error = "Chủ tịch đã dừng phiên trả lời (chưa khởi chạy).";
+        job.finished_at = nowStr();
+        job.updated_at = job.finished_at;
+        job.elapsed_ms = 0;
+        notifyJobComplete(job);
+      }
+      persistJobsStore();
+      writeState("ONLINE");
+      return {
+        cancelled: true,
+        accepted: true,
+        process_exited: true,
+        already_finished: false,
+        status: "CANCELLED",
+      };
     }
-    // 2. Check active running process
+
+    // 2. Active running process: signal kill and mark CANCEL_REQUESTED (NOT CANCELLED until process exits!)
     const killer = activeKillers.get(targetId);
-    if (killer) {
-      try { killer(); cancelled = true; } catch {}
-      activeKillers.delete(targetId);
-    }
-    const job = jobsMap.get(targetId);
-    if (job && (job.status === "QUEUED" || job.status === "RUNNING")) {
-      job.status = "CANCELLED";
-      job.activity_state = "cancelled";
-      job.error = "Chủ tịch đã dừng phiên trả lời.";
-      job.finished_at = nowStr();
-      job.updated_at = job.finished_at;
-      job.elapsed_ms = job.started_ms ? Date.now() - job.started_ms : 0;
-      cancelled = true;
-      notifyJobComplete(job);
-    }
-  } else {
-    for (const [k, killer] of activeKillers.entries()) {
-      try { killer(); cancelled = true; } catch {}
-      activeKillers.delete(k);
-      const j = jobsMap.get(k);
-      if (j && j.status === "RUNNING") {
-        j.status = "CANCELLED";
-        j.activity_state = "cancelled";
-        j.finished_at = nowStr();
-        j.updated_at = j.finished_at;
-        notifyJobComplete(j);
+    if (killer || (job && (job.status === "RUNNING" || job.status === "CANCEL_REQUESTED"))) {
+      if (job) {
+        job.status = "CANCEL_REQUESTED";
+        job.activity_state = "stopping";
+        job.process_exited = false;
+        job.cancel_requested_at = job.cancel_requested_at || nowStr();
+        job.updated_at = nowStr();
       }
-    }
-    while (pendingQueue.length > 0) {
-      const it = pendingQueue.pop();
-      const j = jobsMap.get(it.job_id);
-      if (j && j.status === "QUEUED") {
-        j.status = "CANCELLED";
-        j.activity_state = "cancelled";
-        j.finished_at = nowStr();
-        notifyJobComplete(j);
-        cancelled = true;
+      if (killer) {
+        try {
+          killer();
+        } catch {}
       }
+      persistJobsStore();
+      writeState("ONLINE");
+      return {
+        cancelled: false,
+        accepted: true,
+        process_exited: false,
+        already_finished: false,
+        status: "CANCEL_REQUESTED",
+      };
+    }
+
+    return {
+      cancelled: false,
+      accepted: false,
+      process_exited: false,
+      already_finished: false,
+      status: "NOT_FOUND",
+    };
+  }
+
+  // Cancel all: queued jobs terminate immediately; running jobs enter CANCEL_REQUESTED until child closes!
+  let anyStillRunning = false;
+  let anyAccepted = false;
+  let anyCancelledQueued = false;
+
+  for (const [k, killer] of activeKillers.entries()) {
+    const j = jobsMap.get(k);
+    if (j && (j.status === "RUNNING" || j.status === "CANCEL_REQUESTED")) {
+      j.status = "CANCEL_REQUESTED";
+      j.activity_state = "stopping";
+      j.process_exited = false;
+      j.cancel_requested_at = j.cancel_requested_at || nowStr();
+      j.updated_at = nowStr();
+      anyStillRunning = true;
+      anyAccepted = true;
+    }
+    try {
+      killer();
+    } catch {}
+  }
+  while (pendingQueue.length > 0) {
+    const it = pendingQueue.pop();
+    const j = jobsMap.get(it.job_id);
+    if (j && j.status === "QUEUED") {
+      j.status = "CANCELLED";
+      j.activity_state = "cancelled";
+      j.process_exited = true;
+      j.finished_at = nowStr();
+      j.updated_at = j.finished_at;
+      notifyJobComplete(j);
+      anyCancelledQueued = true;
+      anyAccepted = true;
     }
   }
   persistJobsStore();
   writeState("ONLINE");
-  return cancelled;
+  return {
+    cancelled: anyCancelledQueued && !anyStillRunning,
+    accepted: anyAccepted,
+    process_exited: !anyStillRunning,
+    already_finished: false,
+    status: anyStillRunning ? "CANCEL_REQUESTED" : anyCancelledQueued ? "CANCELLED" : "IDLE",
+  };
 }
 
 /* ============================================================================
@@ -1522,7 +1666,7 @@ const server = http.createServer(async (req, res) => {
       if (!j) return null;
       return {
         ...j,
-        elapsed_ms: j.status === "RUNNING" && j.started_ms ? Date.now() - j.started_ms : j.elapsed_ms,
+        elapsed_ms: (j.status === "RUNNING" || j.status === "CANCEL_REQUESTED") && j.started_ms ? Date.now() - j.started_ms : j.elapsed_ms,
         result_preview: (j.result_text || "").slice(0, 220),
       };
     }).filter(Boolean);
@@ -1542,7 +1686,7 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       job: {
         ...j,
-        elapsed_ms: j.status === "RUNNING" && j.started_ms ? Date.now() - j.started_ms : j.elapsed_ms,
+        elapsed_ms: (j.status === "RUNNING" || j.status === "CANCEL_REQUESTED") && j.started_ms ? Date.now() - j.started_ms : j.elapsed_ms,
       },
     }));
     return;
@@ -1563,8 +1707,8 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname.startsWith("/jobs/") && url.pathname.endsWith("/cancel")) {
     const jobId = decodeURIComponent(url.pathname.slice("/jobs/".length, -"/cancel".length));
-    const cancelled = cancelJobById(jobId);
-    res.end(JSON.stringify({ ok: true, cancelled, job_id: jobId }));
+    const cancelRes = cancelJobById(jobId);
+    res.end(JSON.stringify({ ok: true, ...cancelRes, job_id: jobId }));
     return;
   }
 
@@ -1572,8 +1716,8 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const targetId = String(body.job_id || "").trim();
-      const cancelled = cancelJobById(targetId);
-      res.end(JSON.stringify({ ok: true, cancelled, job_id: targetId }));
+      const cancelRes = cancelJobById(targetId);
+      res.end(JSON.stringify({ ok: true, ...cancelRes, job_id: targetId }));
     } catch (err) {
       res.statusCode = 500;
       res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));

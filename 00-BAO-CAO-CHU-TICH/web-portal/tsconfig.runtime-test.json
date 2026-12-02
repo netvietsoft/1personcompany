@@ -17,6 +17,11 @@
     "src/lib/agent-runtime-base.ts",
     "src/lib/nextai-daemon-service.ts",
     "src/lib/live-execution-state.ts",
+    "src/lib/work-service.ts",
+    "src/lib/autonomy-service.ts",
+    "src/lib/provider-health.ts",
+    "src/lib/rules-service.ts",
+    "src/lib/db.ts",
     "src/lib/types.ts",
     "tests/runtime-v2.test.ts"
   ]

@@ -201,6 +201,23 @@ export async function probeCrmMySql(force = false): Promise<DbStatus> {
   }
 }
 
+export async function closeAllPools(): Promise<void> {
+  if (pool) {
+    const p = pool;
+    pool = null;
+    try {
+      await p.end();
+    } catch {}
+  }
+  if (crmPool) {
+    const p = crmPool;
+    crmPool = null;
+    try {
+      await p.end();
+    } catch {}
+  }
+}
+
 export async function initMySqlSchema(): Promise<{ ok: boolean; detail: string }> {
   const cfg = getMySqlConfig();
   const schemaPath = path.join(process.cwd(), "database", "schema.sql");

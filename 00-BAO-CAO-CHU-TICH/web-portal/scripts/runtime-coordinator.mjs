@@ -14,6 +14,11 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const VERIFIER_SCRIPT_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "runtime-verifier.mjs");
+const MAX_CONCURRENT_VERIFIERS = Math.max(1, Number(process.env.NEXTAI_MAX_CONCURRENT_VERIFIERS || 2));
 
 const PORT = Number(process.env.NEXTAI_COORDINATOR_PORT || 4790);
 const HOST = process.env.NEXTAI_COORDINATOR_HOST || "127.0.0.1";
@@ -537,7 +542,7 @@ async function reconcileActiveRuns(db, supportedBackends) {
         body: JSON.stringify({ run_id: run.id, reason: "Forwarded pre-session cancel intent on reconcile" }),
         timeoutMs: 4000,
       });
-      if (cancelResp.ok && cancelResp.data?.cancelled === true) {
+      if (cancelResp.ok && cancelResp.data?.cancelled === true && cancelResp.data?.process_exited === true) {
         st = "CANCELLED";
       } else {
         const recheck = await fetchJsonSafe(`${baseUrl}/jobs/${encodeURIComponent(job.job_id)}`);
@@ -610,8 +615,8 @@ async function reconcileActiveRuns(db, supportedBackends) {
           db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(cur.task_id, cur.id);
           return true;
         }
-        if (st === "RUNNING" || st === "QUEUED") {
-          const keepCancelRequested = cur.run_state === "CANCEL_REQUESTED" || pendingCancelExists;
+        if (st === "RUNNING" || st === "QUEUED" || st === "CANCEL_REQUESTED") {
+          const keepCancelRequested = st === "CANCEL_REQUESTED" || cur.run_state === "CANCEL_REQUESTED" || pendingCancelExists;
           db.prepare(
             `UPDATE runtime_runs
              SET run_state = ?,
@@ -876,45 +881,46 @@ async function dispatchQueuedRuns(db, supportedBackends) {
           });
           if (curAfterReject.run_state === "CANCEL_REQUESTED") {
             const afterCancelIso = new Date().toISOString();
-            if (cancelAfterEnq.ok && cancelAfterEnq.data?.cancelled === true) {
-              db.exec("BEGIN IMMEDIATE;");
-              try {
-                const recheck = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
-                if (recheck && recheck.run_state === "CANCEL_REQUESTED") {
+            const confirmedExited =
+              cancelAfterEnq.ok &&
+              cancelAfterEnq.data?.cancelled === true &&
+              cancelAfterEnq.data?.process_exited === true;
+            // v2.4 Finding #5 (HIGH-06): Enforce FULL post-I/O ownership + fencing_token + unexpired lease_until check!
+            db.exec("BEGIN IMMEDIATE;");
+            try {
+              const recheck = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
+              const claimRecheck = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
+              const leaseAlive =
+                Boolean(claimRecheck?.lease_until) && Date.parse(String(claimRecheck.lease_until)) > Date.now();
+              const ownsClaim =
+                Boolean(claimRecheck) &&
+                claimRecheck.run_id === run.id &&
+                claimRecheck.owner_id === OWNER_ID &&
+                Number(claimRecheck.fencing_token) === Number(fencingToken) &&
+                leaseAlive;
+              if (recheck && recheck.run_state === "CANCEL_REQUESTED" && ownsClaim) {
+                if (confirmedExited) {
                   db.prepare(
                     "UPDATE runtime_runs SET run_state = 'CANCELLED', session_id = COALESCE(session_id, ?), external_turn_id = ?, observation_state = 'FRESH', finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ? WHERE id = ? AND version = ?"
                   ).run(ses.id, finalJobId, afterCancelIso, afterCancelIso, recheck.id, recheck.version);
                   markPendingCancelCommandsConfirmed(db, recheck.id, cancelAfterEnq.data, { effect: "CANCELLED_MID_ENQUEUE" });
                   db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(ses.id, recheck.id);
                   db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(recheck.task_id, recheck.id);
-                  appendRunEvent(db, recheck.id, "CANCEL_FORWARDED_MID_ENQUEUE", { external_turn_id: finalJobId });
-                }
-                db.exec("COMMIT;");
-              } catch {
-                try { db.exec("ROLLBACK;"); } catch {}
-              }
-            } else {
-              // HIGH-04: Fenced versioned CAS update inside BEGIN IMMEDIATE (never bare unfenced SQL!)
-              db.exec("BEGIN IMMEDIATE;");
-              try {
-                const recheck = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
-                const claimRecheck = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
-                if (
-                  recheck &&
-                  recheck.run_state === "CANCEL_REQUESTED" &&
-                  claimRecheck &&
-                  claimRecheck.run_id === run.id &&
-                  claimRecheck.owner_id === OWNER_ID &&
-                  Number(claimRecheck.fencing_token) === Number(fencingToken)
-                ) {
+                  appendRunEvent(db, recheck.id, "CANCEL_FORWARDED_MID_ENQUEUE", { external_turn_id: finalJobId, process_exited: true });
+                } else {
                   db.prepare(
-                    "UPDATE runtime_runs SET session_id = COALESCE(session_id, ?), external_turn_id = COALESCE(external_turn_id, ?), version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND run_state = 'CANCEL_REQUESTED'"
+                    "UPDATE runtime_runs SET session_id = COALESCE(session_id, ?), external_turn_id = COALESCE(external_turn_id, ?), observation_state = 'FRESH', version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND run_state = 'CANCEL_REQUESTED'"
                   ).run(ses.id, finalJobId, afterCancelIso, recheck.id, recheck.version);
+                  appendRunEvent(db, recheck.id, "CANCEL_ACCEPTED_AWAITING_EXIT_MID_ENQUEUE", {
+                    external_turn_id: finalJobId,
+                    accepted: Boolean(cancelAfterEnq.data?.accepted),
+                    backend_status: cancelAfterEnq.data?.status || "",
+                  });
                 }
-                db.exec("COMMIT;");
-              } catch {
-                try { db.exec("ROLLBACK;"); } catch {}
               }
+              db.exec("COMMIT;");
+            } catch {
+              try { db.exec("ROLLBACK;"); } catch {}
             }
           }
         }
@@ -944,19 +950,22 @@ async function dispatchQueuedRuns(db, supportedBackends) {
           appendRunEvent(db, cur.id, "SEND_RESPONSE_LOST", { error: enqResp.error || "" });
         },
       });
-      // HIGH-04 & NEW-HIGH-04: Check `!lostRes.applied` (NOT `.ok`!) and ALSO update CREATE_RUN cmd so it doesn't stay stuck DISPATCHING!
+      // HIGH-04 & HIGH-06: Enforce unexpired lease_until + owner_id + fencing_token!
       if (!lostRes.applied) {
         db.exec("BEGIN IMMEDIATE;");
         try {
           const curNow = db.prepare("SELECT * FROM runtime_runs WHERE id = ?").get(run.id);
           const claimNow = db.prepare("SELECT * FROM runtime_claims WHERE task_id = ?").get(run.task_id);
+          const leaseNowAlive =
+            Boolean(claimNow?.lease_until) && Date.parse(String(claimNow.lease_until)) > Date.now();
           if (
             curNow &&
             curNow.run_state === "CANCEL_REQUESTED" &&
             claimNow &&
             claimNow.run_id === run.id &&
             claimNow.owner_id === OWNER_ID &&
-            Number(claimNow.fencing_token) === Number(fencingToken)
+            Number(claimNow.fencing_token) === Number(fencingToken) &&
+            leaseNowAlive
           ) {
             const afterIso = new Date().toISOString();
             db.prepare(
@@ -984,7 +993,7 @@ async function dispatchQueuedRuns(db, supportedBackends) {
         }
       }
     } else {
-      guardedUpdateRun(db, {
+      const failRes = guardedUpdateRun(db, {
         runId: run.id,
         taskId: run.task_id,
         expectedOwnerId: OWNER_ID,
@@ -1010,6 +1019,36 @@ async function dispatchQueuedRuns(db, supportedBackends) {
           appendRunEvent(db, cur.id, "SEND_FAILED", { status: enqResp.status });
         },
       });
+      // HIGH-06: If CANCEL_REQUESTED arrived while enqueue HTTP returned 4xx/5xx (no backend job was started),
+      // transition cleanly to CANCELLED & mark CREATE_RUN FAILED so neither stays stuck!
+      if (!failRes.applied) {
+        guardedUpdateRun(db, {
+          runId: run.id,
+          taskId: run.task_id,
+          expectedOwnerId: OWNER_ID,
+          expectedFencingToken: fencingToken,
+          allowedCurrentStates: ["CANCEL_REQUESTED"],
+          applyFn: (cur) => {
+            const afterIso = new Date().toISOString();
+            db.prepare(
+              `UPDATE runtime_runs
+               SET run_state = 'CANCELLED', observation_state = 'FRESH', finished_at = COALESCE(finished_at, ?), version = version + 1, updated_at = ?
+               WHERE id = ? AND version = ?`
+            ).run(afterIso, afterIso, cur.id, cur.version);
+            if (cmd) {
+              db.prepare(
+                `UPDATE runtime_commands
+                 SET dispatch_state = 'FAILED', error_code = 'BACKEND_UNAVAILABLE', error_message = ?, version = version + 1, updated_at = ?
+                 WHERE id = ?`
+              ).run(`Daemon enqueue HTTP ${enqResp.status} while CANCEL_REQUESTED`, afterIso, cmd.id);
+            }
+            markPendingCancelCommandsConfirmed(db, cur.id, { status: enqResp.status }, { effect: "CANCELLED_ON_ENQUEUE_REJECTED" });
+            db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(ses.id, cur.id);
+            db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(cur.task_id, cur.id);
+            appendRunEvent(db, cur.id, "CANCEL_CONFIRMED_ENQUEUE_REJECTED", { status: enqResp.status });
+          },
+        });
+      }
     }
   }
 
@@ -1098,10 +1137,33 @@ function drainOutboxVerified(db) {
     try {
       const outcome = withFileLock(targetPath, () => {
         const s = readJsonSafe(targetPath, { schema_version: "1.1.0", tasks: [], applied_operations: [] });
-        if (Array.isArray(s.applied_operations) && s.applied_operations.includes(op.operation_id)) {
-          return { status: "APPLIED" };
-        }
         const idx = (s.tasks || []).findIndex((t) => t.task_id === taskId);
+        // R2-MED-01: Select ONLY active, valid, non-superseded artifacts!
+        const primaryArtifactPath = (() => {
+          const existingTask = idx !== -1 ? s.tasks[idx] : null;
+          if (!payload.run_id) return String(existingTask?.output_artifact_path || "");
+          try {
+            const artRows = db
+              .prepare(
+                "SELECT output_relative_path, artifact_role, validation_result FROM runtime_artifacts WHERE run_id = ? ORDER BY CASE WHEN artifact_role = 'primary_report' THEN 0 ELSE 1 END, created_at ASC"
+              )
+              .all(String(payload.run_id));
+            const validRow = artRows.find((a) => {
+              const vr = parseJsonCol(a.validation_result, {});
+              return vr.valid === true && !vr.superseded_by_epoch;
+            });
+            return validRow?.output_relative_path
+              ? String(validRow.output_relative_path)
+              : String(existingTask?.output_artifact_path || "");
+          } catch {
+            return String(existingTask?.output_artifact_path || "");
+          }
+        })();
+        // R2-HIGH-03: Even on retry after agent_tasks.json recorded applied_operations,
+        // return existing task + primaryArtifactPath so HR & 6-item ledgers ALWAYS complete before marking outbox APPLIED!
+        if (Array.isArray(s.applied_operations) && s.applied_operations.includes(op.operation_id)) {
+          return { status: "APPLIED", projectedTask: idx !== -1 ? s.tasks[idx] : null, primaryArtifactPath };
+        }
         if (idx === -1) {
           return { status: "RETRY", error: `Task '${taskId}' not found in ${targetPath}` };
         }
@@ -1150,6 +1212,7 @@ function drainOutboxVerified(db) {
           task.execution_stage = "SUCCEEDED";
           task.progress_pct = 100;
           task.issue_reason = "";
+          if (primaryArtifactPath) task.output_artifact_path = primaryArtifactPath;
           task.output_summary = `Đã nghiệm thu đạt (${payload.acceptance_id}) bởi ${payload.actor} · Run ${payload.run_id}.`;
         } else if (dec === "FAILED") {
           task.status = "AGENT_ERROR";
@@ -1175,10 +1238,22 @@ function drainOutboxVerified(db) {
         const okOp = Array.isArray(verify?.applied_operations) && verify.applied_operations.includes(op.operation_id);
         const okTask = Array.isArray(verify?.tasks) && verify.tasks.some((t) => t.task_id === taskId && t.last_projected_run_id === String(payload.run_id || ""));
         if (!okOp || !okTask) return { status: "RETRY", error: "Read-back verification failed" };
-        return { status: "APPLIED" };
+        return { status: "APPLIED", projectedTask: task, primaryArtifactPath };
       });
 
       if (outcome.status === "APPLIED") {
+        // HIGH-01 & R2-HIGH-03: Standalone coordinator ALWAYS projects HR ACTION_ACTIVITY_LOG.json + 6-item Post-Task ledgers
+        // BEFORE marking runtime_outbox = APPLIED (including retries after agent_tasks.json already applied!)
+        if ((dec === "PASSED" || dec === "FAILED") && outcome.projectedTask) {
+          projectHrAndPostTaskLedgersInWorker(
+            GROUP_ROOT,
+            op.operation_id,
+            outcome.projectedTask,
+            payload,
+            dec,
+            outcome.primaryArtifactPath || ""
+          );
+        }
         db.exec("BEGIN IMMEDIATE;");
         db.prepare("INSERT OR IGNORE INTO runtime_applied_operations (operation_id, target, applied_at) VALUES (?, ?, ?)").run(
           op.operation_id,
@@ -1199,6 +1274,15 @@ function drainOutboxVerified(db) {
       } else if (outcome.status === "CONFLICT") {
         db.prepare("UPDATE runtime_outbox SET delivery_state = 'FAILED', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
           .run(String(outcome.error || "Conflict").slice(0, 500), nowIso, op.operation_id);
+        // R2-HIGH-01: Release obsolete task claim on terminal conflict so task can NEVER permanently deadlock!
+        if (dec !== "INVALIDATED_BY_EPOCH" && payload.run_id) {
+          const stillPending = db
+            .prepare("SELECT 1 FROM runtime_outbox WHERE aggregate_id = ? AND delivery_state = 'PENDING' LIMIT 1")
+            .get(taskId);
+          if (!stillPending) {
+            db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(taskId, String(payload.run_id));
+          }
+        }
       } else {
         db.prepare("UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
           .run(String(outcome.error || "Retry").slice(0, 500), nowIso, op.operation_id);
@@ -1209,6 +1293,151 @@ function drainOutboxVerified(db) {
     }
   }
   return applied;
+}
+
+function projectHrAndPostTaskLedgersInWorker(root, operationId, task, payload, decision, primaryArtifactPath) {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  const ts = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const dmy = `${p(d.getDate())}_${p(d.getMonth() + 1)}_${d.getFullYear()}`;
+  const runId = String(payload.run_id || "");
+  const acceptanceId = String(payload.acceptance_id || "");
+  const reviewer = String(payload.actor || "Người duyệt độc lập");
+  const newStatus = decision === "PASSED" ? "COMPLETED" : "AGENT_ERROR";
+
+  const cfgPath = [
+    path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json"),
+    path.join(root, "company.config.json"),
+  ].find((fp) => fs.existsSync(fp));
+  const cfg = cfgPath ? readJsonSafe(cfgPath, { departments_registry: [] }) : { departments_registry: [] };
+  const dept = (cfg.departments_registry || []).find(
+    (x) => x.id === (task.department_id || payload.department_id) || x.code === (task.department_id || payload.department_id)
+  );
+  const deptId = dept?.id || task.department_id || payload.department_id || "";
+  const deptName = dept?.name || deptId || "Phòng ban";
+  const hasCorpLayout = fs.existsSync(path.join(root, "00-HE-THONG-THONG-TIN-CHUNG"));
+
+  // 1. HR ACTION_ACTIVITY_LOG.json
+  const hrLogPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "BAO-CAO", "ACTION_ACTIVITY_LOG.json");
+  if (hasCorpLayout || fs.existsSync(path.dirname(hrLogPath))) {
+    fs.mkdirSync(path.dirname(hrLogPath), { recursive: true });
+    withFileLock(hrLogPath, () => {
+      const hrData = readJsonSafe(hrLogPath, { logs: [] });
+      const logs = Array.isArray(hrData.logs) ? hrData.logs : [];
+      const dup = logs.some((l) => l.operation_id === operationId || (acceptanceId && l.acceptance_id === acceptanceId));
+      if (!dup) {
+        logs.unshift({
+          operation_id: operationId,
+          task_id: task.task_id,
+          run_id: runId,
+          acceptance_id: acceptanceId,
+          agent_id: task.agent_id || "",
+          employee_code: task.employee_code || "",
+          display_name: task.agent_display_name || task.employee_code || "",
+          department_id: deptId,
+          department_name: deptName,
+          previous_status: "IN_PROGRESS",
+          new_status: newStatus,
+          action_note: `[${task.task_id} · ${runId}] Nghiệm thu ${decision} (${acceptanceId}) bởi ${reviewer}${primaryArtifactPath ? ` · ${primaryArtifactPath}` : ""}`,
+          actor: reviewer,
+          created_at: ts,
+        });
+        writeJsonAtomic(hrLogPath, { logs: logs.slice(0, 300) });
+      }
+    });
+  }
+
+  // 2. 6-Item Post-Task Compliance Ledgers
+  const ledgerDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "06-KY-UC-VA-KINH-NGHIEM");
+  if (hasCorpLayout || fs.existsSync(ledgerDir)) {
+    fs.mkdirSync(ledgerDir, { recursive: true });
+    const centralLogPath = path.join(ledgerDir, "TASK_EXECUTION_LOGS.jsonl");
+    const centralMemPath = path.join(ledgerDir, "CORPORATE_MEMORY.jsonl");
+    const lessonsPath = path.join(ledgerDir, "LESSONS_LEARNED.json");
+    const recordId = `POST-${operationId.slice(-14).replace(/[^A-Za-z0-9]/g, "")}`;
+    const record = {
+      record_id: recordId,
+      operation_id: operationId,
+      timestamp: ts,
+      date_dmy: dmy,
+      department_id: deptId,
+      department_name: deptName,
+      agent: `${task.employee_code || "NV-AI"}-${task.agent_display_name || task.agent_id || "Agent"}`,
+      task_id: task.task_id,
+      run_id: runId,
+      acceptance_id: acceptanceId,
+      reviewer_actor: reviewer,
+      status: newStatus,
+      model_used: task.executed_model || "runtime-v2-native",
+      output_file: primaryArtifactPath,
+      filename_compliant: true,
+      summary: `[Runtime v2 ${decision}] ${task.title || task.task_id} (run=${runId}, acceptance=${acceptanceId}, reviewer=${reviewer})`,
+      memory: `Task ${task.task_id} / Run ${runId} đã nghiệm thu ${decision} bởi ${reviewer}. Artifact chính: ${primaryArtifactPath || "N/A"}.`,
+      error: decision === "FAILED" ? String(payload.reason || "ACCEPTANCE_FAILED") : "NONE",
+      distilled_error_id: null,
+      lesson_learned:
+        decision === "PASSED"
+          ? `Nghiệm thu độc lập ${acceptanceId} cho ${task.task_id} (${runId}) hoàn tất đầy đủ biên nhận & đồng bộ HR/hậu kiểm.`
+          : `Đầu việc ${task.task_id} (${runId}) chưa đạt nghiệm thu: ${payload.reason || "kiểm tra lại tiêu chí"}.`,
+    };
+    withFileLock(centralLogPath, () => {
+      // R2-HIGH-03: Check idempotency INDEPENDENTLY per ledger file so partial crashes finish all remaining ledgers on retry!
+      const hasEntry = (text) =>
+        text.includes(operationId) || (Boolean(acceptanceId) && text.includes(acceptanceId));
+
+      const execText = fs.existsSync(centralLogPath) ? fs.readFileSync(centralLogPath, "utf-8") : "";
+      if (!hasEntry(execText)) {
+        fs.appendFileSync(centralLogPath, JSON.stringify(record) + "\n", "utf-8");
+      }
+
+      const memText = fs.existsSync(centralMemPath) ? fs.readFileSync(centralMemPath, "utf-8") : "";
+      if (!hasEntry(memText)) {
+        fs.appendFileSync(
+          centralMemPath,
+          JSON.stringify({
+            timestamp: ts,
+            operation_id: operationId,
+            department_id: deptId,
+            agent: record.agent,
+            task_id: task.task_id,
+            run_id: runId,
+            acceptance_id: acceptanceId,
+            memory: record.memory,
+          }) + "\n",
+          "utf-8"
+        );
+      }
+
+      if (dept?.path) {
+        const deptLogPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+        fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
+        const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
+        if (!hasEntry(deptText)) {
+          fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
+        }
+      }
+
+      const lessonsStore = readJsonSafe(lessonsPath, { schema_version: "1.0.0", lessons: [] });
+      const lessons = Array.isArray(lessonsStore.lessons) ? lessonsStore.lessons : [];
+      if (!lessons.some((l) => l.operation_id === operationId || (acceptanceId && l.acceptance_id === acceptanceId))) {
+        lessons.push({
+          lesson_id: `LSN-${String(lessons.length + 1).padStart(3, "0")}`,
+          operation_id: operationId,
+          acceptance_id: acceptanceId || undefined,
+          timestamp: ts,
+          department_id: deptId,
+          department_name: deptName,
+          agent: record.agent,
+          task_id: task.task_id,
+          run_id: runId,
+          lesson: record.lesson_learned,
+          related_error: record.error,
+          distilled_error_id: null,
+        });
+        writeJsonAtomic(lessonsPath, { ...lessonsStore, lessons });
+      }
+    });
+  }
 }
 
 /**
@@ -1260,13 +1489,128 @@ function runMaintenance(db) {
   ).run(nowIso);
 }
 
+const verifyingRunIds = new Set();
+const verifierKeyRetryAfterMs = new Map();
+const VERIFIER_CHILD_TIMEOUT_MS = Math.max(30_000, Number(process.env.NEXTAI_VERIFIER_TIMEOUT_MS || 300_000));
+
+function findRunsNeedingVerification(db) {
+  if (String(process.env.NEXTAI_DISABLE_AUTO_VERIFY || "").trim() === "1") return [];
+  if (verifyingRunIds.size >= MAX_CONCURRENT_VERIFIERS) return [];
+  // R2-MED-02: Fetch up to 50 unverified runs so backed-off failures never starve newer runs!
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.task_id, r.runtime, r.policy_snapshot
+       FROM runtime_runs r
+       WHERE r.run_state = 'SUCCEEDED'
+         AND r.acceptance_state = 'PENDING'
+         AND r.runtime IN ('native', 'paseo')
+         AND NOT EXISTS (
+           SELECT 1 FROM runtime_events e
+           WHERE e.run_id = r.id
+             AND e.event_type = 'VERIFIER_COMPLETED'
+         )
+       ORDER BY r.updated_at ASC
+       LIMIT 50`
+    )
+    .all();
+  const candidates = [];
+  const nowMs = Date.now();
+  for (const r of rows) {
+    if (verifyingRunIds.has(r.id)) continue;
+    const retryAfter = verifierKeyRetryAfterMs.get(r.id) || 0;
+    if (retryAfter > nowMs) continue;
+    if (verifyingRunIds.size + candidates.length >= MAX_CONCURRENT_VERIFIERS) break;
+    const ev = db
+      .prepare(
+        "SELECT payload FROM runtime_events WHERE run_id = ? AND event_type = 'BACKEND_STATE_COMPLETED' ORDER BY event_seq DESC LIMIT 1"
+      )
+      .get(r.id);
+    let outputPreview = "";
+    if (ev?.payload) {
+      try {
+        outputPreview = String(JSON.parse(ev.payload)?.output_preview || "");
+      } catch {}
+    }
+    candidates.push({ runId: r.id, outputPreview });
+  }
+  return candidates;
+}
+
+/**
+ * HIGH-02 & R2-HIGH-02: Non-blocking child process verifier launcher!
+ * - Uses `stdio: ["ignore", "ignore", "pipe"]` so Windows 4 KB stdout pipe buffer can NEVER deadlock the child!
+ * - Strips NUL bytes and wraps `spawn(...)` in try/catch so sync spawn throws can NEVER leak `verifyingRunIds`!
+ * - Enforces a bounded watchdog timeout so wedged verifier children cannot occupy slots permanently!
+ */
+function spawnBackgroundVerifier(item) {
+  if (verifyingRunIds.has(item.runId) || verifyingRunIds.size >= MAX_CONCURRENT_VERIFIERS) return false;
+  verifyingRunIds.add(item.runId);
+  const safeRunId = String(item.runId || "").replace(/\0/g, "");
+  const args = [VERIFIER_SCRIPT_PATH, "--root", GROUP_ROOT, "--run-id", safeRunId];
+  const safePreview = String(item.outputPreview || "").replace(/\0/g, "").slice(0, 2000);
+  if (safePreview) {
+    args.push("--output-preview", safePreview);
+  }
+  let stderrBuf = "";
+  let child;
+  try {
+    child = spawn(process.execPath, args, {
+      cwd: path.dirname(VERIFIER_SCRIPT_PATH),
+      env: { ...process.env, NEXTAI_GROUP_ROOT: GROUP_ROOT },
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true,
+    });
+  } catch (spawnErr) {
+    verifyingRunIds.delete(item.runId);
+    verifierKeyRetryAfterMs.set(item.runId, Date.now() + 15_000);
+    lastError = `VerifierSpawnSync(${item.runId}): ${spawnErr?.message || spawnErr}`;
+    return false;
+  }
+
+  let finished = false;
+  const finishChild = (ok, detail) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(watchdog);
+    verifyingRunIds.delete(item.runId);
+    if (ok) {
+      verifierKeyRetryAfterMs.delete(item.runId);
+    } else {
+      verifierKeyRetryAfterMs.set(item.runId, Date.now() + 15_000);
+      lastError = detail;
+    }
+  };
+
+  const watchdog = setTimeout(() => {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+    finishChild(false, `Verifier(${item.runId}) timed out after ${VERIFIER_CHILD_TIMEOUT_MS}ms`);
+  }, VERIFIER_CHILD_TIMEOUT_MS);
+  watchdog.unref();
+
+  child.stderr?.on("data", (d) => {
+    if (stderrBuf.length < 1500) {
+      stderrBuf += d.toString("utf-8").slice(0, 1500 - stderrBuf.length);
+    }
+  });
+  child.on("error", (err) => {
+    finishChild(false, `VerifierSpawn(${item.runId}): ${err?.message || err}`);
+  });
+  child.on("close", (code) => {
+    finishChild(code === 0, `Verifier(${item.runId}) exited ${code}: ${stderrBuf.trim().slice(0, 260)}`);
+  });
+  return true;
+}
+
 async function runCoordinatorCycle(isStartupRecovery = false) {
   if (cycleRunning) return { skipped: true };
   cycleRunning = true;
   lastTickAt = new Date().toISOString();
   tickCount += 1;
   let db = null;
-  let summary = { takenOver: 0, reconciled: 0, dispatched: 0, projected: 0 };
+  let summary = { takenOver: 0, reconciled: 0, dispatched: 0, projected: 0, verifiersSpawned: 0 };
+  let verifyQueue = [];
   const supportedBackends = getSupportedBackends();
   try {
     db = openDbReadWrite();
@@ -1279,6 +1623,7 @@ async function runCoordinatorCycle(isStartupRecovery = false) {
     summary.reconciled = await reconcileActiveRuns(db, supportedBackends);
     summary.dispatched = await dispatchQueuedRuns(db, supportedBackends);
     summary.projected = drainOutboxVerified(db);
+    verifyQueue = findRunsNeedingVerification(db);
     runMaintenance(db);
     lastSuccessfulTickAt = new Date().toISOString();
     lastError = "";
@@ -1287,6 +1632,13 @@ async function runCoordinatorCycle(isStartupRecovery = false) {
   } finally {
     try { db?.close(); } catch {}
     cycleRunning = false;
+  }
+
+  // HIGH-02: Fire background child verifier(s) non-blockingly so tick returns immediately!
+  for (const item of verifyQueue) {
+    if (spawnBackgroundVerifier(item)) {
+      summary.verifiersSpawned += 1;
+    }
   }
   return summary;
 }

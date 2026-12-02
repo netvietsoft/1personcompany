@@ -456,6 +456,57 @@ export class RuntimeStore {
         .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
         .run("004", "004_runtime_check_receipts_and_roles.sql", checksum004, utcNowIso());
     }
+
+    // Incremental migration 005 (v2.4):
+    // - work_dispatch_idempotency table (atomic reservation BEFORE creating tasks/assignments; per-dept child keys)
+    // - artifact_catalog_sha256, execution_id, commit_sha, tree_digest on runtime_check_receipts
+    const chkCols = this.db.prepare("PRAGMA table_info(runtime_check_receipts)").all();
+    const chkColNames = new Set(chkCols.map((c: any) => String(c.name)));
+    if (!chkColNames.has("artifact_catalog_sha256")) {
+      this.db.exec("ALTER TABLE runtime_check_receipts ADD COLUMN artifact_catalog_sha256 TEXT NOT NULL DEFAULT '';");
+    }
+    if (!chkColNames.has("execution_id")) {
+      this.db.exec("ALTER TABLE runtime_check_receipts ADD COLUMN execution_id TEXT NOT NULL DEFAULT '';");
+    }
+    if (!chkColNames.has("commit_sha")) {
+      this.db.exec("ALTER TABLE runtime_check_receipts ADD COLUMN commit_sha TEXT NOT NULL DEFAULT '';");
+    }
+    if (!chkColNames.has("tree_digest")) {
+      this.db.exec("ALTER TABLE runtime_check_receipts ADD COLUMN tree_digest TEXT NOT NULL DEFAULT '';");
+    }
+    const migration005Sql = `
+      CREATE TABLE IF NOT EXISTS work_dispatch_idempotency (
+        scope TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'IN_PROGRESS',
+        owner_id TEXT NOT NULL DEFAULT '',
+        lease_until TEXT,
+        partial_state_json TEXT NOT NULL DEFAULT '{}',
+        response_json TEXT,
+        http_status INTEGER NOT NULL DEFAULT 200,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope, idempotency_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_work_idem_updated ON work_dispatch_idempotency (updated_at);
+    `;
+    this.db.exec(migration005Sql);
+    const wIdemCols = this.db.prepare("PRAGMA table_info(work_dispatch_idempotency)").all();
+    const wIdemColNames = new Set(wIdemCols.map((c: any) => String(c.name)));
+    if (!wIdemColNames.has("owner_id")) {
+      this.db.exec("ALTER TABLE work_dispatch_idempotency ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';");
+    }
+    if (!wIdemColNames.has("lease_until")) {
+      this.db.exec("ALTER TABLE work_dispatch_idempotency ADD COLUMN lease_until TEXT;");
+    }
+    const row005 = this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get("005");
+    if (!row005) {
+      const checksum005 = crypto.createHash("sha256").update(migration005Sql).digest("hex");
+      this.db
+        .prepare("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)")
+        .run("005", "005_v24_work_idempotency_and_verifier_receipts.sql", checksum005, utcNowIso());
+    }
   }
 
   close(): void {
@@ -1747,7 +1798,7 @@ export class RuntimeStore {
     };
   }
 
-  /* -------- CHECK RECEIPTS (v2.3 Priority 2: Machine vs Manual Receipts) -------- */
+  /* -------- CHECK RECEIPTS (v2.3 Priority 2 + v2.4 Verifier & Catalog Binding) -------- */
   recordCheckReceipt(input: Omit<RuntimeCheckReceiptRecord, "id" | "recorded_at">): RuntimeCheckReceiptRecord {
     const id = genId("CHK");
     const now = utcNowIso();
@@ -1755,8 +1806,9 @@ export class RuntimeStore {
       .prepare(
         `INSERT INTO runtime_check_receipts (
            id, run_id, task_id, task_revision, check_name, check_kind, passed, command, exit_code,
-           artifact_sha256, reviewer_actor, output_digest, detail, recorded_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           artifact_sha256, artifact_catalog_sha256, execution_id, commit_sha, tree_digest,
+           reviewer_actor, output_digest, detail, recorded_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1769,6 +1821,10 @@ export class RuntimeStore {
         input.command || "",
         input.exit_code ?? null,
         input.artifact_sha256 || "",
+        input.artifact_catalog_sha256 || "",
+        input.execution_id || "",
+        input.commit_sha || "",
+        input.tree_digest || "",
         input.reviewer_actor || "",
         input.output_digest || "",
         input.detail || "",
@@ -1781,9 +1837,21 @@ export class RuntimeStore {
       passed: input.passed,
       task_revision: input.task_revision,
       artifact_sha256: input.artifact_sha256 || "",
+      artifact_catalog_sha256: input.artifact_catalog_sha256 || "",
+      execution_id: input.execution_id || "",
+      commit_sha: input.commit_sha || "",
+      tree_digest: input.tree_digest || "",
       reviewer_actor: input.reviewer_actor || "",
     });
-    return { id, ...input, recorded_at: now };
+    return {
+      id,
+      ...input,
+      artifact_catalog_sha256: input.artifact_catalog_sha256 || "",
+      execution_id: input.execution_id || "",
+      commit_sha: input.commit_sha || "",
+      tree_digest: input.tree_digest || "",
+      recorded_at: now,
+    };
   }
 
   listCheckReceiptsForRun(runId: string): RuntimeCheckReceiptRecord[] {
@@ -1801,11 +1869,194 @@ export class RuntimeStore {
       command: r.command || "",
       exit_code: r.exit_code !== null && r.exit_code !== undefined ? Number(r.exit_code) : null,
       artifact_sha256: r.artifact_sha256 || "",
+      artifact_catalog_sha256: r.artifact_catalog_sha256 || "",
+      execution_id: r.execution_id || "",
+      commit_sha: r.commit_sha || "",
+      tree_digest: r.tree_digest || "",
       reviewer_actor: r.reviewer_actor || "",
       output_digest: r.output_digest || "",
       detail: r.detail || "",
       recorded_at: r.recorded_at,
     }));
+  }
+
+  /* -------- WORK DISPATCH IDEMPOTENCY (v2.4 Finding #1) -------- */
+  reserveWorkIdempotency(
+    scope: string,
+    idempotencyKey: string,
+    requestHash: string,
+    ownerId = `req-${crypto.randomBytes(6).toString("hex")}`,
+    leaseMs = 30_000
+  ):
+    | { status: "ACQUIRED"; owner_id: string; partial_state: Record<string, any> }
+    | { status: "REPLAY"; response: Record<string, any>; http_status: number }
+    | { status: "IN_PROGRESS"; owner_id: string; lease_until: string | null; partial_state: Record<string, any>; updated_at: string } {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ?")
+        .get(scope, idempotencyKey);
+      if (existing) {
+        if (String(existing.request_hash) !== requestHash) {
+          throw new RuntimeApiError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            `Idempotency-Key '${idempotencyKey}' đã được sử dụng cho một yêu cầu giao việc khác (payload hash không khớp).`
+          );
+        }
+        if (existing.state === "COMPLETED" && existing.response_json) {
+          return {
+            status: "REPLAY" as const,
+            response: parseJsonCol(existing.response_json, {}),
+            http_status: Number(existing.http_status || 200),
+          };
+        }
+        return {
+          status: "IN_PROGRESS" as const,
+          owner_id: String(existing.owner_id || ""),
+          lease_until: existing.lease_until ? String(existing.lease_until) : null,
+          partial_state: parseJsonCol(existing.partial_state_json, {}),
+          updated_at: String(existing.updated_at || ""),
+        };
+      }
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + Math.max(5_000, leaseMs)).toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO work_dispatch_idempotency (scope, idempotency_key, request_hash, state, owner_id, lease_until, partial_state_json, response_json, http_status, created_at, updated_at)
+           VALUES (?, ?, ?, 'IN_PROGRESS', ?, ?, '{}', NULL, 200, ?, ?)`
+        )
+        .run(scope, idempotencyKey, requestHash, ownerId, leaseUntil, now, now);
+      return { status: "ACQUIRED" as const, owner_id: ownerId, partial_state: {} };
+    });
+  }
+
+  claimWorkIdempotencyResume(
+    scope: string,
+    idempotencyKey: string,
+    newOwnerId: string,
+    leaseMs = 30_000
+  ): { claimed: boolean; partial_state: Record<string, any> } {
+    return this.withTransaction(() => {
+      const r = this.db
+        .prepare("SELECT * FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ?")
+        .get(scope, idempotencyKey);
+      if (!r || r.state !== "IN_PROGRESS") {
+        return { claimed: false, partial_state: {} };
+      }
+      const partial = parseJsonCol<Record<string, any>>(r.partial_state_json, {});
+      const leaseExpired =
+        !r.lease_until || Number.isNaN(Date.parse(String(r.lease_until))) || Date.parse(String(r.lease_until)) <= Date.now();
+      if (partial.interrupted !== true && !leaseExpired) {
+        return { claimed: false, partial_state: partial };
+      }
+      const cleanedPartial = { ...partial, interrupted: false };
+      const now = utcNowIso();
+      const leaseUntil = new Date(Date.now() + Math.max(5_000, leaseMs)).toISOString();
+      this.db
+        .prepare(
+          `UPDATE work_dispatch_idempotency
+           SET owner_id = ?, lease_until = ?, partial_state_json = ?, updated_at = ?
+           WHERE scope = ? AND idempotency_key = ? AND state = 'IN_PROGRESS'`
+        )
+        .run(newOwnerId, leaseUntil, JSON.stringify(cleanedPartial), now, scope, idempotencyKey);
+      return { claimed: true, partial_state: cleanedPartial };
+    });
+  }
+
+  getWorkIdempotency(scope: string, idempotencyKey: string): {
+    state: string;
+    request_hash: string;
+    owner_id: string;
+    lease_until: string | null;
+    partial_state: Record<string, any>;
+    response: Record<string, any> | null;
+    http_status: number;
+    updated_at: string;
+  } | null {
+    const r = this.db
+      .prepare("SELECT * FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ?")
+      .get(scope, idempotencyKey);
+    if (!r) return null;
+    return {
+      state: String(r.state || "IN_PROGRESS"),
+      request_hash: String(r.request_hash || ""),
+      owner_id: String(r.owner_id || ""),
+      lease_until: r.lease_until ? String(r.lease_until) : null,
+      partial_state: parseJsonCol(r.partial_state_json, {}),
+      response: r.response_json ? parseJsonCol(r.response_json, null) : null,
+      http_status: Number(r.http_status || 200),
+      updated_at: String(r.updated_at || ""),
+    };
+  }
+
+  updateWorkIdempotencyPartial(
+    scope: string,
+    idempotencyKey: string,
+    partialState: Record<string, any>,
+    ownerId?: string,
+    leaseMs = 30_000
+  ): boolean {
+    return this.withTransaction(() => {
+      const leaseUntil = new Date(Date.now() + Math.max(5_000, leaseMs)).toISOString();
+      const res = ownerId
+        ? this.db
+            .prepare(
+              "UPDATE work_dispatch_idempotency SET partial_state_json = ?, lease_until = ?, updated_at = ? WHERE scope = ? AND idempotency_key = ? AND state = 'IN_PROGRESS' AND (owner_id = ? OR owner_id = '')"
+            )
+            .run(JSON.stringify(partialState), leaseUntil, utcNowIso(), scope, idempotencyKey, ownerId)
+        : this.db
+            .prepare(
+              "UPDATE work_dispatch_idempotency SET partial_state_json = ?, lease_until = ?, updated_at = ? WHERE scope = ? AND idempotency_key = ? AND state = 'IN_PROGRESS'"
+            )
+            .run(JSON.stringify(partialState), leaseUntil, utcNowIso(), scope, idempotencyKey);
+      return Number(res.changes || 0) > 0;
+    });
+  }
+
+  completeWorkIdempotency(
+    scope: string,
+    idempotencyKey: string,
+    response: Record<string, any>,
+    httpStatus = 200,
+    ownerId?: string
+  ): boolean {
+    return this.withTransaction(() => {
+      const res = ownerId
+        ? this.db
+            .prepare(
+              "UPDATE work_dispatch_idempotency SET state = 'COMPLETED', response_json = ?, http_status = ?, updated_at = ? WHERE scope = ? AND idempotency_key = ? AND (owner_id = ? OR owner_id = '')"
+            )
+            .run(JSON.stringify(response), httpStatus, utcNowIso(), scope, idempotencyKey, ownerId)
+        : this.db
+            .prepare(
+              "UPDATE work_dispatch_idempotency SET state = 'COMPLETED', response_json = ?, http_status = ?, updated_at = ? WHERE scope = ? AND idempotency_key = ?"
+            )
+            .run(JSON.stringify(response), httpStatus, utcNowIso(), scope, idempotencyKey);
+      return Number(res.changes || 0) > 0;
+    });
+  }
+
+  releaseWorkIdempotencyIfEmpty(scope: string, idempotencyKey: string, ownerId?: string): boolean {
+    return this.withTransaction(() => {
+      const r = this.db
+        .prepare("SELECT state, owner_id, partial_state_json FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ?")
+        .get(scope, idempotencyKey);
+      if (!r || r.state !== "IN_PROGRESS") return false;
+      // CRIT-01: NEVER let a non-owning request delete another in-flight request's idempotency row!
+      if (ownerId && r.owner_id && String(r.owner_id) !== ownerId) return false;
+      const partial = parseJsonCol<Record<string, any>>(r.partial_state_json, {});
+      if (Object.keys(partial).length === 0) {
+        const res = ownerId
+          ? this.db
+              .prepare("DELETE FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ? AND (owner_id = ? OR owner_id = '')")
+              .run(scope, idempotencyKey, ownerId)
+          : this.db
+              .prepare("DELETE FROM work_dispatch_idempotency WHERE scope = ? AND idempotency_key = ?")
+              .run(scope, idempotencyKey);
+        return Number(res.changes || 0) > 0;
+      }
+      return false;
+    });
   }
 
   listCommandsForRun(runId: string): RuntimeCommandRecord[] {
@@ -1838,7 +2089,7 @@ export class RuntimeStore {
   listPendingCancelCommandsForRun(runId: string): RuntimeCommandRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT * FROM runtime_commands WHERE run_id = ? AND operation = 'CANCEL_RUN' AND dispatch_state IN ('ACCEPTED','DISPATCHING','UNKNOWN') ORDER BY created_at DESC"
+        "SELECT * FROM runtime_commands WHERE run_id = ? AND operation = 'CANCEL_RUN' AND dispatch_state IN ('ACCEPTED','DISPATCHING','WAITING_EXTERNAL','UNKNOWN') ORDER BY created_at DESC"
       )
       .all(runId);
     return rows.map((r) => ({

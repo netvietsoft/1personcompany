@@ -63,11 +63,13 @@ export type RuntimeErrorCode =
   | "VERSION_CONFLICT"
   | "STALE_TARGET"
   | "IDEMPOTENCY_CONFLICT"
+  | "IDEMPOTENCY_IN_PROGRESS"
   | "POLICY_BLOCKED"
   | "EMERGENCY_STOP_ACTIVE"
   | "CAPACITY_LIMIT"
   | "STORE_UNAVAILABLE"
   | "BACKEND_UNAVAILABLE"
+  | "ATTESTATION_KEY_UNAVAILABLE"
   | "WORKSPACE_ESCAPE_BLOCKED"
   | "DEPENDENCY_ACTIVE"
   | "CURSOR_EXPIRED"
@@ -204,6 +206,10 @@ export interface RuntimeCheckReceiptRecord {
   command: string;
   exit_code: number | null;
   artifact_sha256: string;
+  artifact_catalog_sha256?: string;
+  execution_id?: string;
+  commit_sha?: string;
+  tree_digest?: string;
   reviewer_actor: string;
   output_digest: string;
   detail: string;
@@ -310,6 +316,7 @@ export interface SessionSnapshot {
   output_text?: string;
   error?: string;
   observed_at: string;
+  raw?: Record<string, any>;
 }
 
 export interface SessionReceipt {
@@ -333,7 +340,7 @@ export interface DeliveryReceipt {
 }
 
 export interface CancelReceipt {
-  status: "CONFIRMED" | "ALREADY_FINISHED" | "FAILED" | "UNKNOWN";
+  status: "ACCEPTED" | "CONFIRMED" | "ALREADY_FINISHED" | "FAILED" | "UNKNOWN";
   external_turn_id?: string;
   error?: string;
   observed_at: string;

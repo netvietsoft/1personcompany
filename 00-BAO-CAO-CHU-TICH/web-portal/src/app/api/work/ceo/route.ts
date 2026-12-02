@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { checkChairmanPin, getSystemControlState } from "@/lib/corp-service";
 import { getModelRoutingConfig } from "@/lib/autonomy-service";
@@ -14,7 +15,16 @@ import {
 } from "@/lib/work-service";
 import { triggerTaskExecutionAsync } from "@/lib/agent-runner-service";
 import { RuntimeApiError } from "@/lib/runtime/contracts";
-import { dispatchManagedBusinessTask, shouldUseManagedV2 } from "@/lib/runtime/work-dispatch";
+import { getRuntimeStore } from "@/lib/runtime/store";
+import {
+  assertRequestedRuntimeServed,
+  buildScopedChildHeaders,
+  computeWorkRequestHash,
+  dispatchManagedBusinessTask,
+  extractWorkIdempotencyKey,
+  shouldUseManagedV2,
+  waitForInProgressWorkIdempotency,
+} from "@/lib/runtime/work-dispatch";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +56,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: `Hệ thống đang Dừng khẩn: ${sysCtrl.reason}` }, { status: 423 });
   }
 
+  const store = getRuntimeStore();
+  let idemScope = "";
+  let idemKey = "";
+  const idemOwnerId = `req-${crypto.randomUUID()}`;
+  let ownsIdemSlot = false;
+  let partialState: Record<string, any> = {};
+
   try {
     const body = await req.json();
     const kind = body.kind || "chairman_request";
@@ -55,33 +72,94 @@ export async function POST(req: Request) {
       managed_v2: body.managed_v2,
     });
 
+    // MED-01: Pre-flight check requested runtime BEFORE reserving/creating requests/assignments/tasks!
+    if (body.auto_run !== false && useManagedV2) {
+      await assertRequestedRuntimeServed(body.runtime);
+    }
+
+    idemKey = extractWorkIdempotencyKey(req.headers, body);
+    idemScope = `work:ceo:${kind}`;
+
     if (kind === "chairman_request") {
       if (!body.title || !String(body.title).trim()) {
         return NextResponse.json({ ok: false, error: "Vui lòng nhập tiêu đề yêu cầu của Chủ tịch." }, { status: 400 });
       }
-      const created = await createChairmanRequest({
-        title: String(body.title),
-        description: String(body.description || ""),
-        priority: body.priority,
-        deadline: body.deadline,
-        auto_assign_departments: Array.isArray(body.auto_assign_departments) ? body.auto_assign_departments : [],
-        auto_cascade_to_agents: body.auto_cascade_to_agents,
+      const deptList = Array.isArray(body.auto_assign_departments)
+        ? body.auto_assign_departments.map((s: any) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const requestHash = computeWorkRequestHash({
+        kind,
+        title: String(body.title).trim(),
+        description: String(body.description || "").trim(),
+        priority: body.priority || "",
+        deadline: body.deadline || "",
+        auto_assign_departments: deptList,
+        auto_cascade_to_agents: body.auto_cascade_to_agents ?? null,
+        auto_run: body.auto_run !== false,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
+        runtime: String(body.runtime || "native").trim().toLowerCase(),
+        permission_mode: body.permission_mode || "read-only",
       });
-      // Dispatch through unified Managed Runtime Coordinator v2 by default (Priority 1)!
+
+      if (idemKey) {
+        const reserved = store.reserveWorkIdempotency(idemScope, idemKey, requestHash, idemOwnerId);
+        if (reserved.status === "REPLAY") {
+          return NextResponse.json({ ...reserved.response, replayed: true }, { status: reserved.http_status || 200 });
+        }
+        if (reserved.status === "ACQUIRED") {
+          ownsIdemSlot = true;
+        } else if (reserved.status === "IN_PROGRESS") {
+          const waited = await waitForInProgressWorkIdempotency(store, idemScope, idemKey, idemOwnerId);
+          if (waited.status === "REPLAY") {
+            return NextResponse.json({ ...waited.response, replayed: true }, { status: waited.http_status || 200 });
+          }
+          ownsIdemSlot = true;
+          partialState = waited.partial_state || {};
+        }
+      }
+
+      // Reuse already-created chairman_request & per-department tasks if resuming mid-flight interruption!
+      let created: any = partialState.created || null;
+      if (!created) {
+        created = await createChairmanRequest({
+          title: String(body.title),
+          description: String(body.description || ""),
+          priority: body.priority,
+          deadline: body.deadline,
+          auto_assign_departments: deptList,
+          auto_cascade_to_agents: body.auto_cascade_to_agents,
+        });
+        if (idemKey && ownsIdemSlot) {
+          partialState = { created, dispatched_by_task: {} };
+          store.updateWorkIdempotencyPartial(idemScope, idemKey, partialState, idemOwnerId);
+        }
+      }
+
+      // v2.4 Finding #1: Each child department gets its OWN deterministic child idempotency key!
+      const dispatchedByTask: Record<string, string> = { ...(partialState.dispatched_by_task || {}) };
       let startedCount = 0;
       const runIds: string[] = [];
       if (body.auto_run !== false) {
         for (const dt of created.agent_tasks_dispatched || []) {
           if (dt.execution_stage !== "BLOCKED_CAPABILITY") {
             if (useManagedV2) {
+              const childKey = idemKey ? `${idemKey}:dept:${dt.department_id}:task:${dt.task_id}` : undefined;
+              const childHeaders = buildScopedChildHeaders(req.headers, childKey);
               const d = await dispatchManagedBusinessTask({
                 taskId: dt.task_id,
-                headers: req.headers,
+                headers: childHeaders,
                 runtime: body.runtime,
                 permissionMode: body.permission_mode,
+                idempotencyKey: childKey,
+                dispatchNow: body.dispatch !== false,
               });
               dt.run_id = d.run_id;
+              dispatchedByTask[dt.task_id] = d.run_id;
               runIds.push(d.run_id);
+              if (idemKey && ownsIdemSlot) {
+                partialState = { created, dispatched_by_task: dispatchedByTask };
+                store.updateWorkIdempotencyPartial(idemScope, idemKey, partialState, idemOwnerId);
+              }
             } else {
               triggerTaskExecutionAsync(dt.task_id, { allowLegacyExplicit: true });
             }
@@ -89,40 +167,99 @@ export async function POST(req: Request) {
           }
         }
       }
-      return NextResponse.json({
+
+      const responsePayload = {
         ok: true,
         ...created,
         execution_engine: useManagedV2 ? "managed_v2" : "legacy",
         run_ids: runIds,
+        dispatched_by_task: dispatchedByTask,
         auto_execution_started: startedCount,
-      });
+        replayed: false,
+      };
+      if (idemKey && ownsIdemSlot) {
+        store.completeWorkIdempotency(idemScope, idemKey, responsePayload, 200, idemOwnerId);
+      }
+      return NextResponse.json(responsePayload);
     }
 
     if (kind === "ceo_assignment") {
       if (!body.department_id || !body.title || !String(body.title).trim()) {
         return NextResponse.json({ ok: false, error: "Thiếu phòng ban nhận việc hoặc tiêu đề đầu việc." }, { status: 400 });
       }
-      const created = await createCeoAssignment({
+      const requestHash = computeWorkRequestHash({
+        kind,
         chairman_request_id: body.chairman_request_id || null,
         department_id: String(body.department_id),
-        title: String(body.title),
-        description: String(body.description || ""),
-        priority: body.priority,
-        deadline: body.deadline,
+        title: String(body.title).trim(),
+        description: String(body.description || "").trim(),
+        priority: body.priority || "",
+        deadline: body.deadline || "",
+        auto_run: body.auto_run !== false,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
+        runtime: String(body.runtime || "native").trim().toLowerCase(),
+        permission_mode: body.permission_mode || "read-only",
       });
+
+      if (idemKey) {
+        const reserved = store.reserveWorkIdempotency(idemScope, idemKey, requestHash, idemOwnerId);
+        if (reserved.status === "REPLAY") {
+          return NextResponse.json({ ...reserved.response, replayed: true }, { status: reserved.http_status || 200 });
+        }
+        if (reserved.status === "ACQUIRED") {
+          ownsIdemSlot = true;
+        } else if (reserved.status === "IN_PROGRESS") {
+          const waited = await waitForInProgressWorkIdempotency(store, idemScope, idemKey, idemOwnerId);
+          if (waited.status === "REPLAY") {
+            return NextResponse.json({ ...waited.response, replayed: true }, { status: waited.http_status || 200 });
+          }
+          ownsIdemSlot = true;
+          partialState = waited.partial_state || {};
+        }
+      }
+
+      let created: any = partialState.created || null;
+      if (!created) {
+        created = await createCeoAssignment({
+          chairman_request_id: body.chairman_request_id || null,
+          department_id: String(body.department_id),
+          title: String(body.title),
+          description: String(body.description || ""),
+          priority: body.priority,
+          deadline: body.deadline,
+        });
+        if (idemKey && ownsIdemSlot) {
+          partialState = { created, tasks_created: null };
+          store.updateWorkIdempotencyPartial(idemScope, idemKey, partialState, idemOwnerId);
+        }
+      }
+
       let startedTaskId = "";
       let startedRunId = "";
       const runIds: string[] = [];
       if (body.auto_run !== false) {
-        const cascaded = await ceoCascadeAssignmentToAgents(created.assignment_id);
-        for (const t of cascaded.tasks_created || []) {
+        let tasksCreated: any[] = Array.isArray(partialState.tasks_created) ? partialState.tasks_created : [];
+        // MED-01: Check strictly for null/undefined (NOT .length === 0) so legitimately empty cascade isn't re-invoked!
+        if (partialState.tasks_created === undefined || partialState.tasks_created === null) {
+          const cascaded = await ceoCascadeAssignmentToAgents(created.assignment_id);
+          tasksCreated = cascaded.tasks_created || [];
+          if (idemKey && ownsIdemSlot) {
+            partialState = { created, tasks_created: tasksCreated };
+            store.updateWorkIdempotencyPartial(idemScope, idemKey, partialState, idemOwnerId);
+          }
+        }
+        for (const t of tasksCreated) {
           if (!startedTaskId) startedTaskId = t.task_id;
           if (useManagedV2) {
+            const childKey = idemKey ? `${idemKey}:dept:${t.department_id}:task:${t.task_id}` : undefined;
+            const childHeaders = buildScopedChildHeaders(req.headers, childKey);
             const d = await dispatchManagedBusinessTask({
               taskId: t.task_id,
-              headers: req.headers,
+              headers: childHeaders,
               runtime: body.runtime,
               permissionMode: body.permission_mode,
+              idempotencyKey: childKey,
+              dispatchNow: body.dispatch !== false,
             });
             t.run_id = d.run_id;
             if (!startedRunId) startedRunId = d.run_id;
@@ -132,31 +269,74 @@ export async function POST(req: Request) {
           }
         }
       }
-      return NextResponse.json({
+      const responsePayload = {
         ok: true,
         assignment: created,
         execution_engine: useManagedV2 ? "managed_v2" : "legacy",
         auto_started_task_id: startedTaskId,
         run_id: startedRunId || undefined,
         run_ids: runIds,
-      });
+        replayed: false,
+      };
+      if (idemKey && ownsIdemSlot) {
+        store.completeWorkIdempotency(idemScope, idemKey, responsePayload, 200, idemOwnerId);
+      }
+      return NextResponse.json(responsePayload);
     }
 
     if (kind === "ceo_cascade_to_agents") {
       if (!body.assignment_id) {
         return NextResponse.json({ ok: false, error: "Thiếu assignment_id." }, { status: 400 });
       }
-      const cascaded = await ceoCascadeAssignmentToAgents(String(body.assignment_id));
+      const requestHash = computeWorkRequestHash({
+        kind,
+        assignment_id: String(body.assignment_id),
+        auto_run: body.auto_run !== false,
+        execution_engine: useManagedV2 ? "managed_v2" : "legacy",
+        runtime: String(body.runtime || "native").trim().toLowerCase(),
+        permission_mode: body.permission_mode || "read-only",
+      });
+
+      if (idemKey) {
+        const reserved = store.reserveWorkIdempotency(idemScope, idemKey, requestHash, idemOwnerId);
+        if (reserved.status === "REPLAY") {
+          return NextResponse.json({ ...reserved.response, replayed: true }, { status: reserved.http_status || 200 });
+        }
+        if (reserved.status === "ACQUIRED") {
+          ownsIdemSlot = true;
+        } else if (reserved.status === "IN_PROGRESS") {
+          const waited = await waitForInProgressWorkIdempotency(store, idemScope, idemKey, idemOwnerId);
+          if (waited.status === "REPLAY") {
+            return NextResponse.json({ ...waited.response, replayed: true }, { status: waited.http_status || 200 });
+          }
+          ownsIdemSlot = true;
+          partialState = waited.partial_state || {};
+        }
+      }
+
+      let cascaded: any = partialState.cascaded || null;
+      if (!cascaded) {
+        cascaded = await ceoCascadeAssignmentToAgents(String(body.assignment_id));
+        if (idemKey && ownsIdemSlot) {
+          partialState = { cascaded };
+          store.updateWorkIdempotencyPartial(idemScope, idemKey, partialState, idemOwnerId);
+        }
+      }
+
       let runId = "";
       const runIds: string[] = [];
       if (body.auto_run !== false) {
         for (const t of cascaded.tasks_created || []) {
           if (useManagedV2) {
+            const childKey = idemKey ? `${idemKey}:dept:${t.department_id}:task:${t.task_id}` : undefined;
+            const childHeaders = buildScopedChildHeaders(req.headers, childKey);
             const d = await dispatchManagedBusinessTask({
               taskId: t.task_id,
-              headers: req.headers,
+              headers: childHeaders,
               runtime: body.runtime,
               permissionMode: body.permission_mode,
+              idempotencyKey: childKey,
+              dispatchNow: body.dispatch !== false,
             });
             t.run_id = d.run_id;
             if (!runId) runId = d.run_id;
@@ -166,20 +346,49 @@ export async function POST(req: Request) {
           }
         }
       }
-      return NextResponse.json({
+      const responsePayload = {
         ok: true,
         ...cascaded,
         execution_engine: useManagedV2 ? "managed_v2" : "legacy",
         run_id: runId || undefined,
         run_ids: runIds,
         auto_execution_started: body.auto_run !== false ? (cascaded.tasks_created || []).length : 0,
-      });
+        replayed: false,
+      };
+      if (idemKey && ownsIdemSlot) {
+        store.completeWorkIdempotency(idemScope, idemKey, responsePayload, 200, idemOwnerId);
+      }
+      return NextResponse.json(responsePayload);
     }
 
     return NextResponse.json({ ok: false, error: `Loại yêu cầu '${kind}' không hợp lệ.` }, { status: 400 });
   } catch (err) {
+    // CRIT-01: ONLY the owning invocation (`ownsIdemSlot === true`) may mutate/release its idempotency slot!
+    if (idemKey && idemScope && ownsIdemSlot) {
+      if (partialState && Object.keys(partialState).length > 0) {
+        try {
+          store.updateWorkIdempotencyPartial(
+            idemScope,
+            idemKey,
+            {
+              ...partialState,
+              interrupted: true,
+              last_error: err instanceof Error ? err.message : String(err),
+            },
+            idemOwnerId
+          );
+        } catch {}
+      } else {
+        try {
+          store.releaseWorkIdempotencyIfEmpty(idemScope, idemKey, idemOwnerId);
+        } catch {}
+      }
+    }
     if (err instanceof RuntimeApiError) {
-      return NextResponse.json({ ok: false, code: err.code, error: err.message }, { status: err.httpStatus });
+      return NextResponse.json(
+        { ok: false, code: err.code, retryable: err.retryable, error: err.message },
+        { status: err.httpStatus }
+      );
     }
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }

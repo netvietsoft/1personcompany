@@ -7,6 +7,7 @@
  *   strict Paseo fail-fast (requires BOTH flag AND valid URL), and NEVER marks a task COMPLETED before acceptance!
  */
 
+import crypto from "crypto";
 import path from "path";
 import { getCompanyConfig, getGroupRoot, readJsonSafe, writeJsonSafe } from "../corp-service";
 import { getDepartmentTasks, type AgentTask, type DeptTasksStore } from "../work-service";
@@ -15,6 +16,99 @@ import { getRuntimeCoordinator } from "./coordinator";
 import { withFileLock } from "./event-projector";
 import { authenticateRuntimeRequest } from "./policy";
 import { toLegacyCompatibleRunView } from "./state-machine";
+import type { RuntimeStore } from "./store";
+
+function canonicalizeValue(v: any): any {
+  if (v === null || v === undefined) return null;
+  if (Array.isArray(v)) return v.map(canonicalizeValue);
+  if (typeof v === "object") {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(v).sort()) {
+      if (v[k] !== undefined) out[k] = canonicalizeValue(v[k]);
+    }
+    return out;
+  }
+  return v;
+}
+
+export function extractWorkIdempotencyKey(headers: Headers, body?: Record<string, any>): string {
+  const h = (headers.get("idempotency-key") || headers.get("x-idempotency-key") || "").trim();
+  if (h) return h;
+  return String(body?.idempotency_key || "").trim();
+}
+
+export function computeWorkRequestHash(payload: Record<string, any>): string {
+  return crypto.createHash("sha256").update(JSON.stringify(canonicalizeValue(payload)), "utf-8").digest("hex");
+}
+
+export function buildScopedChildHeaders(parentHeaders: Headers, childIdempotencyKey?: string): Headers {
+  const cloned = new Headers();
+  parentHeaders.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (lower === "idempotency-key" || lower === "x-idempotency-key") return;
+    cloned.set(key, value);
+  });
+  if (childIdempotencyKey) {
+    cloned.set("idempotency-key", childIdempotencyKey);
+  }
+  return cloned;
+}
+
+export async function waitForInProgressWorkIdempotency(
+  store: RuntimeStore,
+  scope: string,
+  idempotencyKey: string,
+  newOwnerId: string,
+  waitMs = 3500
+): Promise<
+  | { status: "REPLAY"; response: Record<string, any>; http_status: number }
+  | { status: "RESUME"; partial_state: Record<string, any> }
+> {
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    const cur = store.getWorkIdempotency(scope, idempotencyKey);
+    if (!cur) {
+      // Slot was released cleanly after pre-task error -> let caller retry cleanly (never silently bypass reserve!)
+      throw new RuntimeApiError(
+        409,
+        "IDEMPOTENCY_IN_PROGRESS",
+        `Yêu cầu với Idempotency-Key '${idempotencyKey}' vừa hủy giữa chừng — vui lòng thử lại ngay.`,
+        { retryable: true }
+      );
+    }
+    if (cur.state === "COMPLETED" && cur.response) {
+      return { status: "REPLAY", response: cur.response, http_status: cur.http_status };
+    }
+    const leaseExpired = !cur.lease_until || Number.isNaN(Date.parse(cur.lease_until)) || Date.parse(cur.lease_until) <= Date.now();
+    if (cur.partial_state?.interrupted === true || leaseExpired) {
+      const claimed = store.claimWorkIdempotencyResume(scope, idempotencyKey, newOwnerId);
+      if (claimed.claimed) {
+        return { status: "RESUME", partial_state: claimed.partial_state };
+      }
+      // Another concurrent retry won the resume lease -> keep waiting for its completion!
+    }
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  const latest = store.getWorkIdempotency(scope, idempotencyKey);
+  if (latest?.state === "COMPLETED" && latest.response) {
+    return { status: "REPLAY", response: latest.response, http_status: latest.http_status };
+  }
+  const latestExpired =
+    !latest?.lease_until || Number.isNaN(Date.parse(latest.lease_until)) || Date.parse(latest.lease_until) <= Date.now();
+  if (latest && (latest.partial_state?.interrupted === true || latestExpired)) {
+    const claimed = store.claimWorkIdempotencyResume(scope, idempotencyKey, newOwnerId);
+    if (claimed.claimed) {
+      return { status: "RESUME", partial_state: claimed.partial_state };
+    }
+  }
+  // CRIT-02: NEVER fall through to duplicate creation while another live owner holds an active lease!
+  throw new RuntimeApiError(
+    409,
+    "IDEMPOTENCY_IN_PROGRESS",
+    `Yêu cầu cùng Idempotency-Key '${idempotencyKey}' đang được xử lý bởi phiên khác — vui lòng thử lại sau giây lát.`,
+    { retryable: true }
+  );
+}
 
 export function isValidHttpUrl(raw: string | undefined): boolean {
   const s = String(raw || "").trim();
@@ -93,7 +187,8 @@ export async function resolveActiveCoordinatorBackends(): Promise<{ daemonOnline
   return { daemonOnline: false, supported: getConfiguredSupportedBackends() };
 }
 
-export async function assertRequestedRuntimeServed(runtime: string): Promise<{ daemonOnline: boolean; supported: string[] }> {
+export async function assertRequestedRuntimeServed(runtimeRaw?: string): Promise<{ daemonOnline: boolean; supported: string[] }> {
+  const runtime = String(runtimeRaw || "native").trim().toLowerCase() || "native";
   if (runtime === "mock") {
     return { daemonOnline: true, supported: ["mock"] };
   }

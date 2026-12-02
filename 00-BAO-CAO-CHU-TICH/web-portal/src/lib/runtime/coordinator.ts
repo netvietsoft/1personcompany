@@ -1205,22 +1205,38 @@ export class RuntimeCoordinator {
     }
 
     if (receipt.status === "ALREADY_FINISHED") {
-      // Natural completion beat cancel -> preserve real SUCCEEDED state (AC-07!)
+      // Natural completion beat cancel -> ONLY trust explicit COMPLETED/FAILED/CANCELLED; NEVER coerce UNKNOWN to SUCCEEDED!
       const snap = await adapter.inspectSession({
         host_id: run.host_id,
         session_id: ses.id,
         external_agent_id: ses.external_agent_id,
         external_turn_id: run.external_turn_id,
       });
-      const realState = snap.state === "FAILED" ? "FAILED" : "SUCCEEDED";
+      if (snap.state !== "COMPLETED" && snap.state !== "FAILED" && snap.state !== "CANCELLED") {
+        // HIGH-05: Keep CANCEL_REQUESTED + STALE (NEVER downgrade CANCEL_REQUESTED to RECONCILING where cancel intent can be lost!)
+        run = this.store.transitionRun(run.id, {
+          run_state: "CANCEL_REQUESTED",
+          observation_state: "STALE",
+          event_type: "CANCEL_RECONCILE_INDETERMINATE",
+          event_payload: { observed_state: snap.state },
+        });
+        const updatedCmd = this.store.updateCommand(command.id, {
+          dispatch_state: "UNKNOWN",
+          backend_receipt: receipt as any,
+          error_message: `Backend trả ALREADY_FINISHED nhưng inspect trả '${snap.state}' — giữ CANCEL_REQUESTED/STALE, không tự suy diễn SUCCEEDED.`,
+        });
+        return { run, command: updatedCmd, replayed: false };
+      }
+      const realState =
+        snap.state === "FAILED" ? "FAILED" : snap.state === "CANCELLED" ? "CANCELLED" : "SUCCEEDED";
       run = this.store.transitionRun(run.id, {
         run_state: realState,
         acceptance_state: realState === "SUCCEEDED" ? "PENDING" : undefined,
         event_type: "CANCEL_ARRIVED_LATE",
-        event_payload: { preserved_state: realState },
+        event_payload: { preserved_state: realState, backend_state: snap.state },
       });
       this.store.releaseSessionClaim(ses.id, run.id);
-      if (realState === "FAILED") this.store.releaseTaskClaim(run.task_id, run.id);
+      if (realState === "FAILED" || realState === "CANCELLED") this.store.releaseTaskClaim(run.task_id, run.id);
       const updatedCmd = this.store.updateCommand(command.id, {
         dispatch_state: "CONFIRMED",
         backend_receipt: receipt as any,
@@ -1229,9 +1245,59 @@ export class RuntimeCoordinator {
       return { run, command: updatedCmd, replayed: false };
     }
 
+    if (receipt.status === "ACCEPTED") {
+      // v2.4 Finding #5: Backend accepted stop signal, waiting for actual process exit -> keep CANCEL_REQUESTED!
+      const updatedCmd = this.store.updateCommand(command.id, {
+        dispatch_state: "WAITING_EXTERNAL",
+        backend_receipt: receipt as any,
+        result_json: { effect: "CANCEL_ACCEPTED_AWAITING_EXIT" },
+      });
+      this.store.appendEvent(run.id, "CANCEL_ACCEPTED_AWAITING_EXIT", {
+        reason: params.reason,
+        actor: principal.actor_id,
+      });
+      if (params.include_children) {
+        const parentRunId = run.id;
+        for (const child of this.store.listActiveChildren(parentRunId)) {
+          await this.cancelRun(principal, {
+            run_id: child.id,
+            reason: `Cascade cancel from parent ${parentRunId}: ${params.reason}`,
+            include_children: true,
+            idempotency_key: `${params.idempotency_key}:child:${child.id}`,
+          }).catch((childErr) => {
+            this.store.appendEvent(parentRunId, "CHILD_CANCEL_FAILED", {
+              child_run_id: child.id,
+              error: childErr instanceof Error ? childErr.message : String(childErr),
+            });
+          });
+        }
+      }
+      return { run, command: updatedCmd, replayed: false };
+    }
+
     if (receipt.status === "CONFIRMED") {
+      // Re-verify run is still in CANCEL_REQUESTED after external I/O before transitioning to CANCELLED!
+      const fresh = this.store.getRun(run.id);
+      // LOW-02: Return early without emitting duplicate CANCEL_CONFIRMED if already CANCELLED concurrently!
+      if (fresh && fresh.run_state === "CANCELLED") {
+        const updatedCmd = this.store.updateCommand(command.id, {
+          dispatch_state: "CONFIRMED",
+          backend_receipt: receipt as any,
+          result_json: { effect: "ALREADY_CANCELLED" },
+        });
+        return { run: fresh, command: updatedCmd, replayed: false };
+      }
+      if (fresh && fresh.run_state !== "CANCEL_REQUESTED") {
+        const updatedCmd = this.store.updateCommand(command.id, {
+          dispatch_state: "UNKNOWN",
+          backend_receipt: receipt as any,
+          error_message: `Trạng thái run đã đổi sang ${fresh.run_state} trong lúc chờ hủy.`,
+        });
+        return { run: fresh, command: updatedCmd, replayed: false };
+      }
       run = this.store.transitionRun(run.id, {
         run_state: "CANCELLED",
+        expected_version: fresh?.version,
         event_type: "CANCEL_CONFIRMED",
         event_payload: { reason: params.reason, actor: principal.actor_id },
       });
@@ -1243,13 +1309,19 @@ export class RuntimeCoordinator {
         result_json: { effect: "CANCELLED" },
       });
       if (params.include_children) {
-        for (const child of this.store.listActiveChildren(run.id)) {
+        const parentRunId = run.id;
+        for (const child of this.store.listActiveChildren(parentRunId)) {
           await this.cancelRun(principal, {
             run_id: child.id,
-            reason: `Cascade cancel from parent ${run.id}: ${params.reason}`,
+            reason: `Cascade cancel from parent ${parentRunId}: ${params.reason}`,
             include_children: true,
             idempotency_key: `${params.idempotency_key}:child:${child.id}`,
-          }).catch(() => {});
+          }).catch((childErr) => {
+            this.store.appendEvent(parentRunId, "CHILD_CANCEL_FAILED", {
+              child_run_id: child.id,
+              error: childErr instanceof Error ? childErr.message : String(childErr),
+            });
+          });
         }
       }
       return { run, command: updatedCmd, replayed: false };

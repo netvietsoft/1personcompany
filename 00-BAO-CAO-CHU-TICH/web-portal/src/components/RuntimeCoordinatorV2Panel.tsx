@@ -330,6 +330,7 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
             acceptanceReason.trim() ||
             (decision === "PASSED" ? "Người duyệt đã kiểm tra artifact & biên nhận kiểm tra đạt nghiệm thu." : "Yêu cầu làm lại."),
           checks: manualChecksPayload.length > 0 ? manualChecksPayload : undefined,
+          expected_artifact_catalog_sha256: runDetail?.run?.id === runId ? runDetail?.artifact_catalog_sha256 : undefined,
           criteria_version: Number(targetRun?.policy_snapshot?.criteria_version || 1),
           expected_run_version: targetRun?.version,
         }),
@@ -842,9 +843,11 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                     <div style={{ display: "grid", gap: 6 }}>
                       <div style={{ fontWeight: 600 }}>Tiêu chí bắt buộc đã khóa (Biên nhận máy độc lập vs Duyệt tay):</div>
                       {runDetail.run.policy_snapshot.required_checks.map((chk: string) => {
+                        const eff = runDetail.effective_checks?.[chk];
                         if (isManualCheck(chk)) {
+                          const staleManual = eff?.status === "STALE_CATALOG";
                           return (
-                            <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                            <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", flexWrap: "wrap" }}>
                               <input
                                 type="checkbox"
                                 checked={Boolean(checkedCriteria[chk])}
@@ -853,17 +856,32 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                               <span>
                                 <b>[Duyệt tay]</b> {chk}
                               </span>
+                              {staleManual && (
+                                <span className="pill pill-warn" style={{ fontSize: "0.7rem" }}>
+                                  Tệp đã đổi — cần duyệt lại
+                                </span>
+                              )}
                             </label>
                           );
                         }
-                        const matchedReceipt = (runDetail.check_receipts || []).find(
-                          (r: any) =>
-                            r.check_kind === "MACHINE" &&
-                            r.check_name === chk &&
-                            r.passed === true &&
-                            r.exit_code === 0 &&
-                            Number(r.task_revision) === Number(runDetail.run.task_revision || 1)
-                        );
+                        // v2.4 Finding #3 (HIGH-04): Strictly enforce eff.check_kind === "MACHINE" so MANUAL receipts can NEVER spoof a green machine badge!
+                        const effMachine = eff && eff.check_kind === "MACHINE" ? eff : null;
+                        const latestReceipt = effMachine
+                          ? effMachine
+                          : [...(runDetail.check_receipts || [])]
+                              .reverse()
+                              .find(
+                                (r: any) =>
+                                  r.check_kind === "MACHINE" &&
+                                  r.check_name === chk &&
+                                  Number(r.task_revision) === Number(runDetail.run.task_revision || 1)
+                              );
+                        const isPassed = effMachine
+                          ? effMachine.status === "PASSED" && effMachine.passed === true
+                          : Boolean(latestReceipt && latestReceipt.passed === true && Number(latestReceipt.exit_code) === 0);
+                        const isFailed = effMachine
+                          ? effMachine.status === "FAILED"
+                          : Boolean(latestReceipt && (!latestReceipt.passed || Number(latestReceipt.exit_code) !== 0));
                         return (
                           <div
                             key={chk}
@@ -874,17 +892,19 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                               gap: 8,
                               padding: "4px 8px",
                               borderRadius: 6,
-                              background: matchedReceipt ? "#ecfdf5" : "#fef2f2",
-                              border: `1px solid ${matchedReceipt ? "#a7f3d0" : "#fecaca"}`,
+                              background: isPassed ? "#ecfdf5" : "#fef2f2",
+                              border: `1px solid ${isPassed ? "#a7f3d0" : "#fecaca"}`,
                             }}
                           >
                             <span>
                               <b>[Biên nhận máy]</b> <code>{chk}</code>
                             </span>
                             <span className="muted" style={{ fontSize: "0.72rem" }}>
-                              {matchedReceipt
-                                ? `PASS (${matchedReceipt.id} · exit=0 · sha:${String(matchedReceipt.artifact_sha256 || "").slice(0, 8)})`
-                                : "CHƯA CÓ BIÊN NHẬN MÁY (không thể tick tay)"}
+                              {isPassed
+                                ? `PASS (${latestReceipt.receipt_id || latestReceipt.id} · exit=0${latestReceipt.execution_id ? ` · ${latestReceipt.execution_id}` : ""} · sha:${String(latestReceipt.artifact_sha256 || "").slice(0, 8)})`
+                                : isFailed
+                                  ? `FAIL (${latestReceipt.receipt_id || latestReceipt.id} · exit=${latestReceipt.exit_code ?? "?"} · ${String(latestReceipt.detail || "không đạt").slice(0, 80)})`
+                                  : "CHƯA CÓ BIÊN NHẬN MÁY (không thể tick tay)"}
                             </span>
                           </div>
                         );
