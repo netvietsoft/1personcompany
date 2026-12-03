@@ -145,13 +145,19 @@ function escapeHtml(str: string): string {
 }
 
 function stripMdInline(line: string): string {
-  return line
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .trim();
+  let s = String(line || "");
+  for (let pass = 0; pass < 4; pass++) {
+    const next = s
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
+      .replace(/\*\*\*([\s\S]+?)\*\*\*/g, "$1")
+      .replace(/\*\*([\s\S]+?)\*\*/g, "$1")
+      .replace(/__([^_]+)__/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*([^*]+)\*/g, "$1");
+    if (next === s) break;
+    s = next;
+  }
+  return s.replace(/[*`]/g, "").replace(/""+/g, "").trim();
 }
 
 function isMdTableDivider(line: string): boolean {

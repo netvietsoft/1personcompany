@@ -61,13 +61,65 @@ function fmtBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function renderInlineMd(text: string, cb?: InlineMdCallbacks): React.ReactNode {
-  const parts = (text || "").split(/(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g);
+interface InlineMdOptions {
+  calmBold?: boolean;
+  isSummaryRow?: boolean;
+}
+
+function stripAllMdMarkers(text: string): string {
+  let s = String(text || "");
+  for (let pass = 0; pass < 4; pass++) {
+    const next = s
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+      .replace(/\*\*\*([\s\S]+?)\*\*\*/g, "$1")
+      .replace(/\*\*([\s\S]+?)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*([^*\n]+?)\*/g, "$1")
+      .replace(/__([^_\n]+?)__/g, "$1");
+    if (next === s) break;
+    s = next;
+  }
+  return s.replace(/[*`]/g, "").replace(/""+/g, "").trim();
+}
+
+function cleanPlainChunk(text: string): string {
+  return String(text || "")
+    // Strip stray unmatched markdown syntax chars (*, `) and empty double quotes ""
+    .replace(/\*{1,3}/g, "")
+    .replace(/`/g, "")
+    .replace(/""+/g, "")
+    .replace(/[“”]{2,}/g, "");
+}
+
+function isSummaryTableRow(firstCellRaw: string, isLastRow: boolean): boolean {
+  const plain = stripAllMdMarkers(firstCellRaw).toLowerCase();
+  if (/^(=|tổng cộng\b|tổng team\b|tổng kết\b|lợi nhuận ròng\b|lãi ròng\b|lãi gộp\b)/i.test(plain)) {
+    return true;
+  }
+  return isLastRow && /^(tổng\b|cộng\b|lợi nhuận\b)/i.test(plain);
+}
+
+function renderInlineMd(
+  text: string,
+  cb?: InlineMdCallbacks,
+  opts?: InlineMdOptions,
+  depth = 0
+): React.ReactNode {
+  if (!text) return null;
+  if (depth > 5) return cleanPlainChunk(text);
+
+  // Tokenize links, backticks, ***bold-italic***, **bold**, and *italic* (allowing nested `code` inside bold/italic!)
+  const tokenRe =
+    /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*\*(?:[^*]|\*(?!\*\*))+\*\*\*|\*\*(?:[^*]|\*(?!\*))+\*\*|\*(?!\s)(?:[^*\n])+?(?<!\s)\*)/g;
+  const parts = String(text).split(tokenRe);
+
   return parts.map((part, i) => {
-    // Markdown link: [Label](url)
+    if (!part) return null;
+
+    // 1. Markdown link: [Label](url)
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
-      const label = linkMatch[1].trim();
+      const label = stripAllMdMarkers(linkMatch[1]);
       const href = linkMatch[2].trim();
       if (href.startsWith("/api/deliverables?path=")) {
         const relPath = decodeURIComponent(href.slice("/api/deliverables?path=".length).split("&")[0]);
@@ -114,13 +166,9 @@ function renderInlineMd(text: string, cb?: InlineMdCallbacks): React.ReactNode {
       );
     }
 
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={i}>{part.slice(2, -2)}</strong>;
-    }
-
-    if (part.startsWith("`") && part.endsWith("`")) {
+    // 2. Backticks: keep clickable Web buttons for BUSINESS DATA paths; render metrics/labels cleanly without noisy boxes
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       const inner = part.slice(1, -1).trim();
-      // Auto-upgrade legacy raw local disk paths (BUSINESS DATA/OUT/...) into Web/Mobile clickable buttons!
       if (/^BUSINESS DATA\/OUT\/.+\.(md|txt|json|html|csv|docx|xlsx|pdf)$/i.test(inner)) {
         return (
           <button
@@ -148,16 +196,86 @@ function renderInlineMd(text: string, cb?: InlineMdCallbacks): React.ReactNode {
           </button>
         );
       }
-      return <code key={i}>{inner}</code>;
+      return (
+        <span key={i} style={{ fontVariantNumeric: "tabular-nums" }}>
+          {cleanPlainChunk(inner)}
+        </span>
+      );
     }
 
-    return <React.Fragment key={i}>{part}</React.Fragment>;
+    // 3. Bold+Italic ***...*** or Bold **...** (recursively parses inner backticks/italic, prevents random bold spam!)
+    if (
+      (part.startsWith("***") && part.endsWith("***") && part.length > 6) ||
+      (part.startsWith("**") && part.endsWith("**") && part.length > 4)
+    ) {
+      const inner = part.startsWith("***") ? part.slice(3, -3) : part.slice(2, -2);
+      const renderedInner = renderInlineMd(inner, cb, opts, depth + 1);
+      if (opts?.calmBold) {
+        return (
+          <span key={i} style={{ fontWeight: opts.isSummaryRow ? 600 : "inherit" }}>
+            {renderedInner}
+          </span>
+        );
+      }
+      return (
+        <strong key={i} style={{ fontWeight: 600, color: "#0f172a" }}>
+          {renderedInner}
+        </strong>
+      );
+    }
+
+    // 4. Italic *...* -> clean calm muted note (no leaked `*`, no jagged italic clutter)
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      const inner = part.slice(1, -1);
+      return (
+        <span key={i} style={{ color: "#64748b", fontSize: "0.9em", fontWeight: 400 }}>
+          {renderInlineMd(inner, cb, { calmBold: true }, depth + 1)}
+        </span>
+      );
+    }
+
+    return <React.Fragment key={i}>{cleanPlainChunk(part)}</React.Fragment>;
   });
+}
+
+function renderLabeledLine(text: string, cb?: InlineMdCallbacks): React.ReactNode {
+  // Highlight ONLY the concise lead label before `:` (if present in the first 85 visible chars), keep the rest calm & scannable!
+  const colonIdx = text.indexOf(":");
+  if (colonIdx > 0 && colonIdx <= 120) {
+    const rawHead = text.slice(0, colonIdx + 1);
+    const afterColon = text.slice(colonIdx + 1).replace(/^(?:\*{1,3}|`+)/, "");
+    const plainHead = stripAllMdMarkers(rawHead);
+    // Avoid splitting URLs like https:// or time ratios like 10:30
+    const isUrlOrTime = /https?:$/i.test(plainHead) || /\d:$/.test(plainHead);
+    if (!isUrlOrTime && plainHead.length >= 2 && plainHead.length <= 90) {
+      if (afterColon.trim().length === 0) {
+        return <span style={{ fontWeight: 600, color: "#0f172a" }}>{plainHead}</span>;
+      }
+      return (
+        <>
+          <span style={{ fontWeight: 600, color: "#0f172a" }}>{plainHead}</span>{" "}
+          <span>{renderInlineMd(afterColon.trimStart(), cb, { calmBold: true })}</span>
+        </>
+      );
+    }
+  }
+  return renderInlineMd(text, cb, { calmBold: true });
 }
 
 function isMdTableSep(line: string): boolean {
   const t = line.trim();
   return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(t);
+}
+
+function parseMdAlignments(sepLine: string): Array<"left" | "right" | "center"> {
+  return splitMdRow(sepLine).map((cell) => {
+    const c = cell.trim();
+    const left = c.startsWith(":");
+    const right = c.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
 }
 
 function splitMdRow(line: string): string[] {
@@ -183,7 +301,7 @@ function renderFormattedText(
     const trimmed = raw.trim();
 
     if (!trimmed) {
-      nodes.push(<div key={`sp-${i}`} style={{ height: 7 }} />);
+      nodes.push(<div key={`sp-${i}`} style={{ height: 6 }} />);
       i++;
       continue;
     }
@@ -211,9 +329,10 @@ function renderFormattedText(
       continue;
     }
 
-    // Markdown table
+    // Markdown table (clean executive typography: horizontal hairlines, tabular right-aligned numbers, calm weight, summary highlight)
     if (trimmed.includes("|") && i + 1 < lines.length && isMdTableSep(lines[i + 1])) {
       const headers = splitMdRow(trimmed);
+      const alignments = parseMdAlignments(lines[i + 1]);
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && lines[i].trim().includes("|") && !lines[i].trim().startsWith("#")) {
@@ -221,45 +340,77 @@ function renderFormattedText(
         i++;
       }
       nodes.push(
-        <div key={`tbl-${i}`} style={{ overflowX: "auto", margin: "10px 0" }}>
-          <table className="data-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.92rem" }}>
+        <div
+          key={`tbl-${i}`}
+          style={{
+            overflowX: "auto",
+            margin: "10px 0 14px",
+            border: "1px solid #e5e7eb",
+            borderRadius: 10,
+            background: "#ffffff",
+          }}
+        >
+          <table
+            className="ceo-report-table"
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: "0.89rem",
+              lineHeight: 1.5,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
             <thead>
               <tr>
                 {headers.map((h, hi) => (
                   <th
                     key={hi}
                     style={{
-                      textAlign: "left",
-                      padding: "7px 10px",
+                      textAlign: alignments[hi] || "left",
+                      padding: "9px 12px",
                       background: "#f8fafc",
-                      border: "1px solid #cbd5e1",
-                      fontWeight: 700,
-                      color: "#09090b",
+                      borderBottom: "1px solid #e2e8f0",
+                      fontWeight: 600,
+                      fontSize: "0.81rem",
+                      color: "#475569",
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    {renderInlineMd(h, inlineCb)}
+                    {renderInlineMd(h, inlineCb, { calmBold: true })}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, ri) => (
-                <tr key={ri}>
-                  {headers.map((_, ci) => (
-                    <td
-                      key={ci}
-                      style={{
-                        padding: "6px 10px",
-                        border: "1px solid #e2e8f0",
-                        color: "#09090b",
-                        verticalAlign: "top",
-                      }}
-                    >
-                      {renderInlineMd(row[ci] || "", inlineCb)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
+              {rows.map((row, ri) => {
+                const isLast = ri === rows.length - 1;
+                const isSummary = isSummaryTableRow(row[0] || "", isLast);
+                return (
+                  <tr
+                    key={ri}
+                    style={{
+                      background: isSummary ? "#f8fafc" : "transparent",
+                      borderTop: isSummary ? "1px solid #cbd5e1" : undefined,
+                      borderBottom: isLast ? "none" : "1px solid #f1f5f9",
+                    }}
+                  >
+                    {headers.map((_, ci) => (
+                      <td
+                        key={ci}
+                        style={{
+                          textAlign: alignments[ci] || "left",
+                          padding: "8px 12px",
+                          color: isSummary ? "#0f172a" : ci === 0 ? "#18181b" : "#27272a",
+                          fontWeight: isSummary ? 600 : ci === 0 ? 500 : 400,
+                          verticalAlign: "top",
+                        }}
+                      >
+                        {renderInlineMd(row[ci] || "", inlineCb, { calmBold: true, isSummaryRow: isSummary })}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -267,21 +418,23 @@ function renderFormattedText(
       continue;
     }
 
-    // Headings
-    const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    // Headings (# to ####)
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
+      const level = hMatch[1].length;
       nodes.push(
         <div
           key={`h-${i}`}
           style={{
-            fontWeight: 700,
-            fontSize: hMatch[1].length <= 2 ? "1.02rem" : "0.97rem",
-            color: "#09090b",
-            marginTop: 10,
-            marginBottom: 4,
+            fontWeight: 600,
+            fontSize: level <= 2 ? "1.02rem" : level === 3 ? "0.95rem" : "0.9rem",
+            color: level >= 4 ? "#334155" : "#0f172a",
+            letterSpacing: level <= 3 ? "-0.01em" : "0",
+            marginTop: level <= 3 ? 14 : 10,
+            marginBottom: 5,
           }}
         >
-          {renderInlineMd(hMatch[2], inlineCb)}
+          {renderInlineMd(hMatch[2], inlineCb, { calmBold: true })}
         </div>
       );
       i++;
@@ -289,19 +442,82 @@ function renderFormattedText(
     }
 
     // Horizontal rule
-    if (/^---+$/.test(trimmed)) {
-      nodes.push(<hr key={`hr-${i}`} style={{ border: "none", borderTop: "1px solid #e2e8f0", margin: "8px 0" }} />);
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      nodes.push(<hr key={`hr-${i}`} style={{ border: "none", borderTop: "1px solid #eceef2", margin: "12px 0" }} />);
       i++;
       continue;
     }
 
-    // Bullet item
+    // Indented sub-bullet item (  - ...)
+    const subBulletMatch = raw.match(/^\s{2,}[-•*]\s+(.+)$/);
+    if (subBulletMatch) {
+      nodes.push(
+        <div key={`sb-${i}`} style={{ display: "flex", gap: 8, paddingLeft: 20, margin: "3px 0", color: "#27272a" }}>
+          <span style={{ color: "#94a3b8", flexShrink: 0 }}>–</span>
+          <span style={{ flex: 1 }}>{renderLabeledLine(subBulletMatch[1], inlineCb)}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Top-level bullet item (- ..., • ..., * ...)
     const bMatch = trimmed.match(/^[-•*]\s+(.+)$/);
     if (bMatch) {
       nodes.push(
-        <div key={`b-${i}`} style={{ display: "flex", gap: 7, paddingLeft: 4, margin: "2px 0" }}>
-          <span style={{ color: "#135638", fontWeight: 700 }}>•</span>
-          <span style={{ flex: 1 }}>{renderInlineMd(bMatch[1], inlineCb)}</span>
+        <div key={`b-${i}`} style={{ display: "flex", gap: 8, paddingLeft: 4, margin: "4px 0", color: "#18181b" }}>
+          <span style={{ color: "#64748b", flexShrink: 0 }}>•</span>
+          <span style={{ flex: 1 }}>{renderLabeledLine(bMatch[1], inlineCb)}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Numbered list item (1. ..., 2. ...)
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+    if (numMatch) {
+      nodes.push(
+        <div key={`ol-${i}`} style={{ display: "flex", gap: 8, paddingLeft: 2, margin: "5px 0", color: "#18181b" }}>
+          <span style={{ color: "#475569", fontWeight: 600, minWidth: 18, fontVariantNumeric: "tabular-nums" }}>
+            {numMatch[1]}.
+          </span>
+          <span style={{ flex: 1 }}>{renderLabeledLine(numMatch[2], inlineCb)}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Footnote / note line wrapped in *...* (handles both `*(note).*` and `*(note)*.`)
+    if (/^\*(?!\*).+\*(?<!\*)\.?$/.test(trimmed)) {
+      const innerNote = trimmed.replace(/^\*/, "").replace(/\*(\.?)$/, "$1");
+      nodes.push(
+        <div
+          key={`note-${i}`}
+          style={{
+            margin: "6px 0",
+            padding: "6px 10px",
+            borderLeft: "2px solid #cbd5e1",
+            color: "#64748b",
+            fontSize: "0.87rem",
+            lineHeight: 1.55,
+          }}
+        >
+          {renderInlineMd(innerNote, inlineCb, { calmBold: true })}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Regular paragraph (cleanly emphasize only speaker prefix like `CEO-Hoàng Anh:` if present)
+    const speakerMatch = trimmed.match(/^\*\*([^*:]{2,45}:)\*\*\s*(.+)$/);
+    if (speakerMatch) {
+      nodes.push(
+        <div key={`p-${i}`} style={{ margin: "3px 0", color: "#18181b" }}>
+          <span style={{ fontWeight: 600, color: "#0f172a" }}>{cleanPlainChunk(speakerMatch[1])}</span>{" "}
+          <span>{renderInlineMd(speakerMatch[2], inlineCb, { calmBold: true })}</span>
         </div>
       );
       i++;
@@ -309,8 +525,8 @@ function renderFormattedText(
     }
 
     nodes.push(
-      <div key={`p-${i}`} style={{ margin: "2px 0" }}>
-        {renderInlineMd(raw, inlineCb)}
+      <div key={`p-${i}`} style={{ margin: "3px 0", color: "#18181b" }}>
+        {renderInlineMd(raw, inlineCb, { calmBold: true })}
       </div>
     );
     i++;

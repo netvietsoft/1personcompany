@@ -2421,10 +2421,39 @@ textarea:focus {
 }
 
 .ceo-msg-text {
-  font-size: 0.97rem;
-  line-height: 1.68;
-  color: #09090b;
+  font-size: 0.94rem;
+  line-height: 1.66;
+  color: #18181b;
   word-break: break-word;
+}
+
+.ceo-msg-text strong {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.ceo-msg-text code {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 0;
+  border-radius: 0;
+}
+
+.ceo-report-table th:first-child,
+.ceo-report-table th:last-child {
+  border-radius: 0;
+}
+
+.ceo-report-table td {
+  border-bottom: none;
+}
+
+.ceo-report-table tbody tr:hover {
+  background: #f8fafc !important;
 }
 
 .ceo-att-grid {
