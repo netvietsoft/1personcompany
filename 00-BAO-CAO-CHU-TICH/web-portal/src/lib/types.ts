@@ -19,6 +19,7 @@ export interface AgentRecord {
   role: string;
   level: string;
   team: string;
+  team_id?: string;
   ai_provider: string;
   ai_model: string;
   model_tier: string;
@@ -122,6 +123,7 @@ export interface HrRequisition {
   target_agent_id: string | null;
   requested_job_title: string;
   requested_level: string;
+  requested_team?: string | null;
   preferred_provider: string;
   preferred_model: string;
   quantity: number;

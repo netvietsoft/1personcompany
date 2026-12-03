@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -288,13 +289,92 @@ function computeCodeVersionFingerprint(verifyCwd) {
   return { commit_sha: commitSha, tree_digest: treeDigest, hashed_files_count: fileEntries.length, truncated };
 }
 
-function resolveVerifyCwd(db, groupRoot, run, explicitCwd) {
+function buildSanitizedChildEnv(scratchTmpDir = "") {
+  const safe = {};
+  const secretKeyRe = /(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|ATTESTATION|CHAIRMAN_ACCESS_PIN|COOKIE|AUTH|CREDENTIAL)/i;
+  // Strip ALL NEXTAI_* control paths/keys + secrets + nested node:test context vars (V25-MED-03 + nested test safety)
+  const stripExactKeys = new Set(["NODE_TEST_CONTEXT", "TEST_CONTEXT"]);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (secretKeyRe.test(k)) continue;
+    if (/^NEXTAI_/i.test(k)) continue;
+    if (stripExactKeys.has(k)) continue;
+    safe[k] = v;
+  }
+  if (scratchTmpDir) {
+    safe.TMP = scratchTmpDir;
+    safe.TEMP = scratchTmpDir;
+    safe.TMPDIR = scratchTmpDir;
+  }
+  return safe;
+}
+
+const VERIFIER_IGNORED_DIRS = new Set([
+  "node_modules",
+  ".next",
+  ".git",
+  "backups",
+  ".turbo",
+  "dist",
+  "coverage",
+  ".tmp-runtime-test",
+]);
+
+function collectJsFilesRecursive(baseDir, relDir, out) {
+  const absDir = relDir ? path.join(baseDir, relDir) : baseDir;
+  if (!fs.existsSync(absDir)) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name)) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    if (ent.isDirectory()) {
+      collectJsFilesRecursive(baseDir, rel, out);
+    } else if (ent.isFile() && /\.(m|c)?js$/i.test(ent.name)) {
+      out.push(path.join(baseDir, rel));
+    }
+  }
+}
+
+function collectTestFilesRecursive(baseDir, relDir, out) {
+  const absDir = relDir ? path.join(baseDir, relDir) : baseDir;
+  if (!fs.existsSync(absDir)) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name)) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    if (ent.isDirectory()) {
+      collectTestFilesRecursive(baseDir, rel, out);
+    } else if (ent.isFile()) {
+      if (/\.test\.(m|c)?js$/i.test(ent.name) && ent.name !== "runtime-v2.test.mjs") {
+        out.push(rel);
+      }
+    }
+  }
+}
+
+function resolveVerifyCwd(db, groupRoot, run, explicitCwd, policySnap = {}) {
   const isAllowedCwd = (cand) =>
     Boolean(cand) &&
     fs.existsSync(cand) &&
     (isPathContainedReal(groupRoot, cand) || isPathContainedReal(PORTAL_ROOT_DEFAULT, cand));
 
   if (explicitCwd && isAllowedCwd(explicitCwd)) return path.resolve(explicitCwd);
+  const targetCwd = String(policySnap?.verification_target?.cwd || "").trim();
+  if (targetCwd) {
+    const resolvedTarget = path.isAbsolute(targetCwd) ? path.resolve(targetCwd) : path.resolve(groupRoot, targetCwd);
+    if (isAllowedCwd(resolvedTarget)) return resolvedTarget;
+    throw new Error(`Locked verification_target.cwd '${targetCwd}' does not exist or escapes allowed workspace boundaries.`);
+  }
   if (run.workspace_id) {
     try {
       const ws = db.prepare("SELECT canonical_path FROM runtime_workspaces WHERE id = ?").get(run.workspace_id);
@@ -319,9 +399,10 @@ function findTscBinary(verifyCwd) {
   return candidates.find((p) => fs.existsSync(p)) || "";
 }
 
-function runMachineCheckCommand(checkName, verifyCwd) {
+function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
   const startedMs = Date.now();
   const normalized = String(checkName || "").trim().toLowerCase();
+  const childEnv = buildSanitizedChildEnv();
 
   if (normalized === "typecheck_pass") {
     const tsconfigPath = path.join(verifyCwd, "tsconfig.json");
@@ -330,6 +411,7 @@ function runMachineCheckCommand(checkName, verifyCwd) {
       const cmdLabel = "tsc --noEmit --incremental false";
       const res = spawnSync(process.execPath, [tscBin, "--noEmit", "--incremental", "false"], {
         cwd: verifyCwd,
+        env: childEnv,
         encoding: "utf-8",
         timeout: 120_000,
         windowsHide: true,
@@ -348,11 +430,9 @@ function runMachineCheckCommand(checkName, verifyCwd) {
         stderr,
       };
     }
-    // Fallback for pure JS workspace without tsconfig.json: syntax-check all .js/.mjs/.cjs files
-    const jsFiles = fs
-      .readdirSync(verifyCwd)
-      .filter((f) => /\.(m|c)?js$/i.test(f))
-      .map((f) => path.join(verifyCwd, f));
+    // V25-HIGH-01: Fallback for pure JS workspace without tsconfig.json: RECURSIVELY syntax-check ALL .js/.mjs/.cjs files!
+    const jsFiles = [];
+    collectJsFilesRecursive(verifyCwd, "", jsFiles);
     if (jsFiles.length === 0) {
       return {
         check_name: checkName,
@@ -370,6 +450,7 @@ function runMachineCheckCommand(checkName, verifyCwd) {
     for (const jf of jsFiles) {
       const r = spawnSync(process.execPath, ["--check", jf], {
         cwd: verifyCwd,
+        env: childEnv,
         encoding: "utf-8",
         timeout: 20_000,
         windowsHide: true,
@@ -390,35 +471,78 @@ function runMachineCheckCommand(checkName, verifyCwd) {
   }
 
   if (normalized === "unit_tests_pass") {
-    // Determine safe allowlisted unit test target inside verifyCwd
+    // v2.5 Fix (P1 Verifier + V25-LOW-02 + V25-MED-03): NEVER short-circuit to runtime-unit.test.mjs!
+    // 1. Honor explicit locked `verification_target.test_files` from policy_snapshot (fail closed if missing/escaping).
+    // 2. Otherwise honor NEXTAI_VERIFIER_UNIT_TEST_FILE (supports comma-separated list, fail closed if invalid).
+    // 3. Otherwise discover ALL *.test.{mjs,js,cjs} under tests/, test/, src/, and workspace root (excluding ONLY runtime-v2.test.mjs)!
     let testFiles = [];
-    const envTestFile = String(process.env.NEXTAI_VERIFIER_UNIT_TEST_FILE || "").trim();
-    if (envTestFile) {
-      const resolved = path.resolve(verifyCwd, envTestFile);
-      if (fs.existsSync(resolved) && isPathContainedReal(verifyCwd, resolved)) {
-        testFiles = [path.relative(verifyCwd, resolved)];
+    const lockedTestFiles = Array.isArray(policySnap?.verification_target?.test_files)
+      ? policySnap.verification_target.test_files.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+
+    if (lockedTestFiles.length > 0) {
+      const missingLocked = [];
+      for (const tf of lockedTestFiles) {
+        const resolved = path.resolve(verifyCwd, tf);
+        if (!fs.existsSync(resolved) || !isPathContainedReal(verifyCwd, resolved)) {
+          missingLocked.push(tf);
+        } else {
+          testFiles.push(path.relative(verifyCwd, resolved));
+        }
+      }
+      if (missingLocked.length > 0) {
+        return {
+          check_name: checkName,
+          command: `node --test (missing locked verification_target.test_files)`,
+          exit_code: 1,
+          passed: false,
+          duration_ms: Date.now() - startedMs,
+          stdout: "",
+          stderr: `Locked verification_target.test_files missing or outside '${verifyCwd}': ${missingLocked.join(", ")}`,
+        };
       }
     }
-    if (testFiles.length === 0) {
-      const fastUnit = path.join(verifyCwd, "tests", "runtime-unit.test.mjs");
-      if (fs.existsSync(fastUnit)) {
-        testFiles = [path.join("tests", "runtime-unit.test.mjs")];
-      } else {
-        const testsDir = path.join(verifyCwd, "tests");
-        if (fs.existsSync(testsDir)) {
-          testFiles = fs
-            .readdirSync(testsDir)
-            .filter((f) => /\.test\.(m|c)?js$/i.test(f) && f !== "runtime-v2.test.mjs")
-            .sort()
-            .map((f) => path.join("tests", f));
-        }
-        if (testFiles.length === 0) {
-          testFiles = fs
-            .readdirSync(verifyCwd)
-            .filter((f) => /\.test\.(m|c)?js$/i.test(f))
-            .sort();
+
+    const envTestRaw = String(process.env.NEXTAI_VERIFIER_UNIT_TEST_FILE || "").trim();
+    if (testFiles.length === 0 && envTestRaw) {
+      const requested = envTestRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      const missingEnv = [];
+      for (const tf of requested) {
+        const resolved = path.resolve(verifyCwd, tf);
+        if (fs.existsSync(resolved) && isPathContainedReal(verifyCwd, resolved)) {
+          testFiles.push(path.relative(verifyCwd, resolved));
+        } else {
+          missingEnv.push(tf);
         }
       }
+      if (missingEnv.length > 0) {
+        return {
+          check_name: checkName,
+          command: `node --test (invalid NEXTAI_VERIFIER_UNIT_TEST_FILE)`,
+          exit_code: 1,
+          passed: false,
+          duration_ms: Date.now() - startedMs,
+          stdout: "",
+          stderr: `NEXTAI_VERIFIER_UNIT_TEST_FILE missing or outside '${verifyCwd}': ${missingEnv.join(", ")}`,
+        };
+      }
+    }
+
+    if (testFiles.length === 0) {
+      const discovered = [];
+      for (const sub of ["tests", "test", "src"]) {
+        if (fs.existsSync(path.join(verifyCwd, sub))) {
+          collectTestFilesRecursive(verifyCwd, sub, discovered);
+        }
+      }
+      try {
+        for (const f of fs.readdirSync(verifyCwd)) {
+          if (/\.test\.(m|c)?js$/i.test(f) && f !== "runtime-v2.test.mjs") {
+            discovered.push(f);
+          }
+        }
+      } catch {}
+      testFiles = Array.from(new Set(discovered)).sort((a, b) => a.localeCompare(b));
     }
 
     if (testFiles.length === 0) {
@@ -429,27 +553,68 @@ function runMachineCheckCommand(checkName, verifyCwd) {
         passed: false,
         duration_ms: Date.now() - startedMs,
         stdout: "",
-        stderr: `No *.test.mjs/*.test.js files found in '${verifyCwd}'`,
+        stderr: `No *.test.mjs/*.test.js/*.test.cjs files found in '${verifyCwd}'`,
       };
     }
 
+    // V25-MED-03: Sandbox untrusted workspace tests using Node's native `--permission` model (Node >=22)
+    // with a dedicated scratch temp dir so child tests PHYSICALLY CANNOT read RUNTIME_ATTESTATION.key,
+    // runtime_v2.sqlite, .env.local, or spawn arbitrary child processes!
+    const scratchTmp = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-verify-sandbox-"));
+    const sandboxEnv = buildSanitizedChildEnv(scratchTmp);
+    const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
+    const realVerifyCwd = fs.realpathSync(verifyCwd);
+    const realScratchTmp = fs.realpathSync(scratchTmp);
+    const nodeArgs =
+      nodeMajor >= 22
+        ? [
+            "--permission",
+            `--allow-fs-read=${realVerifyCwd}`,
+            `--allow-fs-read=${realScratchTmp}`,
+            `--allow-fs-write=${realScratchTmp}`,
+            "--test",
+            "--test-isolation=none",
+            ...testFiles,
+          ]
+        : ["--test", ...testFiles];
+
     const cmdLabel = `node --test ${testFiles.join(" ")}`;
-    const res = spawnSync(process.execPath, ["--test", ...testFiles], {
-      cwd: verifyCwd,
-      encoding: "utf-8",
-      timeout: 120_000,
-      windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    const exitCode = res.status === null ? 1 : Number(res.status);
+    let res;
+    try {
+      res = spawnSync(process.execPath, nodeArgs, {
+        cwd: verifyCwd,
+        env: sandboxEnv,
+        encoding: "utf-8",
+        timeout: 120_000,
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    } finally {
+      try {
+        fs.rmSync(scratchTmp, { recursive: true, force: true });
+      } catch {}
+    }
+    const rawExit = res.status === null ? 1 : Number(res.status);
+    const stdoutText = String(res.stdout || "");
+    const stderrText = String(res.stderr || "") + (res.error ? `\n${res.error.message}` : "");
+    const combinedOut = `${stdoutText}\n${stderrText}`;
+    const skippedRecursive = /skipping running files/i.test(combinedOut);
+    const zeroTestsMatch = combinedOut.match(/(?:ℹ|#)\s*tests\s+(\d+)/i);
+    const ranZeroTests = zeroTestsMatch ? Number(zeroTestsMatch[1]) === 0 : false;
+    const effectiveExit = rawExit !== 0 ? rawExit : skippedRecursive || ranZeroTests ? 1 : 0;
+    const extraErr = skippedRecursive
+      ? "\n[FAIL-CLOSED] node:test skipped running test files due to nested test context."
+      : ranZeroTests
+      ? "\n[FAIL-CLOSED] node:test executed 0 tests."
+      : "";
     return {
       check_name: checkName,
       command: cmdLabel,
-      exit_code: exitCode,
-      passed: exitCode === 0,
+      exit_code: effectiveExit,
+      passed: effectiveExit === 0,
       duration_ms: Date.now() - startedMs,
-      stdout: String(res.stdout || ""),
-      stderr: String(res.stderr || "") + (res.error ? `\n${res.error.message}` : ""),
+      stdout: stdoutText,
+      stderr: stderrText + extraErr,
     };
   }
 
@@ -492,7 +657,7 @@ function appendRunEventTx(db, runId, eventType, payload, sourceEventKey = null) 
   }
 }
 
-function registerArtifactTx(db, { runId, relPath, artifactRole, absPath }) {
+function registerArtifactTx(db, { runId, relPath, artifactRole, absPath, supersedeOlderSameRole = false, executionId = "" }) {
   const buf = fs.readFileSync(absPath);
   const sha = sha256Hex(buf);
   const byteSize = buf.byteLength;
@@ -505,9 +670,24 @@ function registerArtifactTx(db, { runId, relPath, artifactRole, absPath }) {
   };
   db.exec("BEGIN IMMEDIATE;");
   try {
+    // V25-R2-MED-02: When refreshing artifacts after code-tree change / forced re-verification,
+    // supersede older active rows of the same artifact_role so catalog SHA & task projection ALWAYS use the fresh T2 artifact!
+    if (supersedeOlderSameRole) {
+      const olderRows = db
+        .prepare("SELECT id, validation_result FROM runtime_artifacts WHERE run_id = ? AND artifact_role = ?")
+        .all(runId, artifactRole);
+      const supersededEpoch = Date.now();
+      for (const old of olderRows) {
+        const vr = parseValidationResult(old.validation_result);
+        if (vr.superseded_by_epoch) continue;
+        vr.superseded_by_epoch = supersededEpoch;
+        if (executionId) vr.superseded_by_execution_id = executionId;
+        db.prepare("UPDATE runtime_artifacts SET validation_result = ? WHERE id = ?").run(JSON.stringify(vr), old.id);
+      }
+    }
     db.prepare(
       `INSERT INTO runtime_artifacts (id, run_id, output_relative_path, artifact_role, media_type, byte_size, sha256, validation_result, exporter_version, created_at)
-       VALUES (?, ?, ?, ?, 'text/markdown', ?, ?, ?, '2.4.0-verifier', ?)`
+       VALUES (?, ?, ?, ?, 'text/markdown', ?, ?, ?, '2.5.0-verifier', ?)`
     ).run(id, runId, relPath.replace(/\\/g, "/"), artifactRole, byteSize, sha, JSON.stringify(validation), now);
     db.exec("COMMIT;");
   } catch (err) {
@@ -575,7 +755,24 @@ export async function verifyCompletedRun(opts) {
     );
     const allRolesPresent = requiredRoles.every((r) => activeRoles.has(r));
     const allMachinePresent = machineChecks.every((c) => existingMachineNames.has(c));
-    if (!opts.force && allRolesPresent && allMachinePresent) {
+
+    const executionId = genId("VER");
+    const verifyCwd = resolveVerifyCwd(db, groupRoot, run, opts.verifyCwd, policySnap);
+    const fp = computeCodeVersionFingerprint(verifyCwd);
+
+    // v2.5 Hardening: Check whether existing machine receipts match CURRENT tree_digest!
+    // If code tree changed since last verification, re-verify automatically AND refresh BOTH primary_report + verification_log (V25-HIGH-03)!
+    const allMachineTreeFresh = machineChecks.every((chk) => {
+      const latest = [...existingReceipts]
+        .reverse()
+        .find((r) => r.check_kind === "MACHINE" && String(r.check_name) === chk);
+      if (!latest) return false;
+      return !latest.tree_digest || String(latest.tree_digest) === fp.tree_digest;
+    });
+    const treeChanged = !allMachineTreeFresh && existingReceipts.length > 0;
+    const refreshArtifacts = Boolean(opts.force || treeChanged);
+
+    if (!opts.force && allRolesPresent && allMachinePresent && allMachineTreeFresh) {
       return {
         ok: true,
         already_verified: true,
@@ -605,9 +802,6 @@ export async function verifyCompletedRun(opts) {
       }
     }
 
-    const executionId = genId("VER");
-    const verifyCwd = resolveVerifyCwd(db, groupRoot, run, opts.verifyCwd);
-    const fp = computeCodeVersionFingerprint(verifyCwd);
     const deptCode = resolveDeptCode(groupRoot, run.department_id);
     const dmy = nowDmyVn();
     const outDir = path.join(groupRoot, "BUSINESS DATA", "OUT");
@@ -626,21 +820,88 @@ export async function verifyCompletedRun(opts) {
     // 1. Execute all required machine checks on the actual workspace code!
     const checkResults = [];
     for (const chk of machineChecks) {
-      const res = runMachineCheckCommand(chk, verifyCwd);
+      const res = runMachineCheckCommand(chk, verifyCwd, policySnap);
       checkResults.push(res);
     }
 
-    // 2. Write & register `primary_report` (if not already present)
+    // Resolve FULL UNTRUNCATED worker output (v2.5 Fix P1 + V25-HIGH-02):
+    // STRICTLY confined to `<groupRoot>/00-BAO-CAO-CHU-TICH/.runtime-outputs/` (blocks exfil of RUNTIME_ATTESTATION.key / .env.local!)
+    // AND fails CLOSED (throws) if an explicit output file / output_file_rel is missing, symlinked, or outside `.runtime-outputs/`!
+    let resolvedFullOutput = "";
+    let resolvedOutputSha = "";
+    let resolvedOutputSource = "inline";
+    let candidateOutputFile = String(opts.jobOutputFile || "").trim();
+    let expectedOutputSha = String(opts.expectedOutputSha256 || "").trim().toLowerCase();
+
+    if (!candidateOutputFile) {
+      try {
+        const compEv = db
+          .prepare(
+            "SELECT payload FROM runtime_events WHERE run_id = ? AND event_type = 'BACKEND_STATE_COMPLETED' ORDER BY event_seq DESC LIMIT 1"
+          )
+          .get(runId);
+        if (compEv?.payload) {
+          const p = JSON.parse(compEv.payload);
+          if (p?.output_file_rel) {
+            candidateOutputFile = path.resolve(groupRoot, String(p.output_file_rel));
+          }
+          if (!expectedOutputSha && p?.output_sha256) {
+            expectedOutputSha = String(p.output_sha256).trim().toLowerCase();
+          }
+          if (!candidateOutputFile && !opts.jobOutputText && p?.output_preview) {
+            resolvedFullOutput = String(p.output_preview);
+          }
+        }
+      } catch {}
+    }
+
+    if (candidateOutputFile) {
+      const allowedOutputsDir = path.join(groupRoot, "00-BAO-CAO-CHU-TICH", ".runtime-outputs");
+      const absOut = path.isAbsolute(candidateOutputFile)
+        ? path.resolve(candidateOutputFile)
+        : path.resolve(groupRoot, candidateOutputFile);
+      if (!fs.existsSync(absOut)) {
+        throw new Error(`Backend full-output file missing on disk for run '${runId}': '${absOut}' (fail-closed, refusing truncated fallback).`);
+      }
+      const lst = fs.lstatSync(absOut);
+      if (!lst.isFile() || lst.isSymbolicLink()) {
+        throw new Error(`Backend full-output path rejected (not a regular non-symlink file): '${absOut}'`);
+      }
+      if (!fs.existsSync(allowedOutputsDir) || !isPathContainedReal(allowedOutputsDir, absOut)) {
+        throw new Error(
+          `Backend full-output path escapes allowed '.runtime-outputs' directory (secret exfiltration blocked): '${absOut}'`
+        );
+      }
+      const rawBuf = fs.readFileSync(absOut);
+      const actualSha = sha256Hex(rawBuf);
+      if (expectedOutputSha && actualSha !== expectedOutputSha) {
+        throw new Error(
+          `Backend full-output SHA-256 mismatch for run '${runId}': expected ${expectedOutputSha}, got ${actualSha}`
+        );
+      }
+      resolvedFullOutput = rawBuf.toString("utf-8");
+      resolvedOutputSha = actualSha;
+      resolvedOutputSource = path.relative(groupRoot, absOut).replace(/\\/g, "/");
+    } else if (expectedOutputSha) {
+      throw new Error(`Backend expectedOutputSha256 was provided without a valid output file for run '${runId}'.`);
+    }
+    if (!resolvedFullOutput && opts.jobOutputText) {
+      resolvedFullOutput = String(opts.jobOutputText);
+      resolvedOutputSha = sha256Hex(Buffer.from(resolvedFullOutput, "utf-8"));
+    }
+
+    // 2. Write & register `primary_report` (if not already present OR force OR code tree changed!)
     const createdArtifacts = [];
-    const forceSuffix = opts.force ? `-${sanitizePascalToken(executionId.slice(-6), "R2")}` : "";
+    const forceSuffix = refreshArtifacts ? `-${sanitizePascalToken(executionId.slice(-6), "R2")}` : "";
     const taskSlug = `${sanitizePascalToken(`${run.task_id} ${run.id.slice(-6)}`, "BaoCaoRun")}${forceSuffix}`;
     const agentToken = sanitizePascalToken(run.employee_id || "AgentAI", "AgentAI");
 
-    if (!activeRoles.has("primary_report") || opts.force) {
+    if (!activeRoles.has("primary_report") || refreshArtifacts) {
       const reportFile = `BaoCao-${taskSlug}_${agentToken}_PHONG-${deptCode}_${dmy}.md`;
       const reportAbs = path.join(outDir, reportFile);
       const reportRel = `BUSINESS DATA/OUT/${reportFile}`;
-      const outputPreview = String(opts.jobOutputText || "").trim() || "(Đã hoàn tất phiên chạy native runtime)";
+      const fullBodyText = resolvedFullOutput.trim() || "(Đã hoàn tất phiên chạy native runtime)";
+      const fullBodySha = resolvedOutputSha || sha256Hex(Buffer.from(fullBodyText, "utf-8"));
       const checksTable =
         checkResults.length > 0
           ? [
@@ -666,11 +927,12 @@ export async function verifyCompletedRun(opts) {
         `- **Verifier độc lập:** \`${verifierActor}\``,
         `- **Commit SHA:** \`${fp.commit_sha}\``,
         `- **Tree Digest (SHA-256):** \`${fp.tree_digest}\``,
+        `- **Backend Output Length:** ${fullBodyText.length} ký tự (SHA-256: \`${fullBodySha}\` · Nguồn: \`${resolvedOutputSource}\`)`,
         `- **Thời điểm xuất (UTC):** ${utcIso()}`,
         "",
         "## Kết quả công việc từ Backend",
         "",
-        outputPreview,
+        fullBodyText,
         "",
         checksTable,
       ].join("\n");
@@ -680,16 +942,18 @@ export async function verifyCompletedRun(opts) {
         relPath: reportRel,
         artifactRole: "primary_report",
         absPath: reportAbs,
+        supersedeOlderSameRole: refreshArtifacts,
+        executionId,
       });
       createdArtifacts.push(reg);
       activeRoles.add("primary_report");
     }
 
-    // 3. Write & register DISTINCT `verification_log` artifact (when required or machine checks executed)
+    // 3. Write & register DISTINCT `verification_log` artifact (when required or machine checks executed, OR when code tree changed!)
     let verificationLogArtifact = existingArtifacts.find(
       (a) => String(a.artifact_role || "") === "verification_log"
     );
-    if ((requiredRoles.includes("verification_log") || checkResults.length > 0) && (!verificationLogArtifact || opts.force)) {
+    if ((requiredRoles.includes("verification_log") || checkResults.length > 0) && (!verificationLogArtifact || refreshArtifacts)) {
       const logFile = `VerificationLog-${taskSlug}_VerifierBot_PHONG-${deptCode}_${dmy}.md`;
       const logAbs = path.join(outDir, logFile);
       const logRel = `BUSINESS DATA/OUT/${logFile}`;
@@ -729,6 +993,8 @@ export async function verifyCompletedRun(opts) {
         relPath: logRel,
         artifactRole: "verification_log",
         absPath: logAbs,
+        supersedeOlderSameRole: refreshArtifacts,
+        executionId,
       });
       createdArtifacts.push(verificationLogArtifact);
     }
@@ -866,10 +1132,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const runId = arg("--run-id");
   const groupRoot = arg("--root") || process.env.NEXTAI_GROUP_ROOT || path.resolve(PORTAL_ROOT_DEFAULT, "..", "..");
   const verifyCwd = arg("--cwd") || undefined;
+  const jobOutputFile = arg("--output-file") || "";
+  const expectedOutputSha256 = arg("--output-sha256") || "";
   const jobOutputText = arg("--output-preview") || "";
   const force = process.argv.includes("--force");
 
-  verifyCompletedRun({ runId, groupRoot, verifyCwd, jobOutputText, force })
+  verifyCompletedRun({ runId, groupRoot, verifyCwd, jobOutputFile, expectedOutputSha256, jobOutputText, force })
     .then((res) => {
       console.log(JSON.stringify(res, null, 2));
       process.exit(res.ok ? 0 : 1);

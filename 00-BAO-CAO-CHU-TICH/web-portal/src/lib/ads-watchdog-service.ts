@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import {
@@ -118,6 +119,7 @@ export interface AdsNetworkLiveStatus {
   adsets_count: number;
   error?: string;
   checked_at: string;
+  last_success_at?: string;
 }
 
 export interface AdsEntityMetric {
@@ -167,6 +169,36 @@ export interface HourlyAdsAlert {
   acknowledged_by?: string;
   acknowledged_at?: string;
   ack_note?: string;
+  stale_due_to_api_error?: boolean;
+  pending_reconciliation?: boolean;
+  reconciliation_note?: string;
+  last_api_error_at?: string;
+}
+
+export interface HourlyAdsDataCoverage {
+  status: "COMPLETE" | "PARTIAL_CONNECTED" | "PARTIAL_DEGRADED" | "NO_DATA_OUTAGE" | "UNCONFIGURED";
+  connected_networks: number;
+  error_networks: number;
+  needs_token_networks: number;
+  total_networks: number;
+  coverage_pct: number;
+  errored_network_ids: AdsNetworkId[];
+  missing_token_network_ids: AdsNetworkId[];
+  last_success_by_network: Record<AdsNetworkId, string>;
+  safe_to_evaluate_all: boolean;
+}
+
+export interface HourlyAdsPosStoreSummary {
+  ok: boolean;
+  error?: string;
+  confirmed_orders: number;
+  confirmed_revenue_vnd: number;
+  meta_attributed_orders: number;
+  meta_attributed_revenue_vnd: number;
+  unattributed_or_other_orders: number;
+  unattributed_or_other_revenue_vnd: number;
+  deduplicated_order_ids_count: number;
+  note: string;
 }
 
 export interface HourlyAdsWatchdogRun {
@@ -190,14 +222,19 @@ export interface HourlyAdsWatchdogRun {
     messages: number;
     roas: number;
     connected_networks: number;
+    error_networks: number;
     total_networks: number;
   };
+  pos_store_summary?: HourlyAdsPosStoreSummary;
+  data_coverage?: HourlyAdsDataCoverage;
   alerts_summary: {
     critical_pause: number;
     warn_adjust: number;
     rnd_optimize: number;
     scale_up: number;
     total_loss_spend_vnd: number;
+    carried_over_pending_reconciliation?: number;
+    loss_spend_deduplication_mode?: "SINGLE_HIERARCHY_DEDUPED";
   };
   alerts: HourlyAdsAlert[];
   adjustment_plan: string[];
@@ -243,6 +280,7 @@ export interface AdsWatchdogStore {
   hourly_config?: HourlyWatchdogConfig;
   hourly_runs?: HourlyAdsWatchdogRun[];
   active_alerts?: HourlyAdsAlert[];
+  last_success_by_network?: Partial<Record<AdsNetworkId, string>>;
   watchdog_logs: Array<{
     timestamp: string;
     level: "INFO" | "WARN" | "ACTION";
@@ -334,7 +372,7 @@ function normalizeHourlyConfig(raw?: Partial<HourlyWatchdogConfig>): HourlyWatch
 
 function loadWatchdogStore(): AdsWatchdogStore {
   const store = readJsonSafe<AdsWatchdogStore>(getWatchdogPath(), {
-    schema_version: "2.0.0",
+    schema_version: "2.1.0",
     enabled: true,
     auto_dispatch_on_time: true,
     timezone: "Asia/Ho_Chi_Minh (UTC+7)",
@@ -346,11 +384,15 @@ function loadWatchdogStore(): AdsWatchdogStore {
     hourly_config: normalizeHourlyConfig(),
     hourly_runs: [],
     active_alerts: [],
+    last_success_by_network: {},
     watchdog_logs: [],
   });
   store.hourly_config = normalizeHourlyConfig(store.hourly_config);
   if (!Array.isArray(store.hourly_runs)) store.hourly_runs = [];
   if (!Array.isArray(store.active_alerts)) store.active_alerts = [];
+  if (!store.last_success_by_network || typeof store.last_success_by_network !== "object") {
+    store.last_success_by_network = {};
+  }
   return store;
 }
 
@@ -375,7 +417,16 @@ function pushWatchdogLog(store: AdsWatchdogStore, level: "INFO" | "WARN" | "ACTI
   store.watchdog_logs.unshift({ timestamp: vn.fullStr, level, message });
 }
 
-function resolveMarketingTeamLeads() {
+interface ManifestTeamDef {
+  id?: string;
+  name?: string;
+  lead_agent_id?: string;
+  role_summary?: string;
+  sla?: string;
+  channels?: string[];
+}
+
+export function resolveMarketingTeamLeads() {
   const cfg = getCompanyConfig();
   const mktDept =
     (cfg.departments_registry || []).find((d: any) => d.id === "orch-marketing") ||
@@ -385,22 +436,79 @@ function resolveMarketingTeamLeads() {
   const deptName = mktDept?.name || "PHÒNG MARKETING";
   const deptRelPath = mktDept?.path || "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING";
   const agents = getAllAgentsMaster().filter((a) => a.department_id === deptId);
+  const byId = new Map(agents.map((a) => [a.id, a]));
+
+  // Load explicit team definitions (team_id + lead_agent_id) from department.manifest.json for order-independent resolution
+  const manifestPath = path.join(getGroupRoot(), deptRelPath, "department.manifest.json");
+  const manifest = readJsonSafe<any>(manifestPath, {});
+  const teamsStruct: ManifestTeamDef[] = Array.isArray(manifest?.teams_structure) ? manifest.teams_structure : [];
+  const manifestAgents = Array.isArray(manifest?.agents) ? manifest.agents : [];
+  const manifestTeamIdByAgentId = new Map<string, string>();
+  for (const ma of manifestAgents) {
+    if (ma?.id && ma?.team_id) manifestTeamIdByAgentId.set(String(ma.id), String(ma.team_id));
+  }
+
+  const findTeamDef = (teamId: string, nameRe: RegExp) =>
+    teamsStruct.find((t) => String(t.id || "") === teamId) ||
+    teamsStruct.find((t) => nameRe.test(String(t.name || "")));
+
+  const filterTeamMembers = (teamId: string, nameRe: RegExp) =>
+    agents.filter((a) => {
+      const explicitTeamId = (a as any).team_id || manifestTeamIdByAgentId.get(a.id) || "";
+      if (explicitTeamId) return explicitTeamId === teamId;
+      return nameRe.test(String(a.team || ""));
+    });
+
+  const pickLeadDeterministic = (
+    teamId: string,
+    nameRe: RegExp,
+    exactTitleRe: RegExp,
+    list: typeof agents,
+    fallback: (typeof agents)[number] | undefined
+  ) => {
+    const def = findTeamDef(teamId, nameRe);
+    const explicitLeadId = String(def?.lead_agent_id || "").trim();
+    // V25-MED-04: Explicit lead_agent_id MUST actually belong to THIS team (`list`), not a stale cross-team agent!
+    const matchedInTeam = explicitLeadId ? list.find((a) => a.id === explicitLeadId) : undefined;
+    if (matchedInTeam) {
+      return matchedInTeam;
+    }
+    const sorted = [...list].sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
+    const score = (a: (typeof agents)[number]) => {
+      const title = String(a.job_title || "");
+      const level = String(a.level || "");
+      if (exactTitleRe.test(title)) return 100;
+      if (/^trưởng nhóm\b/i.test(title.trim())) return 70;
+      if (/trưởng nhóm|team lead|lead/i.test(title)) return 50;
+      if (/manager|lead|trưởng/i.test(`${title} ${level}`)) return 30;
+      return 10;
+    };
+    sorted.sort((a, b) => score(b) - score(a) || String(a.id || "").localeCompare(String(b.id || "")));
+    return sorted[0] || fallback;
+  };
+
+  const directorDef = findTeamDef("mkt-team-director", /ban chỉ huy|giám đốc|cmo/i);
   const head =
-    agents.find((a) => /ban chỉ huy|giám đốc|cmo|director/i.test(`${a.team || ""} ${a.job_title || ""}`)) || agents[0];
-  const adsTeam = agents.filter((a) => /nhóm quảng cáo|quảng cáo hiệu suất|ads/i.test(`${a.team || ""}`));
-  const rndTeam = agents.filter((a) => /rnd|nghiên cứu/i.test(`${a.team || ""}`));
-  const contentTeam = agents.filter((a) => /content/i.test(`${a.team || ""}`));
-  const mediaTeam = agents.filter((a) => /media|hình ảnh|video/i.test(`${a.team || ""}`));
-  const planTeam = agents.filter((a) => /kế hoạch|planning|sự kiện/i.test(`${a.team || ""}`));
+    (directorDef?.lead_agent_id && byId.get(directorDef.lead_agent_id)) ||
+    [...agents]
+      .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")))
+      .find((a) => /giám đốc marketing|cmo/i.test(`${a.job_title || ""}`)) ||
+    [...agents]
+      .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")))
+      .find((a) => /ban chỉ huy|giám đốc|cmo|director/i.test(`${a.team || ""} ${a.job_title || ""}`)) ||
+    agents[0];
 
-  const pickLead = (list: typeof agents) =>
-    list.find((a) => /trưởng nhóm|lead|manager/i.test(`${a.job_title || ""} ${a.level || ""}`)) || list[0] || head;
+  const adsTeam = filterTeamMembers("mkt-team-ads", /nhóm quảng cáo|quảng cáo hiệu suất|ads/i);
+  const rndTeam = filterTeamMembers("mkt-team-rnd", /rnd|nghiên cứu/i);
+  const contentTeam = filterTeamMembers("mkt-team-content", /content/i);
+  const mediaTeam = filterTeamMembers("mkt-team-media", /media|hình ảnh|video/i);
+  const planTeam = filterTeamMembers("mkt-team-planning", /kế hoạch|planning|sự kiện/i);
 
-  const adsLead = pickLead(adsTeam);
-  const rndLead = pickLead(rndTeam);
-  const contentLead = pickLead(contentTeam);
-  const mediaLead = pickLead(mediaTeam);
-  const planLead = pickLead(planTeam);
+  const adsLead = pickLeadDeterministic("mkt-team-ads", /quảng cáo|ads/i, /trưởng nhóm\s*(quảng cáo|ads)/i, adsTeam, head);
+  const rndLead = pickLeadDeterministic("mkt-team-rnd", /rnd|nghiên cứu/i, /trưởng nhóm\s*(nghiên cứu|rnd)/i, rndTeam, head);
+  const contentLead = pickLeadDeterministic("mkt-team-content", /content/i, /trưởng nhóm\s*content/i, contentTeam, head);
+  const mediaLead = pickLeadDeterministic("mkt-team-media", /media/i, /trưởng nhóm\s*media/i, mediaTeam, head);
+  const planLead = pickLeadDeterministic("mkt-team-planning", /kế hoạch|planning/i, /trưởng nhóm\s*(kế hoạch|planning)/i, planTeam, head);
 
   const teamMap = new Map<string, number>();
   for (const a of agents) {
@@ -420,6 +528,14 @@ function resolveMarketingTeamLeads() {
     planning_lead: planLead,
     ads_team: adsTeam,
     teams_breakdown: Array.from(teamMap.entries()).map(([team, count]) => ({ team, count })),
+    teams_leads: [
+      { team_id: "mkt-team-director", team_name: "Ban Chỉ Huy Marketing", lead_agent_id: head?.id || "", lead_name: head?.display_name || "", employee_code: head?.employee_code || "" },
+      { team_id: "mkt-team-ads", team_name: "Nhóm Quảng Cáo", lead_agent_id: adsLead?.id || "", lead_name: adsLead?.display_name || "", employee_code: adsLead?.employee_code || "" },
+      { team_id: "mkt-team-rnd", team_name: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)", lead_agent_id: rndLead?.id || "", lead_name: rndLead?.display_name || "", employee_code: rndLead?.employee_code || "" },
+      { team_id: "mkt-team-content", team_name: "Nhóm Làm Content", lead_agent_id: contentLead?.id || "", lead_name: contentLead?.display_name || "", employee_code: contentLead?.employee_code || "" },
+      { team_id: "mkt-team-media", team_name: "Nhóm Làm Media", lead_agent_id: mediaLead?.id || "", lead_name: mediaLead?.display_name || "", employee_code: mediaLead?.employee_code || "" },
+      { team_id: "mkt-team-planning", team_name: "Nhóm Làm Kế Hoạch", lead_agent_id: planLead?.id || "", lead_name: planLead?.display_name || "", employee_code: planLead?.employee_code || "" },
+    ],
     total_agents: agents.length,
   };
 }
@@ -532,18 +648,22 @@ function resolveAdsLiveConfig() {
     metaToken,
     primaryAccountId: primaryAccountId || accountIds[0] || "",
     accountIds,
+    metaApiUrl: (getVal("META_GRAPH_API_URL") || "https://graph.facebook.com").replace(/\/+$/, ""),
     metaApiVersion: getVal("META_API_VERSION") || "v25.0",
     pancakeApiUrl: (getVal("PANCAKE_API_URL") || "https://pos.pancake.vn/api/v1").replace(/\/+$/, ""),
     pancakeShopId: getVal("PANCAKE_SHOP_ID"),
     pancakeToken: getVal("PANCAKE_API_TOKEN", "PANCAKE_API_KEY"),
     // Multi-network Ads credentials (Google · TikTok · Zalo)
+    googleApiUrl: (getVal("GOOGLE_ADS_API_URL") || "https://googleads.googleapis.com").replace(/\/+$/, ""),
     googleDeveloperToken: getVal("GOOGLE_ADS_DEVELOPER_TOKEN"),
     googleAccessToken: getVal("GOOGLE_ADS_ACCESS_TOKEN"),
     googleCustomerId: getVal("GOOGLE_ADS_CUSTOMER_ID").replace(/-/g, ""),
     googleLoginCustomerId: getVal("GOOGLE_ADS_LOGIN_CUSTOMER_ID").replace(/-/g, ""),
     googleApiVersion: getVal("GOOGLE_ADS_API_VERSION") || "v18",
+    tiktokApiUrl: (getVal("TIKTOK_ADS_API_URL") || "https://business-api.tiktok.com").replace(/\/+$/, ""),
     tiktokAccessToken: getVal("TIKTOK_ADS_ACCESS_TOKEN"),
     tiktokAdvertiserId: getVal("TIKTOK_ADVERTISER_ID", "TIKTOK_ADS_ADVERTISER_ID"),
+    zaloApiUrl: (getVal("ZALO_ADS_API_URL") || "https://openapi.zalo.me").replace(/\/+$/, ""),
     zaloAccessToken: getVal("ZALO_ADS_ACCESS_TOKEN"),
     zaloAccountId: getVal("ZALO_ADS_ACCOUNT_ID"),
   };
@@ -626,7 +746,7 @@ interface LiveMetaBundle {
   };
   campaigns: LiveMetaCampaignRow[];
   adsets: LiveMetaAdsetRow[];
-  adToCampaign: Record<string, { campaign_id: string; campaign_name: string }>;
+  adToCampaign: Record<string, { campaign_id: string; campaign_name: string; adset_id?: string }>;
 }
 
 async function fetchMetaGraphPaged(initialUrl: string, maxPages = 3, timeoutMs = 15000): Promise<{ rows: any[]; error?: string }> {
@@ -696,14 +816,14 @@ async function fetchLiveMetaInsightsForRange(
   const baseFields = "spend,impressions,reach,clicks,actions,action_values";
   const campFields = "campaign_id,campaign_name,spend,impressions,reach,clicks,actions,action_values";
   const adsetFields = "campaign_id,campaign_name,adset_id,adset_name,spend,impressions,reach,clicks,actions,action_values";
-  const adFields = "ad_id,campaign_id,campaign_name,spend";
+  const adFields = "ad_id,campaign_id,campaign_name,adset_id,spend";
 
   const results = await Promise.all(
     cfg.accountIds.map(async (accId) => {
-      const accUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=account&time_range=${timeRange}&fields=${encodeURIComponent(baseFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
-      const campUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=campaign&limit=100&time_range=${timeRange}&fields=${encodeURIComponent(campFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
-      const adsetUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=adset&limit=150&time_range=${timeRange}&fields=${encodeURIComponent(adsetFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
-      const adUrl = `https://graph.facebook.com/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=ad&limit=300&time_range=${timeRange}&fields=${encodeURIComponent(adFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const accUrl = `${cfg.metaApiUrl}/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=account&time_range=${timeRange}&fields=${encodeURIComponent(baseFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const campUrl = `${cfg.metaApiUrl}/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=campaign&limit=100&time_range=${timeRange}&fields=${encodeURIComponent(campFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const adsetUrl = `${cfg.metaApiUrl}/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=adset&limit=150&time_range=${timeRange}&fields=${encodeURIComponent(adsetFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
+      const adUrl = `${cfg.metaApiUrl}/${cfg.metaApiVersion}/${encodeURIComponent(accId)}/insights?level=ad&limit=300&time_range=${timeRange}&fields=${encodeURIComponent(adFields)}&access_token=${encodeURIComponent(cfg.metaToken)}`;
 
       const [accRes, campRes, adsetRes, adRes] = await Promise.all([
         fetchMetaGraphPaged(accUrl, 1, 15000),
@@ -841,10 +961,12 @@ async function fetchLiveMetaInsightsForRange(
       for (const r of adRes.rows) {
         const aid = String(r?.ad_id || "").trim();
         const cid = String(r?.campaign_id || "").trim();
+        const asid = String(r?.adset_id || "").trim();
         if (aid && cid) {
           empty.adToCampaign[aid] = {
             campaign_id: cid,
             campaign_name: String(r?.campaign_name || ""),
+            ...(asid ? { adset_id: asid } : {}),
           };
         }
       }
@@ -898,7 +1020,7 @@ async function fetchLiveGoogleAdsForDate(dateStr: string): Promise<NetworkFetchO
     };
     if (cfg.googleLoginCustomerId) headers["login-customer-id"] = cfg.googleLoginCustomerId;
     const res = await fetch(
-      `https://googleads.googleapis.com/${cfg.googleApiVersion}/customers/${encodeURIComponent(cfg.googleCustomerId)}/googleAds:searchStream`,
+      `${cfg.googleApiUrl}/${cfg.googleApiVersion}/customers/${encodeURIComponent(cfg.googleCustomerId)}/googleAds:searchStream`,
       { method: "POST", headers, body: JSON.stringify({ query }), signal: ctrl.signal, cache: "no-store" }
     );
     clearTimeout(timer);
@@ -996,7 +1118,7 @@ async function fetchLiveTikTokAdsForDate(dateStr: string): Promise<NetworkFetchO
       end_date: dateStr,
       page_size: "100",
     });
-    const res = await fetch(`https://business-api.tiktok.com/open_api/v1.3/report/integrated/get/?${params.toString()}`, {
+    const res = await fetch(`${cfg.tiktokApiUrl}/open_api/v1.3/report/integrated/get/?${params.toString()}`, {
       headers: { "Access-Token": cfg.tiktokAccessToken, Accept: "application/json" },
       signal: ctrl.signal,
       cache: "no-store",
@@ -1094,7 +1216,7 @@ async function fetchLiveZaloAdsForDate(dateStr: string): Promise<NetworkFetchOut
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res = await fetch(
-      `https://openapi.zalo.me/v2.0/ads/report?account_id=${encodeURIComponent(cfg.zaloAccountId)}&from_date=${encodeURIComponent(dateStr)}&to_date=${encodeURIComponent(dateStr)}`,
+      `${cfg.zaloApiUrl}/v2.0/ads/report?account_id=${encodeURIComponent(cfg.zaloAccountId)}&from_date=${encodeURIComponent(dateStr)}&to_date=${encodeURIComponent(dateStr)}`,
       { headers: { access_token: cfg.zaloAccessToken, Accept: "application/json" }, signal: ctrl.signal, cache: "no-store" }
     );
     clearTimeout(timer);
@@ -1189,6 +1311,9 @@ interface LivePancakeSummary {
   until: string;
   error?: string;
   total_raw_orders: number;
+  deduplicated_order_ids_count: number;
+  meta_attributed_orders: number;
+  meta_attributed_revenue: number;
   totals: {
     phone_leads_s0: number;
     exchanges_le40k: number;
@@ -1214,6 +1339,7 @@ interface LivePancakeSummary {
   lead_phones_unique: number;
   unclosed_unique_lead_phones: number;
   byCampaign: Record<string, LivePancakeCampaignStat>;
+  byAdset: Record<string, { confirmed_orders: number; rev_confirmed: number }>;
   sellers: LivePancakeSellerStat[];
 }
 
@@ -1236,7 +1362,7 @@ function dateBoundsToVnUnix(since: string, until: string): { startTs: number; en
 async function fetchLivePancakeOrdersForRange(
   since: string,
   until: string,
-  adToCampaign: Record<string, { campaign_id: string; campaign_name: string }> = {},
+  adToCampaign: Record<string, { campaign_id: string; campaign_name: string; adset_id?: string }> = {},
   fallbackDeliveryRate = 0.72
 ): Promise<LivePancakeSummary> {
   const cfg = resolveAdsLiveConfig();
@@ -1245,6 +1371,9 @@ async function fetchLivePancakeOrdersForRange(
     since,
     until,
     total_raw_orders: 0,
+    deduplicated_order_ids_count: 0,
+    meta_attributed_orders: 0,
+    meta_attributed_revenue: 0,
     totals: {
       phone_leads_s0: 0,
       exchanges_le40k: 0,
@@ -1270,6 +1399,7 @@ async function fetchLivePancakeOrdersForRange(
     lead_phones_unique: 0,
     unclosed_unique_lead_phones: 0,
     byCampaign: {},
+    byAdset: {},
     sellers: [],
   };
 
@@ -1280,6 +1410,7 @@ async function fetchLivePancakeOrdersForRange(
 
   const { startTs, endTs } = dateBoundsToVnUnix(since, until);
   const rawOrders: any[] = [];
+  const seenOrderIds = new Set<string>();
   const maxPages = 25;
 
   for (let page = 1; page <= maxPages; page++) {
@@ -1302,7 +1433,14 @@ async function fetchLivePancakeOrdersForRange(
       }
       const payload: any = await res.json();
       const batch: any[] = Array.isArray(payload?.data) ? payload.data : [];
-      rawOrders.push(...batch);
+      for (const orderRow of batch) {
+        const oid = String(orderRow?.id ?? orderRow?.order_id ?? "").trim();
+        if (oid) {
+          if (seenOrderIds.has(oid)) continue;
+          seenOrderIds.add(oid);
+        }
+        rawOrders.push(orderRow);
+      }
       const totalPages = Number(payload?.total_pages || 1);
       if (page >= totalPages || batch.length === 0) break;
     } catch (err: any) {
@@ -1311,6 +1449,7 @@ async function fetchLivePancakeOrdersForRange(
       return baseOut;
     }
   }
+  baseOut.deduplicated_order_ids_count = seenOrderIds.size;
 
   const realOrderPhones = new Set<string>();
   const leadPhones = new Set<string>();
@@ -1372,13 +1511,19 @@ async function fetchLivePancakeOrdersForRange(
     const items: any[] = Array.isArray(o?.items) ? o.items : [];
     const rev = Math.round(Number(o?.total_price_after_sub_discount || o?.total_price || 0));
     const aid = String(o?.ad_id || "").trim();
+    const channelHint = String(o?.order_sources_name || o?.channel || o?.utm_source || o?.source || "").toLowerCase();
+    const isExplicitOtherNetwork = /\b(google|gads|adwords|tiktok|zalo)\b/i.test(channelHint);
     const phone = normVnPhone(o?.shipping_address?.phone_number || o?.bill_phone_number);
 
     let cid = "__NO_AD_ID__";
     let cname = "[Không gắn ad_id / Khách cũ / Organic]";
-    if (aid && adToCampaign[aid]) {
+    let matchedMetaAdsetId = "";
+    let isMetaAttributed = false;
+    if (aid && adToCampaign[aid] && !isExplicitOtherNetwork) {
       cid = adToCampaign[aid].campaign_id;
       cname = adToCampaign[aid].campaign_name;
+      matchedMetaAdsetId = String(adToCampaign[aid].adset_id || "").trim();
+      isMetaAttributed = true;
     } else if (aid) {
       cid = "__OTHER_AD_ID__";
       cname = "[Ad ID khác / Camp cũ ngoài kỳ]";
@@ -1416,6 +1561,18 @@ async function fetchLivePancakeOrdersForRange(
     camp.rev_confirmed += rev;
     seller.confirmed += 1;
     seller.rev_confirmed += rev;
+
+    if (isMetaAttributed) {
+      baseOut.meta_attributed_orders += 1;
+      baseOut.meta_attributed_revenue += rev;
+      if (matchedMetaAdsetId) {
+        if (!baseOut.byAdset[matchedMetaAdsetId]) {
+          baseOut.byAdset[matchedMetaAdsetId] = { confirmed_orders: 0, rev_confirmed: 0 };
+        }
+        baseOut.byAdset[matchedMetaAdsetId].confirmed_orders += 1;
+        baseOut.byAdset[matchedMetaAdsetId].rev_confirmed += rev;
+      }
+    }
 
     if (st === 3 || st === 16) {
       baseOut.totals.delivered += 1;
@@ -2286,6 +2443,41 @@ export function evaluateAdsLossAndAdjustmentAlerts(
   return alerts;
 }
 
+/**
+ * Deduplicate CRITICAL_PAUSE loss spend across parent/child hierarchy (CAMPAIGN vs ADSET).
+ * Keeps BOTH campaign & adset alerts visible, while summing spend at ONE level per (network, campaign_id)
+ * so parent campaign spend and child adset spend are NEVER double-counted!
+ */
+export function computeDeduplicatedLossSpendVnd(alerts: HourlyAdsAlert[]): number {
+  const crit = (alerts || []).filter((a) => a.severity === "CRITICAL_PAUSE");
+  const groups = new Map<string, HourlyAdsAlert[]>();
+  for (const a of crit) {
+    const key = `${a.network}::${a.campaign_id || a.campaign_name || a.alert_id}`;
+    const arr = groups.get(key) || [];
+    arr.push(a);
+    groups.set(key, arr);
+  }
+  let total = 0;
+  for (const group of groups.values()) {
+    const campRows = group.filter((a) => a.level === "CAMPAIGN");
+    if (campRows.length > 0) {
+      total += Math.max(...campRows.map((a) => Math.max(0, Number(a.spend_vnd) || 0)));
+      continue;
+    }
+    // No parent campaign alert in this group -> sum distinct adset rows
+    const adsetMap = new Map<string, number>();
+    for (const a of group) {
+      const ak = a.adset_id || a.adset_name || a.alert_id;
+      const sp = Math.max(0, Number(a.spend_vnd) || 0);
+      adsetMap.set(ak, Math.max(adsetMap.get(ak) || 0, sp));
+    }
+    for (const sp of adsetMap.values()) {
+      total += sp;
+    }
+  }
+  return total;
+}
+
 export async function runHourlyAdsWatchdogCycle(opts: {
   triggeredBy?: string;
   forceWriteReport?: boolean;
@@ -2306,11 +2498,14 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     const hourNum = vn.timeStr.slice(0, 2);
     const hourLabel = `${hourNum}:00`;
     const hourKey = `${vn.dateStr} ${hourNum}`;
-    const runId = `WDH-${vn.dateStr.replace(/-/g, "")}-${hourNum}H-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const runSuffix = `${Date.now().toString(36).slice(-3)}${crypto.randomBytes(2).toString("hex")}`.toUpperCase();
+    const runId = `WDH-${vn.dateStr.replace(/-/g, "")}-${hourNum}H-${runSuffix}`;
     const triggeredBy = opts.triggeredBy || "HOURLY_WATCHDOG_WAKEUP";
 
     const store = loadWatchdogStore();
     const cfg = normalizeHourlyConfig(store.hourly_config);
+    const prevLastSuccess: Partial<Record<AdsNetworkId, string>> = { ...(store.last_success_by_network || {}) };
+    const prevActiveAlerts: HourlyAdsAlert[] = Array.isArray(store.active_alerts) ? store.active_alerts : [];
     const leads = resolveMarketingTeamLeads();
     const adsLead = leads.ads_lead;
     const director = leads.director;
@@ -2330,37 +2525,17 @@ export async function runHourlyAdsWatchdogCycle(opts: {
 
     const livePancake = await fetchLivePancakeOrdersForRange(vn.dateStr, vn.dateStr, liveMeta.adToCampaign, 0.72);
 
-    // Build Meta network status + campaign/adset entities reconciled with Pancake POS
-    const metaRevenue = livePancake.ok ? livePancake.rev_totals.confirmed : liveMeta.total.purchase_value;
-    const metaOrders = livePancake.ok ? livePancake.totals.confirmed : liveMeta.total.purchases;
-    const metaMsgs = liveMeta.total.msg_started_7d || liveMeta.total.msg_connections;
-    const metaStatus: AdsNetworkLiveStatus = {
-      network: "meta",
-      label: "Facebook / Meta Ads",
-      status: liveMeta.ok
-        ? "LIVE_CONNECTED"
-        : liveMeta.errors.some((e) => /Thiếu META_ADS_ACCESS_TOKEN/i.test(e))
-        ? "NEEDS_TOKEN"
-        : "API_ERROR",
-      account_count: liveMeta.accounts.length,
-      spend_vnd: liveMeta.total.spend,
-      impressions: liveMeta.total.impressions,
-      clicks: liveMeta.total.clicks,
-      messages: metaMsgs,
-      orders: metaOrders,
-      revenue_vnd: metaRevenue,
-      roas: liveMeta.total.spend > 0 ? Number((metaRevenue / liveMeta.total.spend).toFixed(2)) : 0,
-      campaigns_count: liveMeta.campaigns.length,
-      adsets_count: liveMeta.adsets.length,
-      error: liveMeta.errors.length > 0 ? liveMeta.errors.join("; ") : undefined,
-      checked_at: vn.fullStr,
-    };
-
+    // Build Meta campaign/adset entities reconciled STRICTLY with Meta-attributed Pancake orders (NEVER store-wide POS!)
     const allEntities: AdsEntityMetric[] = [];
+    let metaAttributedOrders = 0;
+    let metaAttributedRev = 0;
+
     for (const c of liveMeta.campaigns) {
-      const p = livePancake.byCampaign[c.campaign_id];
-      const orders = (p?.confirmed_orders || 0) || c.purchases;
-      const rev = (p?.rev_confirmed || 0) || c.purchase_value;
+      const p = livePancake.ok ? livePancake.byCampaign[c.campaign_id] : undefined;
+      const orders = (p?.confirmed_orders || 0) > 0 ? p!.confirmed_orders : c.purchases;
+      const rev = (p?.rev_confirmed || 0) > 0 ? p!.rev_confirmed : c.purchase_value;
+      metaAttributedOrders += orders;
+      metaAttributedRev += rev;
       const msgs = c.msg_started_7d || c.msg_connections;
       allEntities.push({
         network: "meta",
@@ -2381,9 +2556,10 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       });
     }
     for (const a of liveMeta.adsets) {
+      const pa = livePancake.ok && a.adset_id ? livePancake.byAdset[a.adset_id] : undefined;
       const msgs = a.msg_started_7d || a.msg_connections;
-      const orders = a.purchases;
-      const rev = a.purchase_value;
+      const orders = (pa?.confirmed_orders || 0) > 0 ? pa!.confirmed_orders : a.purchases;
+      const rev = (pa?.rev_confirmed || 0) > 0 ? pa!.rev_confirmed : a.purchase_value;
       allEntities.push({
         network: "meta",
         network_label: "Facebook / Meta Ads",
@@ -2404,6 +2580,49 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         roas: a.spend > 0 ? Number((rev / a.spend).toFixed(2)) : 0,
       });
     }
+
+    // If Meta connected with account totals but no campaign breakdown rows, fall back strictly to Meta-attributed POS or Meta purchases
+    if (liveMeta.ok && liveMeta.campaigns.length === 0) {
+      metaAttributedOrders =
+        livePancake.ok && livePancake.meta_attributed_orders > 0
+          ? livePancake.meta_attributed_orders
+          : liveMeta.total.purchases;
+      metaAttributedRev =
+        livePancake.ok && livePancake.meta_attributed_revenue > 0
+          ? livePancake.meta_attributed_revenue
+          : liveMeta.total.purchase_value;
+    }
+
+    const metaMsgs = liveMeta.total.msg_started_7d || liveMeta.total.msg_connections;
+    // V25-HIGH-05: Partial Meta 503 (e.g. account 200 OK while campaign/adset 503, or 1 of N ad accounts 503) MUST mark API_ERROR
+    // so prior OPEN Meta alerts are NEVER wiped and Watchdog NEVER falsely claims safe!
+    const metaHasPartialOrFullApiError = liveMeta.errors.some((e) => /\((account|campaign|adset)\):/i.test(e));
+    const metaMissingTokenOnly =
+      !liveMeta.ok && liveMeta.errors.some((e) => /Thiếu META_ADS_ACCESS_TOKEN/i.test(e));
+    const metaStatusCode: AdsNetworkLiveStatus["status"] = metaMissingTokenOnly
+      ? "NEEDS_TOKEN"
+      : !liveMeta.ok || metaHasPartialOrFullApiError
+      ? "API_ERROR"
+      : "LIVE_CONNECTED";
+
+    const metaStatus: AdsNetworkLiveStatus = {
+      network: "meta",
+      label: "Facebook / Meta Ads",
+      status: metaStatusCode,
+      account_count: liveMeta.accounts.length,
+      spend_vnd: liveMeta.total.spend,
+      impressions: liveMeta.total.impressions,
+      clicks: liveMeta.total.clicks,
+      messages: metaMsgs,
+      orders: metaStatusCode === "LIVE_CONNECTED" ? metaAttributedOrders : 0,
+      revenue_vnd: metaStatusCode === "LIVE_CONNECTED" ? metaAttributedRev : 0,
+      roas: metaStatusCode === "LIVE_CONNECTED" && liveMeta.total.spend > 0 ? Number((metaAttributedRev / liveMeta.total.spend).toFixed(2)) : 0,
+      campaigns_count: liveMeta.campaigns.length,
+      adsets_count: liveMeta.adsets.length,
+      error: liveMeta.errors.length > 0 ? liveMeta.errors.join("; ") : undefined,
+      checked_at: vn.fullStr,
+    };
+
     allEntities.push(...googleOut.entities, ...tiktokOut.entities, ...zaloOut.entities);
 
     const networks: AdsNetworkLiveStatus[] = [
@@ -2413,27 +2632,121 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       zaloOut.networkStatus,
     ];
 
-    // 2. Evaluate losing / inefficient / scaling campaigns & adsets
-    const alerts = evaluateAdsLossAndAdjustmentAlerts(allEntities, cfg.thresholds, runId, vn.fullStr);
-    const critAlerts = alerts.filter((a) => a.severity === "CRITICAL_PAUSE");
-    const warnAlerts = alerts.filter((a) => a.severity === "WARN_ADJUST");
-    const rndAlerts = alerts.filter((a) => a.severity === "RND_OPTIMIZE");
-    const scaleAlerts = alerts.filter((a) => a.severity === "SCALE_UP");
-    const totalLossSpend = critAlerts.reduce((s, a) => s + a.spend_vnd, 0);
+    // Track per-network last successful poll timestamp for honest data coverage visibility
+    const updatedLastSuccess: Record<AdsNetworkId, string> = {
+      meta: prevLastSuccess.meta || "",
+      google: prevLastSuccess.google || "",
+      tiktok: prevLastSuccess.tiktok || "",
+      zalo: prevLastSuccess.zalo || "",
+    };
+    for (const n of networks) {
+      if (n.status === "LIVE_CONNECTED") {
+        updatedLastSuccess[n.network] = n.checked_at;
+        n.last_success_at = n.checked_at;
+      } else {
+        n.last_success_at = updatedLastSuccess[n.network] || "";
+      }
+    }
+
+    // Separate whole-store Pancake POS summary (NEVER summed on top of Google/TikTok/Zalo Ads!)
+    const posStoreSummary: HourlyAdsPosStoreSummary = {
+      ok: livePancake.ok,
+      ...(livePancake.error ? { error: livePancake.error } : {}),
+      confirmed_orders: livePancake.ok ? livePancake.totals.confirmed : 0,
+      confirmed_revenue_vnd: livePancake.ok ? livePancake.rev_totals.confirmed : 0,
+      meta_attributed_orders: livePancake.ok ? livePancake.meta_attributed_orders : 0,
+      meta_attributed_revenue_vnd: livePancake.ok ? livePancake.meta_attributed_revenue : 0,
+      unattributed_or_other_orders: livePancake.ok
+        ? Math.max(0, livePancake.totals.confirmed - livePancake.meta_attributed_orders)
+        : 0,
+      unattributed_or_other_revenue_vnd: livePancake.ok
+        ? Math.max(0, livePancake.rev_totals.confirmed - livePancake.meta_attributed_revenue)
+        : 0,
+      deduplicated_order_ids_count: livePancake.deduplicated_order_ids_count,
+      note: livePancake.ok
+        ? "Số liệu POS toàn cửa hàng hiển thị tách biệt; chỉ đơn khớp ad_id Meta mới quy về Meta Ads để tránh cộng trùng với Google/TikTok/Zalo."
+        : livePancake.error || "Chưa kết nối Pancake POS.",
+    };
+
+    // 2. Evaluate fresh alerts & preserve prior OPEN alerts for any network suffering API_ERROR!
+    const freshAlerts = evaluateAdsLossAndAdjustmentAlerts(allEntities, cfg.thresholds, runId, vn.fullStr);
+    const errorNetworks = networks.filter((n) => n.status === "API_ERROR");
+    const missingTokenNetworks = networks.filter((n) => n.status === "NEEDS_TOKEN");
+    const connectedNetworks = networks.filter((n) => n.status === "LIVE_CONNECTED").length;
+    const erroredIdSet = new Set<AdsNetworkId>(errorNetworks.map((n) => n.network));
+
+    // V25-R2-MED-01: Deduplicate carried-over alerts against freshAlerts AND within themselves by canonical entity key
+    // so consecutive partial Meta 503 cycles NEVER duplicate the same campaign/adset alert!
+    const alertEntityKey = (a: HourlyAdsAlert) =>
+      `${a.network}::${a.level}::${a.campaign_id || a.campaign_name}::${a.adset_id || a.adset_name || ""}`;
+    const seenAlertKeys = new Set<string>(freshAlerts.map(alertEntityKey));
+    const preservedErroredAlerts: HourlyAdsAlert[] = [];
+    for (const a of prevActiveAlerts) {
+      if (!erroredIdSet.has(a.network) || a.status === "RESOLVED") continue;
+      const k = alertEntityKey(a);
+      if (seenAlertKeys.has(k)) continue;
+      seenAlertKeys.add(k);
+      preservedErroredAlerts.push({
+        ...a,
+        stale_due_to_api_error: true,
+        pending_reconciliation: true,
+        last_api_error_at: vn.fullStr,
+        reconciliation_note: `Giữ cảnh báo chờ đối soát do mất kết nối API ${a.network_label} lúc ${vn.fullStr} (thành công cuối: ${updatedLastSuccess[a.network] || "chưa có"}).`,
+      });
+    }
+
+    const effectiveAlerts = [...freshAlerts, ...preservedErroredAlerts];
+    const critAlerts = effectiveAlerts.filter((a) => a.severity === "CRITICAL_PAUSE");
+    const freshCritAlerts = freshAlerts.filter((a) => a.severity === "CRITICAL_PAUSE");
+    const warnAlerts = effectiveAlerts.filter((a) => a.severity === "WARN_ADJUST");
+    const rndAlerts = effectiveAlerts.filter((a) => a.severity === "RND_OPTIMIZE");
+    const freshRndAlerts = freshAlerts.filter((a) => a.severity === "RND_OPTIMIZE");
+    const scaleAlerts = effectiveAlerts.filter((a) => a.severity === "SCALE_UP");
+    const totalLossSpend = computeDeduplicatedLossSpendVnd(critAlerts);
 
     const totalSpend = networks.reduce((s, n) => s + n.spend_vnd, 0);
     const totalRev = networks.reduce((s, n) => s + n.revenue_vnd, 0);
     const totalOrders = networks.reduce((s, n) => s + n.orders, 0);
     const totalMsgs = networks.reduce((s, n) => s + n.messages, 0);
-    const connectedNetworks = networks.filter((n) => n.status === "LIVE_CONNECTED").length;
 
-    // 3. Build concrete hourly adjustment plan
+    const coverageStatus: HourlyAdsDataCoverage["status"] =
+      errorNetworks.length > 0 && connectedNetworks === 0
+        ? "NO_DATA_OUTAGE"
+        : errorNetworks.length > 0
+        ? "PARTIAL_DEGRADED"
+        : connectedNetworks === networks.length
+        ? "COMPLETE"
+        : connectedNetworks > 0
+        ? "PARTIAL_CONNECTED"
+        : "UNCONFIGURED";
+
+    const dataCoverage: HourlyAdsDataCoverage = {
+      status: coverageStatus,
+      connected_networks: connectedNetworks,
+      error_networks: errorNetworks.length,
+      needs_token_networks: missingTokenNetworks.length,
+      total_networks: networks.length,
+      coverage_pct: Math.round((connectedNetworks / Math.max(1, networks.length)) * 100),
+      errored_network_ids: errorNetworks.map((n) => n.network),
+      missing_token_network_ids: missingTokenNetworks.map((n) => n.network),
+      last_success_by_network: updatedLastSuccess,
+      safe_to_evaluate_all: errorNetworks.length === 0 && connectedNetworks === networks.length,
+    };
+
+    // 3. Build concrete hourly adjustment plan (NEVER claim safe when any channel has API_ERROR!)
     const adjustmentPlan: string[] = [];
+    if (errorNetworks.length > 0) {
+      adjustmentPlan.push(
+        `[MẤT DỮ LIỆU API — KHÔNG ĐỦ DỮ LIỆU ĐÁNH GIÁ AN TOÀN (${connectedNetworks}/${networks.length} kênh LIVE, ${errorNetworks.length}/${networks.length} kênh lỗi)]: ${errorNetworks
+          .map((n) => `${n.label} (${n.error || "API_ERROR"}, thành công cuối: ${n.last_success_at || "chưa có"})`)
+          .join("; ")}. Đã giữ nguyên ${preservedErroredAlerts.length} cảnh báo đang mở chờ đối soát khi API phục hồi.`
+      );
+    }
     if (critAlerts.length > 0) {
       adjustmentPlan.push(
-        `[TẮT NGAY / CẮT LỖ — ${critAlerts.length} nhóm, tổng chi ${fmtVnd(totalLossSpend)}]: ${critAlerts
+        `[TẮT NGAY / CẮT LỖ — ${critAlerts.length} cảnh báo (${preservedErroredAlerts.filter((a) => a.severity === "CRITICAL_PAUSE").length} giữ chờ đối soát), tổng chi khử trùng cấp ${fmtVnd(totalLossSpend)}]: ${critAlerts
           .slice(0, 4)
-          .map((a) => `[${a.network_label}] ${a.adset_name ? `${a.campaign_name} › ${a.adset_name}` : a.campaign_name} (${fmtVnd(a.spend_vnd)}, ROAS ${a.roas}x)`)
+          .map((a) => `[${a.network_label}${a.stale_due_to_api_error ? " · CHỜ ĐỐI SOÁT" : ""}] ${a.adset_name ? `${a.campaign_name} › ${a.adset_name}` : a.campaign_name} (${fmtVnd(a.spend_vnd)}, ROAS ${a.roas}x)`)
           .join("; ")}.`
       );
     }
@@ -2458,60 +2771,76 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           .join(", ")}.`
       );
     }
-    const missingNetNames = networks.filter((n) => n.status === "NEEDS_TOKEN").map((n) => n.label);
+    const missingNetNames = missingTokenNetworks.map((n) => n.label);
     if (missingNetNames.length > 0) {
       adjustmentPlan.push(
         `[KẾT NỐI ĐA KÊNH]: ${missingNetNames.join(", ")} chưa có API token trong .env.local — cần nạp token để Watchdog 1h quét đủ 4/4 mạng quảng cáo (hiện kết nối ${connectedNetworks}/4 kênh).`
       );
     }
-    if (adjustmentPlan.length === 0) {
+    if (adjustmentPlan.length === 0 && errorNetworks.length === 0 && connectedNetworks > 0 && preservedErroredAlerts.length === 0) {
       adjustmentPlan.push(
-        `Khung ${hourLabel}: Các chiến dịch đang chạy trong ngưỡng an toàn (chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, ROAS ${totalSpend > 0 ? (totalRev / totalSpend).toFixed(2) : "0.00"}x). Tiếp tục giám sát chu kỳ sau (${cfg.interval_minutes} phút).`
+        `Khung ${hourLabel}: Các chiến dịch trên ${connectedNetworks}/${networks.length} kênh đang kết nối chạy trong ngưỡng kiểm soát (chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, ROAS ${totalSpend > 0 ? (totalRev / totalSpend).toFixed(2) : "0.00"}x). Tiếp tục giám sát chu kỳ sau (${cfg.interval_minutes} phút).`
+      );
+    } else if (adjustmentPlan.length === 0) {
+      adjustmentPlan.push(
+        `[KHÔNG ĐỦ DỮ LIỆU]: Chưa có kênh quảng cáo nào kết nối thành công ở khung ${hourLabel} (độ phủ ${connectedNetworks}/${networks.length}) — không đủ cơ sở khẳng định trạng thái an toàn.`
       );
     }
 
-    // 4. Write hard-naming compliant Markdown alert report in BUSINESS DATA/OUT/ when alerts exist or forced
+    // 4. Write hard-naming compliant Markdown alert report with UNIQUE runSuffix (never overwrites same-hour reports!)
     let reportFilename = "";
     let reportRelativePath = "";
-    if (opts.forceWriteReport || critAlerts.length > 0 || warnAlerts.length > 0) {
+    if (opts.forceWriteReport || critAlerts.length > 0 || warnAlerts.length > 0 || errorNetworks.length > 0) {
       const agentAscii = asciiSafeName(adsLead?.display_name || "AdsWatchdog");
-      reportFilename = `CanhBaoAdsTheoGio-${hourNum}h_${agentAscii}_PHONG-MKT_${vn.ddMmYyyy}.md`;
+      reportFilename = `CanhBaoAdsTheoGio-${hourNum}h-${runSuffix}_${agentAscii}_PHONG-MKT_${vn.ddMmYyyy}.md`;
       const outDir = path.join(getGroupRoot(), "BUSINESS DATA", "OUT");
       fs.mkdirSync(outDir, { recursive: true });
       const absPath = path.join(outDir, reportFilename);
       reportRelativePath = `BUSINESS DATA/OUT/${reportFilename}`;
 
       const mdLines: string[] = [
-        `# CẢNH BÁO & KẾ HOẠCH ĐIỀU CHỈNH ADS REALTIME THEO GIỜ (${hourLabel} · ${vn.dateStr})`,
+        `# CẢNH BÁO & KẾ HOẠCH ĐIỀU CHỈNH ADS REALTIME THEO GIỜ (${hourLabel} · ${vn.dateStr} · ${runId})`,
         "",
+        `- **Mã lượt quét (Run ID):** \`${runId}\``,
         `- **Đơn vị thực hiện:** ${leads.department_name} › **Nhóm Quảng Cáo**`,
         `- **AI Agent tự thức tỉnh (Watchdog 1h):** ${adsLead?.display_name || "Trưởng nhóm Quảng Cáo"} (\`${adsLead?.employee_code || "NV-AI-040"}\`)`,
         `- **Giám đốc Marketing phụ trách:** ${director?.display_name || "Giám đốc Marketing"} (\`${director?.employee_code || "NV-AI"}\`)`,
         `- **Nhóm RnD tiếp nhận tối ưu:** ${rndLead?.display_name || "Trưởng nhóm RnD"} (\`${rndLead?.employee_code || "NV-AI"}\`)`,
         `- **Thời điểm quét:** \`${vn.fullStr}\` · Nguồn kích hoạt: \`${triggeredBy}\``,
+        `- **Độ phủ dữ liệu:** \`${dataCoverage.status}\` (${connectedNetworks}/${networks.length} kênh LIVE · ${errorNetworks.length} lỗi API · ${missingTokenNetworks.length} thiếu token)`,
         "",
         "## 1. TỔNG HỢP REALTIME 4 ADS NETWORK (GOOGLE · FACEBOOK · TIKTOK · ZALO)",
         "",
-        "| Nền tảng Ads | Trạng thái API | Chi tiêu | Hiển thị | Click | Tin nhắn | Đơn XN | Doanh thu | ROAS | Ghi chú |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| Nền tảng Ads | Trạng thái API | Thành công cuối | Chi tiêu | Hiển thị | Click | Tin nhắn | Đơn quy đổi | Doanh thu | ROAS | Ghi chú |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
         ...networks.map(
           (n) =>
-            `| **${n.label}** | ${n.status === "LIVE_CONNECTED" ? "LIVE" : n.status === "NEEDS_TOKEN" ? "Chưa nạp Token" : "Lỗi API"} | ${fmtVnd(n.spend_vnd)} | ${n.impressions.toLocaleString("vi-VN")} | ${n.clicks.toLocaleString("vi-VN")} | ${n.messages} | ${n.orders} | ${fmtVnd(n.revenue_vnd)} | ${n.roas}x | ${n.error || `${n.campaigns_count} camp · ${n.adsets_count} adset`} |`
+            `| **${n.label}** | ${n.status === "LIVE_CONNECTED" ? "LIVE" : n.status === "NEEDS_TOKEN" ? "Chưa nạp Token" : "Lỗi API"} | ${n.last_success_at || "Chưa có"} | ${fmtVnd(n.spend_vnd)} | ${n.impressions.toLocaleString("vi-VN")} | ${n.clicks.toLocaleString("vi-VN")} | ${n.messages} | ${n.orders} | ${fmtVnd(n.revenue_vnd)} | ${n.roas}x | ${n.error || `${n.campaigns_count} camp · ${n.adsets_count} adset`} |`
         ),
         "",
-        `## 2. CẢNH BÁO CHIẾN DỊCH / NHÓM QUẢNG CÁO (${alerts.length} mục: ${critAlerts.length} Tắt ngay · ${warnAlerts.length} Điều chỉnh · ${rndAlerts.length} Chuyển RnD · ${scaleAlerts.length} Scale)`,
+        `- **Tổng Ads quy đổi (không cộng trùng POS):** Chi **${fmtVnd(totalSpend)}** · **${totalOrders}** đơn · Doanh thu **${fmtVnd(totalRev)}** · ROAS **${totalSpend > 0 ? (totalRev / totalSpend).toFixed(2) : "0.00"}x**`,
+        `- **Đối soát Pancake POS toàn cửa hàng (hiển thị riêng):** ${posStoreSummary.ok ? `**${posStoreSummary.confirmed_orders}** đơn xác nhận (**${fmtVnd(posStoreSummary.confirmed_revenue_vnd)}**) — trong đó khớp Meta ad_id: **${posStoreSummary.meta_attributed_orders}** đơn (${fmtVnd(posStoreSummary.meta_attributed_revenue_vnd)}), kênh khác/organic: **${posStoreSummary.unattributed_or_other_orders}** đơn (${fmtVnd(posStoreSummary.unattributed_or_other_revenue_vnd)})` : `Chưa đọc được POS (${posStoreSummary.error || "chưa cấu hình"})`}`,
+        "",
+        `## 2. CẢNH BÁO CHIẾN DỊCH / NHÓM QUẢNG CÁO (${effectiveAlerts.length} mục: ${critAlerts.length} Tắt ngay · ${warnAlerts.length} Điều chỉnh · ${rndAlerts.length} Chuyển RnD · ${scaleAlerts.length} Scale · Tổng chi lỗ khử trùng cấp: ${fmtVnd(totalLossSpend)})`,
         "",
       ];
 
-      if (alerts.length === 0) {
-        mdLines.push("- Không phát hiện chiến dịch/nhóm quảng cáo nào vượt ngưỡng cảnh báo lỗ trong giờ này.");
+      if (effectiveAlerts.length === 0) {
+        if (errorNetworks.length > 0 || connectedNetworks === 0) {
+          mdLines.push(
+            `- **KHÔNG ĐỦ DỮ LIỆU ĐỂ KẾT LUẬN AN TOÀN:** ${errorNetworks.length}/${networks.length} kênh đang lỗi API, ${connectedNetworks}/${networks.length} kênh LIVE. Cần kiểm tra kết nối trước khi ra quyết định ngân sách.`
+          );
+        } else {
+          mdLines.push("- Không phát hiện chiến dịch/nhóm quảng cáo nào vượt ngưỡng cảnh báo lỗ trên các kênh đã kết nối trong giờ này.");
+        }
       } else {
         mdLines.push(
           "| Mức độ | Kênh | Chiến dịch / Nhóm QC | Chi tiêu | TN (Giá/TN) | Đơn | ROAS | Nguyên nhân & Hành động đề xuất | Phụ trách |",
           "|---|---|---|---:|---:|---:|---:|---|---|",
-          ...alerts.slice(0, 30).map((a) => {
+          ...effectiveAlerts.slice(0, 30).map((a) => {
             const label = (a.adset_name ? `${a.campaign_name} › ${a.adset_name}` : a.campaign_name).replace(/\|/g, "/");
-            return `| **${a.action_label}** | ${a.network_label} | ${label} | ${fmtVnd(a.spend_vnd)} | ${a.messages} (${a.cost_per_msg_vnd.toLocaleString("vi-VN")}đ) | ${a.orders} | ${a.roas}x | ${a.reason} **➔ ${a.recommended_action}** | ${a.assigned_team} |`;
+            const staleTag = a.stale_due_to_api_error ? " *(CHỜ ĐỐI SOÁT — API LỖI)*" : "";
+            return `| **${a.action_label}**${staleTag} | ${a.network_label} | ${label} | ${fmtVnd(a.spend_vnd)} | ${a.messages} (${a.cost_per_msg_vnd.toLocaleString("vi-VN")}đ) | ${a.orders} | ${a.roas}x | ${a.reason} **➔ ${a.recommended_action}** | ${a.assigned_team} |`;
           })
         );
       }
@@ -2530,21 +2859,21 @@ export async function runHourlyAdsWatchdogCycle(opts: {
 
     // 5. Auto-route losing/optimization directives to Nhóm RnD inside PHÒNG MARKETING/YEU-CAU/directives.json
     let rndDirectiveSent = false;
-    if (cfg.auto_notify_rnd && (critAlerts.length > 0 || rndAlerts.length > 0)) {
+    if (cfg.auto_notify_rnd && (freshCritAlerts.length > 0 || freshRndAlerts.length > 0)) {
       try {
         const dirPath = path.join(getGroupRoot(), leads.department_path, "YEU-CAU", "directives.json");
         const dirDoc = readJsonSafe<any>(dirPath, { department_id: leads.department_id, directives: [] });
         if (!Array.isArray(dirDoc.directives)) dirDoc.directives = [];
         const dId = `RND-ADS-${vn.dateStr.replace(/-/g, "")}-${hourNum}H`;
-        const targets = [...critAlerts, ...rndAlerts].slice(0, 6);
+        const targets = [...freshCritAlerts, ...freshRndAlerts].slice(0, 6);
         const entry = {
           directive_id: dId,
           from: `Nhóm Quảng Cáo — Watchdog 1h (${adsLead?.display_name || "Ads Lead"})`,
           to_team: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)",
           assigned_to: rndLead ? `${rndLead.display_name} (${rndLead.employee_code})` : "Trưởng nhóm RnD",
           type: "HOURLY_ADS_RND_OPTIMIZATION",
-          priority: critAlerts.length > 0 ? "URGENT" : "HIGH",
-          message: `[Watchdog ${hourLabel}] Phát hiện ${critAlerts.length} nhóm đang lỗ & ${rndAlerts.length} nhóm TN rẻ 0 đơn. Yêu cầu Nhóm RnD nghiên cứu sâu từng Adset/Target/Creative: ${targets
+          priority: freshCritAlerts.length > 0 ? "URGENT" : "HIGH",
+          message: `[Watchdog ${hourLabel}] Phát hiện ${freshCritAlerts.length} nhóm đang lỗ & ${freshRndAlerts.length} nhóm TN rẻ 0 đơn. Yêu cầu Nhóm RnD nghiên cứu sâu từng Adset/Target/Creative: ${targets
             .map((a) => `${a.adset_name || a.campaign_name} (${fmtVnd(a.spend_vnd)}, ROAS ${a.roas}x)`)
             .join("; ")}.`,
           report_relative_path: reportRelativePath,
@@ -2560,9 +2889,10 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       } catch {}
     }
 
-    // 6. Auto-escalate CRITICAL_PAUSE loss alerts to Giám đốc Marketing & Bàn Chủ Tịch (deduplicated per date+hour)
+    // 6. Auto-escalate fresh CRITICAL_PAUSE loss alerts to Giám đốc Marketing & Bàn Chủ Tịch (deduplicated per date+hour)
     let linkedEscId = "";
-    if (cfg.auto_escalate_critical_loss && critAlerts.length > 0) {
+    const freshLossSpend = computeDeduplicatedLossSpendVnd(freshCritAlerts);
+    if (cfg.auto_escalate_critical_loss && freshCritAlerts.length > 0) {
       try {
         const escPath = path.join(getGroupRoot(), "00-BAO-CAO-CHU-TICH", "ESCALATIONS_CHU_TICH.json");
         const escList = getLiveEscalations();
@@ -2579,8 +2909,8 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           status: "PENDING",
           from_department: leads.department_id,
           from_agent: `${adsLead?.display_name || "Nhóm Quảng Cáo"} (Watchdog 1h · qua GĐ MKT ${director?.display_name || ""})`,
-          title: `[Cảnh báo Ads Lỗ ${hourLabel} · ${vn.dateStr}] ${critAlerts.length} nhóm đốt ${fmtVnd(totalLossSpend)} cần duyệt TẮT/ĐIỀU CHỈNH`,
-          question: `${critAlerts
+          title: `[Cảnh báo Ads Lỗ ${hourLabel} · ${vn.dateStr}] ${freshCritAlerts.length} cảnh báo đốt ${fmtVnd(freshLossSpend)} cần duyệt TẮT/ĐIỀU CHỈNH`,
+          question: `${freshCritAlerts
             .slice(0, 3)
             .map((a) => `${a.network_label} — ${a.adset_name || a.campaign_name}: chi ${fmtVnd(a.spend_vnd)}, ${a.orders} đơn, ROAS ${a.roas}x`)
             .join(" | ")}. Đã chuyển Nhóm RnD phân tích sâu target.`,
@@ -2616,16 +2946,21 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         messages: totalMsgs,
         roas: totalSpend > 0 ? Number((totalRev / totalSpend).toFixed(2)) : 0,
         connected_networks: connectedNetworks,
+        error_networks: errorNetworks.length,
         total_networks: networks.length,
       },
+      pos_store_summary: posStoreSummary,
+      data_coverage: dataCoverage,
       alerts_summary: {
         critical_pause: critAlerts.length,
         warn_adjust: warnAlerts.length,
         rnd_optimize: rndAlerts.length,
         scale_up: scaleAlerts.length,
         total_loss_spend_vnd: totalLossSpend,
+        carried_over_pending_reconciliation: preservedErroredAlerts.length,
+        loss_spend_deduplication_mode: "SINGLE_HIERARCHY_DEDUPED",
       },
-      alerts: alerts.slice(0, 40),
+      alerts: effectiveAlerts.slice(0, 60),
       adjustment_plan: adjustmentPlan,
       report_filename: reportFilename,
       report_relative_path: reportRelativePath,
@@ -2633,7 +2968,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       rnd_directive_sent: rndDirectiveSent,
     };
 
-    // Persist hourly run & update active alerts cleanly
+    // Persist hourly run, per-network last_success_at, & preserved/fresh active alerts cleanly
     const freshStore = loadWatchdogStore();
     freshStore.hourly_config = {
       ...normalizeHourlyConfig(freshStore.hourly_config),
@@ -2641,12 +2976,13 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       last_run_ms: hourlyRun.executed_ms,
       last_run_hour_key: hourKey,
     };
+    freshStore.last_success_by_network = updatedLastSuccess;
     freshStore.hourly_runs = [hourlyRun, ...(freshStore.hourly_runs || [])].slice(0, 48);
-    freshStore.active_alerts = alerts.slice(0, 60);
+    freshStore.active_alerts = effectiveAlerts.slice(0, 60);
     pushWatchdogLog(
       freshStore,
-      critAlerts.length > 0 ? "WARN" : "ACTION",
-      `[Watchdog 1h · ${hourLabel}] ${hourlyRun.agent_name} (${hourlyRun.employee_code}) quét ${connectedNetworks}/4 Ads Network: Chi ${fmtVnd(totalSpend)} · ${totalOrders} đơn · ${critAlerts.length} TẮT NGAY · ${warnAlerts.length} Điều chỉnh · ${rndAlerts.length} Chuyển RnD.`
+      critAlerts.length > 0 || errorNetworks.length > 0 ? "WARN" : "ACTION",
+      `[Watchdog 1h · ${hourLabel}] ${hourlyRun.agent_name} (${hourlyRun.employee_code}) quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API): Chi ${fmtVnd(totalSpend)} · ${totalOrders} đơn · ${critAlerts.length} TẮT NGAY (${fmtVnd(totalLossSpend)}) · ${preservedErroredAlerts.length} giữ chờ đối soát.`
     );
     saveWatchdogStore(freshStore);
 
@@ -2660,7 +2996,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         department_name: leads.department_name,
         previous_status: "WORKING",
         new_status: "WORKING",
-        action_note: `[Watchdog Ads 1h · ${hourLabel}] Quét ${connectedNetworks}/4 Ads Network: ${fmtVnd(totalSpend)} chi, ${critAlerts.length} cảnh báo lỗ cần tắt, ${warnAlerts.length} cần điều chỉnh.`,
+        action_note: `[Watchdog Ads 1h · ${hourLabel}] Quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API): ${fmtVnd(totalSpend)} chi, ${critAlerts.length} cảnh báo lỗ (${fmtVnd(totalLossSpend)}), ${preservedErroredAlerts.length} giữ chờ đối soát.`,
         actor: triggeredBy,
       });
     } catch {}
@@ -2672,10 +3008,10 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         task_id: `WD-HOURLY-${vn.dateStr}-${hourNum}H`,
         status: "COMPLETED",
         output_file: reportRelativePath || undefined,
-        summary: `[Watchdog Ads 1h · ${hourLabel}] Quét realtime 4 mạng quảng cáo (${connectedNetworks}/4 LIVE): ${critAlerts.length} cảnh báo tắt ngay, ${warnAlerts.length} điều chỉnh, ${rndAlerts.length} chuyển RnD.`,
-        memory: `Khung ${hourLabel} ngày ${vn.dateStr}: tổng chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, DT ${fmtVnd(totalRev)}, ROAS ${hourlyRun.totals.roas}x.`,
-        error: networks.filter((n) => n.status === "API_ERROR").map((n) => `${n.label}: ${n.error}`).join(" | ") || "NONE",
-        lesson_learned: "Watchdog tự thức tỉnh mỗi 1 tiếng giúp phát hiện sớm nhóm quảng cáo đốt tiền 0 đơn trước khi lỗ nặng cuối ngày và đẩy ngay cho Nhóm RnD tối ưu Adset/Target.",
+        summary: `[Watchdog Ads 1h · ${hourLabel}] Quét realtime 4 mạng quảng cáo (${connectedNetworks}/4 LIVE, ${errorNetworks.length} lỗi API): ${critAlerts.length} cảnh báo tắt ngay (${fmtVnd(totalLossSpend)}), ${warnAlerts.length} điều chỉnh, ${preservedErroredAlerts.length} giữ chờ đối soát.`,
+        memory: `Khung ${hourLabel} ngày ${vn.dateStr}: tổng chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, DT ${fmtVnd(totalRev)}, ROAS ${hourlyRun.totals.roas}x, POS cửa hàng ${posStoreSummary.confirmed_orders} đơn.`,
+        error: errorNetworks.map((n) => `${n.label}: ${n.error}`).join(" | ") || "NONE",
+        lesson_learned: "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
       });
     } catch {}
 
@@ -2924,15 +3260,26 @@ export function getAdsWatchdogOverview() {
     marketing_teams: {
       department_name: leads.department_name,
       director: leads.director ? `${leads.director.display_name} (${leads.director.employee_code})` : "Giám đốc Marketing",
+      director_id: leads.director?.id || "",
       ads_lead: leads.ads_lead ? `${leads.ads_lead.display_name} (${leads.ads_lead.employee_code})` : "Trưởng nhóm Quảng Cáo",
+      ads_lead_id: leads.ads_lead?.id || "",
       rnd_lead: leads.rnd_lead ? `${leads.rnd_lead.display_name} (${leads.rnd_lead.employee_code})` : "Trưởng nhóm RnD",
+      rnd_lead_id: leads.rnd_lead?.id || "",
+      content_lead: leads.content_lead ? `${leads.content_lead.display_name} (${leads.content_lead.employee_code})` : "Trưởng nhóm Content",
+      content_lead_id: leads.content_lead?.id || "",
+      media_lead: leads.media_lead ? `${leads.media_lead.display_name} (${leads.media_lead.employee_code})` : "Trưởng nhóm Media",
+      media_lead_id: leads.media_lead?.id || "",
+      planning_lead: leads.planning_lead ? `${leads.planning_lead.display_name} (${leads.planning_lead.employee_code})` : "Trưởng nhóm Kế Hoạch",
+      planning_lead_id: leads.planning_lead?.id || "",
       total_agents: leads.total_agents,
       teams: leads.teams_breakdown,
+      teams_leads: leads.teams_leads,
     },
     hourly: {
       enabled: hCfg.enabled,
       interval_minutes: hCfg.interval_minutes,
       last_run_at: hCfg.last_run_at,
+      last_success_by_network: store.last_success_by_network || {},
       next_run_countdown_label: !hCfg.enabled
         ? "Đang tắt"
         : remMins <= 0
@@ -2943,7 +3290,7 @@ export function getAdsWatchdogOverview() {
       thresholds: hCfg.thresholds,
       latest_run: latestHourly,
       recent_runs: hourlyRuns.slice(0, 12),
-      active_alerts: activeAlerts.slice(0, 40),
+      active_alerts: activeAlerts.slice(0, 60),
     },
     slots_config: DAILY_ADS_SLOTS,
     today_runs: todayRuns,
@@ -2956,11 +3303,14 @@ export function getAdsWatchdogOverview() {
 export function ensureAdsWatchdogSchedulerStarted(): void {
   const g = globalThis as any;
   if (g.__nextaiAdsWatchdogTimer) return;
-  // Initial check 3 seconds after server boot, then every 60 seconds
-  setTimeout(() => {
+  // Initial check 3 seconds after server boot, then every 60 seconds (unref so CLI/tests exit cleanly!)
+  const bootTimer = setTimeout(() => {
     runAdsWatchdogTick("BOOT_WATCHDOG").catch(() => {});
   }, 3000);
-  g.__nextaiAdsWatchdogTimer = setInterval(() => {
+  bootTimer.unref?.();
+  const intervalTimer = setInterval(() => {
     runAdsWatchdogTick("TIMER_60S").catch(() => {});
   }, 60 * 1000);
+  intervalTimer.unref?.();
+  g.__nextaiAdsWatchdogTimer = intervalTimer;
 }

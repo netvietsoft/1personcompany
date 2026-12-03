@@ -350,8 +350,16 @@ export function drainRuntimeOutbox(
         if (op.payload?.run_id) {
           try {
             const arts = store.listArtifactsForRun(String(op.payload.run_id));
-            const primary = arts.find((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch && (a.artifact_role || "primary_report") === "primary_report")
-              || arts.find((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch);
+            // V25-R2-MED-02: Prefer the NEWEST active, valid, non-superseded primary_report!
+            const newestFirst = [...arts].reverse();
+            const primary =
+              newestFirst.find(
+                (a) =>
+                  a.validation_result?.valid &&
+                  !(a.validation_result as any)?.superseded_by_epoch &&
+                  (a.artifact_role || "primary_report") === "primary_report"
+              ) ||
+              newestFirst.find((a) => a.validation_result?.valid && !(a.validation_result as any)?.superseded_by_epoch);
             if (primary) primaryArtifactPath = primary.output_relative_path;
           } catch {}
         }
@@ -564,6 +572,7 @@ function applyTaskProjection(
     if (payload.task_revision !== undefined) {
       task.last_projected_task_revision = Number(payload.task_revision);
     }
+    task.record_version = Number(task.record_version || 1) + 1;
     task.updated_at = nowVnStr();
     s.tasks[idx] = task;
     s.applied_operations = [...(Array.isArray(s.applied_operations) ? s.applied_operations.slice(-200) : []), operationId];

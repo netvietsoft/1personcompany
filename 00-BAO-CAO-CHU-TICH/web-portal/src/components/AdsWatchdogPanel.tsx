@@ -269,6 +269,7 @@ export default function AdsWatchdogPanel({
               ) : (
                 <div className="muted" style={{ fontSize: "0.73rem" }}>
                   {net.error || "Chưa nạp API token"}
+                  {net.last_success_at ? ` · Thành công cuối: ${net.last_success_at}` : ""}
                 </div>
               )}
             </div>
@@ -281,9 +282,20 @@ export default function AdsWatchdogPanel({
             <div className="row-head" style={{ alignItems: "center", marginBottom: 6 }}>
               <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
                 Phiên gần nhất ({latestHourly.executed_at}) · {latestHourly.agent_name} ({latestHourly.employee_code})
+                {latestHourly.data_coverage && (
+                  <span
+                    className={`pill ${latestHourly.data_coverage.error_networks > 0 ? "pill-danger" : "pill-ok"}`}
+                    style={{ marginLeft: 8, fontSize: "0.68rem" }}
+                  >
+                    Độ phủ: {latestHourly.data_coverage.connected_networks}/{latestHourly.data_coverage.total_networks} LIVE
+                    {latestHourly.data_coverage.error_networks > 0 ? ` · ${latestHourly.data_coverage.error_networks} lỗi API` : ""}
+                  </span>
+                )}
               </div>
               <div className="btn-row">
-                <span className="pill pill-danger">Tắt ngay: {latestHourly.alerts_summary?.critical_pause || 0}</span>
+                <span className="pill pill-danger">
+                  Tắt ngay: {latestHourly.alerts_summary?.critical_pause || 0} ({fmtVnd(latestHourly.alerts_summary?.total_loss_spend_vnd || 0)})
+                </span>
                 <span className="pill pill-warn">Điều chỉnh: {latestHourly.alerts_summary?.warn_adjust || 0}</span>
                 <span className="pill pill-blue">RnD: {latestHourly.alerts_summary?.rnd_optimize || 0}</span>
                 <span className="pill pill-ok">Scale: {latestHourly.alerts_summary?.scale_up || 0}</span>
@@ -300,6 +312,13 @@ export default function AdsWatchdogPanel({
                 )}
               </div>
             </div>
+            {latestHourly.pos_store_summary?.ok && (
+              <div className="muted" style={{ fontSize: "0.75rem", marginBottom: 6 }}>
+                POS toàn cửa hàng (tách riêng): <b>{latestHourly.pos_store_summary.confirmed_orders}</b> đơn (
+                <b>{fmtVnd(latestHourly.pos_store_summary.confirmed_revenue_vnd)}</b>) · Khớp Meta ad_id:{" "}
+                <b>{latestHourly.pos_store_summary.meta_attributed_orders}</b> đơn
+              </div>
+            )}
             {(latestHourly.adjustment_plan || []).length > 0 && (
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.8rem", lineHeight: 1.5 }}>
                 {latestHourly.adjustment_plan.map((item: string, idx: number) => (
@@ -334,6 +353,9 @@ export default function AdsWatchdogPanel({
                   <div className="row-head" style={{ alignItems: "center" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                       <span className={`pill ${st.cls}`} style={{ fontWeight: 700 }}>{a.action_label}</span>
+                      {a.stale_due_to_api_error && (
+                        <span className="pill pill-warn" style={{ fontSize: "0.68rem" }}>CHỜ ĐỐI SOÁT (API LỖI)</span>
+                      )}
                       <span className="pill">{a.network_label}</span>
                       <b>{a.adset_name ? `${a.campaign_name} › ${a.adset_name}` : a.campaign_name}</b>
                     </div>

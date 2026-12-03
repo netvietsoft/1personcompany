@@ -128,6 +128,7 @@ export async function POST(req: Request) {
           deadline: body.deadline,
           auto_assign_departments: deptList,
           auto_cascade_to_agents: body.auto_cascade_to_agents,
+          source_idempotency_key: idemKey ? `${idemScope}:${idemKey}` : undefined,
         });
         if (idemKey && ownsIdemSlot) {
           partialState = { created, dispatched_by_task: {} };
@@ -227,6 +228,7 @@ export async function POST(req: Request) {
           description: String(body.description || ""),
           priority: body.priority,
           deadline: body.deadline,
+          source_idempotency_key: idemKey ? `${idemScope}:${idemKey}` : undefined,
         });
         if (idemKey && ownsIdemSlot) {
           partialState = { created, tasks_created: null };

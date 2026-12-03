@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -67,8 +67,10 @@ import {
 } from "../src/lib/runtime/workspace-service";
 import { closeAllPools } from "../src/lib/db";
 import {
+  computeDeduplicatedLossSpendVnd,
   DEFAULT_HOURLY_THRESHOLDS,
   evaluateAdsLossAndAdjustmentAlerts,
+  resolveMarketingTeamLeads,
   runHourlyAdsWatchdogCycle,
 } from "../src/lib/ads-watchdog-service";
 import { HARD_FILENAME_REGEX } from "../src/lib/rules-service";
@@ -5558,6 +5560,1167 @@ describe("NextAI Runtime Coordinator v2 — AC & Codex Audit Hardening Suite", (
       }
       if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
       else process.env.NEXTAI_GROUP_ROOT = origRoot;
+    }
+  });
+
+  test("V25-01 (Watchdog P1 #1/#2/#3 + P2 #4 at /api/watchdog): No POS/Google revenue double-count, single-hierarchy loss spend, 1/4 & 4/4 503 outage preserves alerts & never claims safe, unique same-hour reports", async () => {
+    const env = makeFixtureEnv("v25-01-watchdog-api");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const { NextRequest } = require(path.join(portalRoot, "node_modules", "next", "server"));
+    const watchdogRoute = loadRouteInProcess("app/api/watchdog/route.ts");
+
+    // Controlled mock HTTP server standing in for Meta Graph, Google Ads, TikTok Ads, Zalo Ads, and Pancake POS
+    let mode: "NORMAL" | "OUTAGE_1_OF_4_META" | "OUTAGE_4_OF_4" = "NORMAL";
+    const mockServer = http.createServer((req, res) => {
+      const url = req.url || "/";
+      res.setHeader("Content-Type", "application/json");
+
+      // Pancake POS
+      if (url.startsWith("/pancake/")) {
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify({
+            total_pages: 1,
+            data: [
+              // Same 300k Google order also present in store POS with NO Meta ad_id!
+              {
+                id: "ORD-GOOGLE-001",
+                status: 3,
+                total_price: 300_000,
+                ad_id: "",
+                order_sources_name: "Google Ads",
+                items: [{ id: "sku-1", quantity: 1 }],
+              },
+            ],
+          })
+        );
+        return;
+      }
+
+      // Meta Graph API
+      if (url.startsWith("/meta/")) {
+        if (mode === "OUTAGE_1_OF_4_META" || mode === "OUTAGE_4_OF_4") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: { message: "Meta upstream 503 outage" } }));
+          return;
+        }
+        res.statusCode = 200;
+        if (url.includes("level=account")) {
+          res.end(JSON.stringify({ data: [{ spend: "500000", impressions: "12000", clicks: "240", actions: [], action_values: [] }] }));
+        } else if (url.includes("level=campaign")) {
+          res.end(
+            JSON.stringify({
+              data: [{ campaign_id: "cmp-m1", campaign_name: "Meta Camp Burning", spend: "500000", impressions: "12000", clicks: "240", actions: [], action_values: [] }],
+            })
+          );
+        } else if (url.includes("level=adset")) {
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  campaign_id: "cmp-m1",
+                  campaign_name: "Meta Camp Burning",
+                  adset_id: "ads-m1",
+                  adset_name: "Meta Adset Child Burning",
+                  spend: "500000",
+                  impressions: "12000",
+                  clicks: "240",
+                  actions: [],
+                  action_values: [],
+                },
+              ],
+            })
+          );
+        } else {
+          // level=ad
+          res.end(JSON.stringify({ data: [{ ad_id: "ad-meta-99", campaign_id: "cmp-m1", campaign_name: "Meta Camp Burning", adset_id: "ads-m1", spend: "500000" }] }));
+        }
+        return;
+      }
+
+      // Google Ads API
+      if (url.startsWith("/google/")) {
+        if (mode === "OUTAGE_4_OF_4") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "Google 503" }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify([
+            {
+              results: [
+                {
+                  campaign: { id: "g-c1", name: "Google Search Core" },
+                  adGroup: { id: "g-ag1", name: "Google AG Exact" },
+                  metrics: { costMicros: String(100_000 * 1_000_000), impressions: "2000", clicks: "80", conversions: "1", conversionsValue: "300000" },
+                },
+              ],
+            },
+          ])
+        );
+        return;
+      }
+
+      // TikTok Ads API
+      if (url.startsWith("/tiktok/")) {
+        if (mode === "OUTAGE_4_OF_4") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "TikTok 503" }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ code: 0, data: { list: [] } }));
+        return;
+      }
+
+      // Zalo Ads API
+      if (url.startsWith("/zalo/")) {
+        if (mode === "OUTAGE_4_OF_4") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "Zalo 503" }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ error: 0, data: { campaigns: [] } }));
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end("{}");
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()));
+    const port = (mockServer.address() as any).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    const envPatch: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `${base}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-meta-test",
+      META_AD_ACCOUNT_ID: "act_1001",
+      GOOGLE_ADS_API_URL: `${base}/google`,
+      GOOGLE_ADS_DEVELOPER_TOKEN: "dev-g",
+      GOOGLE_ADS_ACCESS_TOKEN: "tok-g",
+      GOOGLE_ADS_CUSTOMER_ID: "1234567890",
+      TIKTOK_ADS_API_URL: `${base}/tiktok`,
+      TIKTOK_ADS_ACCESS_TOKEN: "tok-tt",
+      TIKTOK_ADVERTISER_ID: "adv-tt-1",
+      ZALO_ADS_API_URL: `${base}/zalo`,
+      ZALO_ADS_ACCESS_TOKEN: "tok-zl",
+      ZALO_ADS_ACCOUNT_ID: "acc-zl-1",
+      PANCAKE_API_URL: `${base}/pancake`,
+      PANCAKE_SHOP_ID: "shop-1",
+      PANCAKE_API_TOKEN: "tok-pk",
+    };
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(envPatch)) {
+      savedEnv[k] = process.env[k];
+      process.env[k] = v;
+    }
+
+    try {
+      // 1. NORMAL run -> exact BGS revenue/order dedup (1 order, 300k, ROAS 0.5) & single-level loss spend (500k, NOT 1M!)
+      const res1 = await watchdogRoute.POST(
+        new NextRequest("http://127.0.0.1/api/watchdog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "RUN_HOURLY_NOW", force_write_report: true }),
+        })
+      );
+      assert.equal(res1.status, 200);
+      const j1 = await res1.json();
+      assert.equal(j1.ok, true);
+      const r1 = j1.hourly_run;
+
+      assert.equal(r1.totals.spend_vnd, 600_000, "Total spend MUST be 500k Meta + 100k Google = 600k");
+      assert.equal(r1.totals.orders, 1, "BGS P1 #1: Google order in POS MUST NOT be double-counted to Meta (expected 1, not 2)");
+      assert.equal(r1.totals.revenue_vnd, 300_000, "BGS P1 #1: Revenue MUST be 300k (not 600k)");
+      assert.equal(r1.totals.roas, 0.5, "BGS P1 #1: ROAS MUST be 0.5x (not 1.0x)");
+      assert.equal(r1.pos_store_summary.confirmed_orders, 1, "Store POS summary displayed separately");
+      assert.equal(r1.pos_store_summary.meta_attributed_orders, 0, "Unattributed POS order MUST NOT attribute to Meta");
+      assert.equal(r1.alerts_summary.critical_pause, 2, "Keep both CAMPAIGN and ADSET alerts visible");
+      assert.equal(r1.alerts_summary.total_loss_spend_vnd, 500_000, "BGS P1 #2: Deduplicated loss spend MUST equal 500k (not 1,000k!)");
+      assert.equal(r1.data_coverage.status, "COMPLETE");
+      assert.equal(r1.data_coverage.connected_networks, 4);
+      assert.ok(r1.data_coverage.last_success_by_network.meta, "Meta last_success_at MUST be recorded");
+
+      // 2a. 1/4 outage (Meta returns 503 while Google/TikTok/Zalo stay 200) -> MUST preserve 2 OPEN Meta alerts & NEVER claim safe!
+      mode = "OUTAGE_1_OF_4_META";
+      const res2a = await watchdogRoute.POST(
+        new NextRequest("http://127.0.0.1/api/watchdog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "RUN_HOURLY_NOW", force_write_report: true }),
+        })
+      );
+      assert.equal(res2a.status, 200);
+      const j2a = await res2a.json();
+      const r2a = j2a.hourly_run;
+      assert.equal(r2a.data_coverage.status, "PARTIAL_DEGRADED");
+      assert.equal(r2a.data_coverage.connected_networks, 3);
+      assert.equal(r2a.data_coverage.error_networks, 1);
+      assert.equal(r2a.data_coverage.safe_to_evaluate_all, false);
+      const metaNet2a = r2a.networks.find((n: any) => n.network === "meta");
+      assert.equal(metaNet2a.status, "API_ERROR");
+      assert.equal(metaNet2a.last_success_at, r1.data_coverage.last_success_by_network.meta, "Must show previous last_success_at");
+      assert.equal(j2a.data.hourly.active_alerts.length, 2, "1/4 outage MUST preserve Meta's 2 open alerts for reconciliation");
+      assert.ok(j2a.data.hourly.active_alerts.every((a: any) => a.stale_due_to_api_error === true && a.pending_reconciliation === true));
+      assert.ok(!r2a.adjustment_plan.join(" ").includes("trong ngưỡng an toàn"), "1/4 outage MUST NEVER report 'trong ngưỡng an toàn'");
+
+      // 2b. 4/4 outage (ALL 4 APIs return 503) -> MUST preserve 2 OPEN alerts, show coverage 0/4 & NEVER claim safe!
+      mode = "OUTAGE_4_OF_4";
+      const res2b = await watchdogRoute.POST(
+        new NextRequest("http://127.0.0.1/api/watchdog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "RUN_HOURLY_NOW", force_write_report: true }),
+        })
+      );
+      assert.equal(res2b.status, 200);
+      const j2b = await res2b.json();
+      const r2b = j2b.hourly_run;
+      assert.equal(r2b.data_coverage.status, "NO_DATA_OUTAGE");
+      assert.equal(r2b.data_coverage.connected_networks, 0);
+      assert.equal(r2b.data_coverage.error_networks, 4);
+      assert.equal(r2b.data_coverage.safe_to_evaluate_all, false);
+      assert.equal(j2b.data.hourly.active_alerts.length, 2, "BGS P1 #3: 4/4 API_ERROR MUST NOT wipe open alerts to 0!");
+      assert.equal(r2b.alerts_summary.carried_over_pending_reconciliation, 2);
+      assert.ok(!r2b.adjustment_plan.join(" ").includes("trong ngưỡng an toàn"), "BGS P1 #3: 4/4 outage MUST NEVER say 'trong ngưỡng an toàn'!");
+      assert.ok(r2b.adjustment_plan.join(" ").includes("MẤT DỮ LIỆU API"), "Must explicitly report API outage!");
+
+      // 3. BGS P2 #4: Multiple runs within the SAME hour MUST produce distinct report files and keep both readable!
+      assert.notEqual(r1.report_relative_path, r2a.report_relative_path, "Same-hour runs MUST have unique report paths");
+      assert.notEqual(r2a.report_relative_path, r2b.report_relative_path);
+      const md1 = fs.readFileSync(path.join(env.root, r1.report_relative_path), "utf-8");
+      const md2b = fs.readFileSync(path.join(env.root, r2b.report_relative_path), "utf-8");
+      assert.ok(md1.includes(r1.run_id) && !md1.includes(r2b.run_id), "First same-hour report MUST NOT be overwritten!");
+      assert.ok(md2b.includes(r2b.run_id) && !md2b.includes(r1.run_id), "Later same-hour report has its own distinct content!");
+      assert.match(r1.report_filename, HARD_FILENAME_REGEX);
+      assert.match(r2b.report_filename, HARD_FILENAME_REGEX);
+
+      // Pure unit check on computeDeduplicatedLossSpendVnd (campaign + adset vs adset-only)
+      assert.equal(computeDeduplicatedLossSpendVnd(r1.alerts), 500_000);
+    } finally {
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test("V25-02 (Runtime P1 #5 — Verifier): Runs ALL product tests alongside runtime-unit.test.mjs, blocks acceptance on failing invoice.test.mjs, strips secrets from child env, and re-verifies on tree change", async () => {
+    const env = makeFixtureEnv("v25-02-verifier-all-tests");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+
+    // Create a realistic product workspace with BOTH passing runtime-unit.test.mjs AND failing invoice.test.mjs
+    const productDir = path.join(env.root, "product-app");
+    fs.mkdirSync(path.join(productDir, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(productDir, "index.mjs"),
+      "export function calcTotal(a, b) { return a + b; }\n",
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(productDir, "tests", "runtime-unit.test.mjs"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\ntest("runtime smoke", () => { assert.equal(1 + 1, 2); });\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(productDir, "tests", "invoice.test.mjs"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { calcTotal } from "../index.mjs";\ntest("invoice check & no secret leak", () => {\n  assert.equal(process.env.NEXTAI_RUNTIME_ATTESTATION_KEY, undefined, "Secret key MUST NOT leak into child test env!");\n  assert.equal(calcTotal(100, 50), 999, "Intentional invoice business bug");\n});\n`,
+      "utf-8"
+    );
+
+    // Ensure attestation key exists & pass a secret env var to verify child sanitization!
+    const secretVal = crypto.randomBytes(32).toString("hex");
+    const origKeyEnv = process.env.NEXTAI_RUNTIME_ATTESTATION_KEY;
+    process.env.NEXTAI_RUNTIME_ATTESTATION_KEY = secretVal;
+
+    try {
+      // Register TASK-INVOICE-BUG in department YEU-CAU/agent_tasks.json (business task ownership)
+      const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      deptStore.tasks.unshift({
+        task_id: "TASK-INVOICE-BUG",
+        department_id: DEPT_A_ID,
+        agent_id: EMP_A_ID,
+        employee_code: "NV-AI-001",
+        agent_display_name: "Bích Trâm",
+        title: "Fix invoice calculation code",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+      fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+      const ws = env.store.createWorkspace({
+        repo_id: "product-app",
+        kind: "ARTIFACT_DIR",
+        department_id: DEPT_A_ID,
+        task_id: "TASK-INVOICE-BUG",
+        canonical_path: productDir,
+      });
+
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-INVOICE-BUG",
+        task_revision: 1,
+        runtime: "native",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        workspace_id: ws.id,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+        prompt: "Fix invoice calculation",
+        idempotency_key: "v25-02-invoice-bug",
+      });
+      env.store.transitionRun(sub.run.id, { run_state: "STARTING" });
+      env.store.transitionRun(sub.run.id, { run_state: "RUNNING" });
+      env.store.transitionRun(sub.run.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+
+      // 1. Run verifier -> MUST execute invoice.test.mjs too and FAIL unit_tests_pass (exit 1)!
+      const v1Out = JSON.parse(
+        execFileSync(process.execPath, [verifierScript, "--root", env.root, "--run-id", sub.run.id], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+          env: { ...process.env, NEXTAI_RUNTIME_ATTESTATION_KEY: secretVal },
+        })
+      );
+      assert.equal(v1Out.ok, true);
+      const vlogArt1 = (v1Out.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+      const vlogTxt1 = vlogArt1 ? fs.readFileSync(path.join(env.root, vlogArt1.output_relative_path), "utf-8") : "(no vlog)";
+      assert.equal(v1Out.all_machine_checks_passed, false, `BGS P1 #5: Failing invoice.test.mjs MUST fail machine checks!\nVLOG:\n${vlogTxt1}`);
+      const unitRec1 = v1Out.receipts.find((r: any) => r.check_name === "unit_tests_pass");
+      assert.ok(unitRec1, "unit_tests_pass receipt must exist");
+      assert.equal(unitRec1.passed, false, "unit_tests_pass MUST be false when invoice.test.mjs fails!");
+      assert.notEqual(unitRec1.exit_code, 0);
+
+      // Verify acceptance is BLOCKED (fail-closed) while unit_tests_pass failed!
+      assert.throws(() => submitAcceptanceDecision(env.store, env.principal, sub.run.id, { decision: "PASSED" }));
+
+      // 2. Fix invoice.test.mjs -> re-run verifier WITHOUT --force -> tree_digest change MUST trigger re-verification & PASS!
+      fs.writeFileSync(
+        path.join(productDir, "tests", "invoice.test.mjs"),
+        `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { calcTotal } from "../index.mjs";\ntest("invoice check & no secret leak", () => {\n  assert.equal(process.env.NEXTAI_RUNTIME_ATTESTATION_KEY, undefined, "Secret key MUST NOT leak into child test env!");\n  assert.equal(calcTotal(100, 50), 150);\n});\n`,
+        "utf-8"
+      );
+
+      const v2Out = JSON.parse(
+        execFileSync(process.execPath, [verifierScript, "--root", env.root, "--run-id", sub.run.id], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+          env: { ...process.env, NEXTAI_RUNTIME_ATTESTATION_KEY: secretVal },
+        })
+      );
+      assert.equal(v2Out.ok, true);
+      assert.notEqual(v2Out.already_verified, true, "Code tree change MUST trigger fresh verification automatically!");
+      assert.equal(v2Out.all_machine_checks_passed, true, "All product + runtime unit tests MUST pass after fix!");
+      assert.notEqual(v2Out.tree_digest, v1Out.tree_digest);
+
+      const acc = submitAcceptanceDecision(env.store, env.principal, sub.run.id, { decision: "PASSED" });
+      assert.equal(acc.receipt.decision, "PASSED");
+    } finally {
+      if (origKeyEnv === undefined) delete process.env.NEXTAI_RUNTIME_ATTESTATION_KEY;
+      else process.env.NEXTAI_RUNTIME_ATTESTATION_KEY = origKeyEnv;
+    }
+  });
+
+  test("V25-03 (Runtime P1 #6 — Full Deliverable Delivery): 1,239-char Unicode multi-line backend output survives Coordinator -> Verifier -> primary_report -> Backup/Restore WITHOUT 400-char truncation", async () => {
+    const env = makeFixtureEnv("v25-03-full-output");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const bakDir = path.join(os.tmpdir(), `nextai-v25-03-bak-${Date.now()}`);
+    const resRoot = path.join(os.tmpdir(), `nextai-v25-03-res-${Date.now()}`);
+
+    // Construct an exact 1,239-char Vietnamese multi-line worker report with an unambiguous tail marker!
+    const tailMarker = "<<<TAIL-MARKER-1239-OK>>>";
+    const headerLines = [
+      "### Phân tích kỹ thuật chi tiết hệ thống NextAI",
+      "1. Đã kiểm tra toàn bộ pipeline đồng bộ dữ liệu và đối soát hóa đơn.",
+      "2. Từng mục hạng đều có dẫn chứng cụ thể cho Chủ tịch duyệt.",
+      "",
+    ].join("\n");
+    const padChunk = "Dòng kiểm chứng nội dung đầy đủ không bị cắt ngang giữa câu tại 400 ký tự.\n";
+    let fullOutput = headerLines;
+    while (fullOutput.length + tailMarker.length < 1239) {
+      fullOutput += padChunk;
+    }
+    fullOutput = fullOutput.slice(0, 1239 - tailMarker.length) + tailMarker;
+    assert.equal(fullOutput.length, 1239);
+
+    // Fake daemon that completes immediately with the full 1,239-char result_text
+    const fakeDaemon = startFakeDaemonServer();
+    const daemonInfo = await fakeDaemon.start();
+    const workerPort = await allocateFreePort();
+    const worker: ChildProcess = spawn(process.execPath, [path.join(portalRoot, "scripts", "runtime-coordinator.mjs")], {
+      cwd: portalRoot,
+      env: {
+        ...process.env,
+        NEXTAI_COORDINATOR_PORT: String(workerPort),
+        NEXTAI_GROUP_ROOT: env.root,
+        NEXTAI_DAEMON_URL: daemonInfo.url,
+        NEXTAI_COORDINATOR_LOOP_MS: "60000",
+      },
+      stdio: "ignore",
+    });
+
+    try {
+      const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      deptStore.tasks.unshift({
+        task_id: "TASK-FULL-1239",
+        department_id: DEPT_A_ID,
+        agent_id: EMP_A_ID,
+        employee_code: "NV-AI-001",
+        agent_display_name: "Bích Trâm",
+        title: "Xuất báo cáo đầy đủ 1239 ký tự",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["manual_review"],
+        required_artifact_roles: ["primary_report"],
+      });
+      fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+      const ready = await waitForHttp(`http://127.0.0.1:${workerPort}/ready?require_backends=1`);
+      assert.equal(ready.status, 200);
+
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-FULL-1239",
+        task_revision: 1,
+        runtime: "native",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        required_checks: ["manual_review"],
+        required_artifact_roles: ["primary_report"],
+        prompt: "Xuất báo cáo đủ 1239 ký tự",
+        idempotency_key: "v25-03-full-1239",
+      });
+
+      await fetch(`http://127.0.0.1:${workerPort}/dispatch-once`, { method: "POST" });
+      const running = env.store.getRun(sub.run.id)!;
+      assert.equal(running.run_state, "RUNNING");
+      const extJob = fakeDaemon.jobs.get(running.external_turn_id!)!;
+      assert.ok(extJob);
+      extJob.status = "COMPLETED";
+      extJob.result_text = fullOutput;
+
+      // Trigger coordinator reconcile -> persists full output file + spawns background verifier
+      await fetch(`http://127.0.0.1:${workerPort}/tick`, { method: "POST" });
+
+      // Wait up to 15s for background verifier to write & register primary_report
+      let artifacts: any[] = [];
+      for (let i = 0; i < 60; i++) {
+        artifacts = env.store.listArtifactsForRun(sub.run.id).filter((a) => a.artifact_role === "primary_report");
+        if (artifacts.length > 0) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert.equal(artifacts.length, 1, "Verifier must produce primary_report automatically");
+
+      const reportAbs = path.join(env.root, artifacts[0].output_relative_path);
+      const reportMd = fs.readFileSync(reportAbs, "utf-8");
+      assert.ok(reportMd.includes(fullOutput), "BGS P1 #6: primary_report MUST contain the ENTIRE 1,239-char untruncated backend output!");
+      assert.ok(reportMd.includes(tailMarker), "Tail marker at char 1,239 MUST survive intact!");
+
+      // Stop coordinator before full backup + restore verification
+      worker.kill();
+      await new Promise((r) => setTimeout(r, 300));
+
+      const bakOut = JSON.parse(
+        execFileSync(process.execPath, [path.join(portalRoot, "scripts", "runtime-backup-restore.mjs"), "backup", bakDir, "--scope", "full", "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(bakOut.ok, true);
+      assert.equal(bakOut.complete, true);
+
+      const resOut = JSON.parse(
+        execFileSync(process.execPath, [path.join(portalRoot, "scripts", "runtime-backup-restore.mjs"), "restore", bakDir, "--root", resRoot], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(resOut.ok, true);
+      assert.equal(resOut.complete, true);
+      const restoredMd = fs.readFileSync(path.join(resRoot, artifacts[0].output_relative_path), "utf-8");
+      assert.ok(restoredMd.includes(tailMarker), "Full 1,239-char content MUST survive DR backup/restore!");
+    } finally {
+      try { worker.kill(); } catch {}
+      await fakeDaemon.stop();
+      fs.rmSync(bakDir, { recursive: true, force: true });
+      fs.rmSync(resRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("V25-04 (Runtime P1 #7 — Full Backup/Restore Completeness): Fails CLOSED when 1 of 2 DB-tracked artifacts is missing on disk OR missing from bundle", async () => {
+    const env = makeFixtureEnv("v25-04-backup-completeness");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const backupScript = path.join(portalRoot, "scripts", "runtime-backup-restore.mjs");
+    const validBak = path.join(os.tmpdir(), `nextai-v25-04-valid-${Date.now()}`);
+    const incompleteBak = path.join(os.tmpdir(), `nextai-v25-04-incomp-${Date.now()}`);
+    const restoreClean = path.join(os.tmpdir(), `nextai-v25-04-resclean-${Date.now()}`);
+
+    try {
+      const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      deptStore.tasks.unshift({
+        task_id: "TASK-DR-2ART",
+        department_id: DEPT_A_ID,
+        agent_id: EMP_A_ID,
+        employee_code: "NV-AI-001",
+        agent_display_name: "Bích Trâm",
+        title: "Produce 2 required artifacts for DR check",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["manual_review"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+      fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-DR-2ART",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        required_checks: ["manual_review"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+        prompt: "Produce 2 required artifacts",
+        idempotency_key: "v25-04-dr-2art",
+      });
+      const r = await env.coordinator.dispatchRun(sub.run.id, sub.command.id, sub.fencing_token);
+      env.store.transitionRun(r.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+
+      const art1 = exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: "BaoCaoDrTest1_BichTram_PHONG-SPCN_03_12_2026.md",
+        artifact_role: "primary_report",
+        content: "# Bao cao 1\nDay du noi dung.\n",
+      });
+      const art2 = exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: "VerificationLogDrTest1_VerifierBot_PHONG-SPCN_03_12_2026.md",
+        artifact_role: "verification_log",
+        content: "# Verification Log\nPASS\n",
+      });
+
+      // 1. Both files present -> backup --scope full succeeds (2/2 verified)
+      const okBak = JSON.parse(
+        execFileSync(process.execPath, [backupScript, "backup", validBak, "--scope", "full", "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(okBak.ok, true);
+      assert.equal(okBak.complete, true);
+      assert.equal(okBak.required_artifacts_count, 2);
+      assert.equal(okBak.verified_artifacts_count, 2);
+
+      // 2. Delete 1 of 2 artifact files on live disk -> backup --scope full MUST FAIL CLOSED (exit != 0) & name the missing file!
+      fs.unlinkSync(path.join(env.root, art2.artifact.output_relative_path));
+      const failBak = spawnSync(
+        process.execPath,
+        [backupScript, "backup", incompleteBak, "--scope", "full", "--root", env.root],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(failBak.status, 0, "BGS P1 #7: backup --scope full MUST fail closed when 1 of 2 required artifacts is missing!");
+      const failJson = JSON.parse(failBak.stderr || failBak.stdout || "{}");
+      assert.equal(failJson.ok, false);
+      assert.equal(failJson.complete, false);
+      assert.equal(failJson.required_artifacts_count, 2);
+      assert.equal(failJson.verified_artifacts_count, 1);
+      assert.ok(
+        Array.isArray(failJson.missing_artifacts) &&
+          failJson.missing_artifacts.some((m: any) => m.output_relative_path === art2.artifact.output_relative_path),
+        "Must explicitly report the missing artifact path!"
+      );
+      assert.equal(fs.existsSync(incompleteBak), false, "Failed backup must clean up incomplete outDir!");
+
+      // 3. Tamper valid backup bundle by removing 1 artifact from BOTH disk AND manifest.business_files -> restore MUST FAIL CLOSED BEFORE touching clean target!
+      fs.unlinkSync(path.join(validBak, "business", art2.artifact.output_relative_path));
+      const mPath = path.join(validBak, "manifest.json");
+      const mDoc = JSON.parse(fs.readFileSync(mPath, "utf-8"));
+      delete mDoc.business_files[art2.artifact.output_relative_path];
+      fs.writeFileSync(mPath, JSON.stringify(mDoc, null, 2), "utf-8");
+
+      const failRes = spawnSync(
+        process.execPath,
+        [backupScript, "restore", validBak, "--root", restoreClean],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(failRes.status, 0, "BGS P1 #7: restore MUST fail closed when SQLite references a missing artifact in bundle!");
+      assert.ok(
+        `${failRes.stderr}\n${failRes.stdout}`.includes(art2.artifact.output_relative_path),
+        "Restore error MUST name the exact missing artifact!"
+      );
+      assert.equal(fs.existsSync(path.join(restoreClean, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite")), false, "Failed restore MUST NOT install partial DB!");
+      assert.ok(art1.artifact.output_relative_path);
+    } finally {
+      fs.rmSync(validBak, { recursive: true, force: true });
+      fs.rmSync(incompleteBak, { recursive: true, force: true });
+      fs.rmSync(restoreClean, { recursive: true, force: true });
+    }
+  });
+
+  test("V25-05 (Org P2 #8 + Media Lead & HR P2 #9 + v2.4 Hardening): Dept save preserves AGENTS.md governance & canonical rule link, Media lead is order-independent (MKT-AG-021), HR inherits requested_team, idempotency crash-window & record_version", async () => {
+    const env = makeFixtureEnv("v25-05-org-hr-hardening");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const { NextRequest } = require(path.join(portalRoot, "node_modules", "next", "server"));
+    const orgRoute = loadRouteInProcess("app/api/org/departments/route.ts");
+    const hrReqRoute = loadRouteInProcess("app/api/hr/requisitions/route.ts");
+    const hrProcessRoute = loadRouteInProcess("app/api/hr/requisitions/[reqId]/process/route.ts");
+
+    // Seed a 5-team Marketing department with canonical 04_PHONG_MARKETING_RULES.md & custom AGENTS.md governance sections
+    const mktRel = "TỔNG GIÁM ĐỐC (CEO)/PHÒNG MARKETING";
+    const mktAbs = path.join(env.root, mktRel);
+    fs.mkdirSync(path.join(mktAbs, "YEU-CAU"), { recursive: true });
+    fs.mkdirSync(path.join(mktAbs, "BAO-CAO"), { recursive: true });
+    fs.mkdirSync(path.join(env.root, "Rule_for_Agents", "departments"), { recursive: true });
+    fs.mkdirSync(path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM"), { recursive: true });
+    fs.mkdirSync(path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "BAO-CAO"), { recursive: true });
+    fs.mkdirSync(path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "YEU-CAU"), { recursive: true });
+
+    const canonicalRuleRel = "Rule_for_Agents/departments/04_PHONG_MARKETING_RULES.md";
+    const canonicalRuleAbs = path.join(env.root, canonicalRuleRel);
+    fs.writeFileSync(canonicalRuleAbs, "# LUẬT CỨNG CHUẨN PHÒNG MARKETING (04)\n- Bảo toàn nguyên văn.\n", "utf-8");
+
+    const mktAgents = [
+      { id: "MKT-AG-001", employee_code: "NV-AI-013", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Thanh Tùng", name: "CMO_Simon", job_title: "Giám đốc Marketing (CMO AI · Orchestrator)", role: "Giám đốc Marketing (CMO AI · Orchestrator)", level: "Director", team: "Ban Chỉ Huy Marketing", team_id: "mkt-team-director", ai_provider: "openai", ai_model: "gpt-5", status: "ACTIVE", work_status: "WORKING" },
+      // Notice MKT-AG-003 comes BEFORE MKT-AG-021!
+      { id: "MKT-AG-003", employee_code: "NV-AI-015", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Trọng Nghĩa", name: "VideoLead", job_title: "Trưởng nhóm Sản xuất & Bản địa hóa Video", role: "Trưởng nhóm Sản xuất & Bản địa hóa Video", level: "Manager / Lead", team: "Nhóm Làm Media", team_id: "mkt-team-media", ai_provider: "qwen", ai_model: "qwen3-coder-plus", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-009", employee_code: "NV-AI-021", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Hữu Phước", name: "PlanLead", job_title: "Trưởng nhóm Kế Hoạch (Chiến Dịch Online · Offline · Sự Kiện)", role: "Trưởng nhóm Kế Hoạch", level: "Manager / Lead", team: "Nhóm Làm Kế Hoạch", team_id: "mkt-team-planning", ai_provider: "openai", ai_model: "gpt-4.1", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-015", employee_code: "NV-AI-027", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Trung Hiếu", name: "AdsLead", job_title: "Trưởng nhóm Quảng Cáo & Watchdog Realtime 1h", role: "Trưởng nhóm Quảng Cáo", level: "Manager / Lead", team: "Nhóm Quảng Cáo", team_id: "mkt-team-ads", ai_provider: "qwen", ai_model: "qwen3-coder-plus", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-021", employee_code: "NV-AI-033", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Thành Đạt", name: "MediaLead", job_title: "Trưởng nhóm Media (Video · Ảnh · Banner)", role: "Trưởng nhóm Media", level: "Manager / Lead", team: "Nhóm Làm Media", team_id: "mkt-team-media", ai_provider: "muse", ai_model: "muse-pro", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-024", employee_code: "NV-AI-036", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Ngọc Ánh", name: "ContentLead", job_title: "Trưởng nhóm Content & Viết Lời Quảng Cáo", role: "Trưởng nhóm Content", level: "Manager / Lead", team: "Nhóm Làm Content", team_id: "mkt-team-content", ai_provider: "muse", ai_model: "muse-fast", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-025", employee_code: "NV-AI-037", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Công Minh", name: "RnDLead", job_title: "Trưởng nhóm Nghiên Cứu & Tối Ưu Chiến Dịch (RnD)", role: "Trưởng nhóm RnD", level: "Manager / Lead", team: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)", team_id: "mkt-team-rnd", ai_provider: "xai", ai_model: "grok-3-mini", status: "ACTIVE", work_status: "WORKING" },
+      { id: "MKT-AG-035", employee_code: "NV-AI-081", department_id: "orch-marketing", department_name: "PHÒNG MARKETING", department_code: "MKT", display_name: "Khánh Vy", name: "TikTokAds", job_title: "Chuyên viên Quảng cáo TikTok Ads", role: "Chuyên viên Quảng cáo TikTok Ads", level: "Specialist", team: "Nhóm Quảng Cáo", team_id: "mkt-team-ads", ai_provider: "google", ai_model: "gemini-2.5-flash", status: "ACTIVE", work_status: "WORKING" },
+    ];
+
+    const mktTeamsStructure = [
+      { id: "mkt-team-director", name: "Ban Chỉ Huy Marketing", lead_agent_id: "MKT-AG-001", role_summary: "Điều phối 5 nhóm.", sla: "3 khung giờ + 1h" },
+      { id: "mkt-team-ads", name: "Nhóm Quảng Cáo", lead_agent_id: "MKT-AG-015", role_summary: "Vận hành 4 Ads Network + Watchdog 1h.", sla: "Watchdog 60 phút" },
+      { id: "mkt-team-rnd", name: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)", lead_agent_id: "MKT-AG-025", role_summary: "Mổ xẻ Adset/Target.", sla: "60 phút" },
+      { id: "mkt-team-content", name: "Nhóm Làm Content", lead_agent_id: "MKT-AG-024", role_summary: "Viết bài & lời quảng cáo.", sla: "Theo lịch" },
+      { id: "mkt-team-media", name: "Nhóm Làm Media", lead_agent_id: "MKT-AG-021", role_summary: "Video, ảnh, banner.", sla: "Làm mới creative" },
+      { id: "mkt-team-planning", name: "Nhóm Làm Kế Hoạch", lead_agent_id: "MKT-AG-009", role_summary: "Chiến dịch online/offline/sự kiện.", sla: "Masterplan" },
+    ];
+
+    const mktManifestPath = path.join(mktAbs, "department.manifest.json");
+    fs.writeFileSync(
+      mktManifestPath,
+      JSON.stringify(
+        {
+          id: "orch-marketing",
+          code: "MKT",
+          name: "PHÒNG MARKETING",
+          rule_file: canonicalRuleRel,
+          mission: "Vận hành Phòng Marketing 5 nhóm chuyên môn.",
+          teams_structure: mktTeamsStructure,
+          agents: mktAgents,
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const initialAgentsMd = [
+      "# AGENTS.md — PHÒNG MARKETING (`PHONG-MKT`)",
+      "",
+      `- **Tổng biên chế:** 8 AI Agents (1 Giám đốc Marketing + 5 Nhóm chuyên môn)`,
+      `- **Luật cứng bắt buộc đọc trước:** \`${canonicalRuleRel}\`, \`Rule_for_Agents/01_CORPORATE_HARD_RULES.md\`.`,
+      "",
+      "## 1. Ban Chỉ Huy — Giám đốc Marketing (CMO)",
+      "- **Thanh Tùng** (`NV-AI-013` · `MKT-AG-001`) — *Giám đốc Marketing (CMO AI · Orchestrator)*",
+      "- **Model AI:** `openai/gpt-5`",
+      "",
+      "## 2. Cơ cấu 5 Nhóm chuyên môn trực thuộc Phòng Marketing",
+      "",
+      "### 2.1. Nhóm Quảng Cáo (2 nhân sự)",
+      "- **Sứ mệnh:** Vận hành 4 Ads Network + Watchdog 1h.",
+      "- **SLA / Nhịp chạy:** Watchdog tự thức tỉnh mỗi 60 phút",
+      "- **Trung Hiếu** (`NV-AI-027` · `MKT-AG-015`) — *Trưởng nhóm Quảng Cáo & Watchdog Realtime 1h* [`qwen/qwen3-coder-plus`]: Giám sát 1h.",
+      "- **Khánh Vy** (`NV-AI-081` · `MKT-AG-035`) — *Chuyên viên Quảng cáo TikTok Ads* [`google/gemini-2.5-flash`]: Theo dõi TikTok.",
+      "",
+      "### 2.2. Nhóm Nghiên Cứu & Tìm Kiếm (RnD) (1 nhân sự)",
+      "- **Công Minh** (`NV-AI-037` · `MKT-AG-025`) — *Trưởng nhóm Nghiên Cứu & Tối Ưu Chiến Dịch (RnD)* [`xai/grok-3-mini`]: RnD.",
+      "",
+      "### 2.3. Nhóm Làm Content (1 nhân sự)",
+      "- **Ngọc Ánh** (`NV-AI-036` · `MKT-AG-024`) — *Trưởng nhóm Content & Viết Lời Quảng Cáo* [`muse/muse-fast`]: Content.",
+      "",
+      "### 2.4. Nhóm Làm Media (2 nhân sự)",
+      "- **Trọng Nghĩa** (`NV-AI-015` · `MKT-AG-003`) — *Trưởng nhóm Sản xuất & Bản địa hóa Video* [`qwen/qwen3-coder-plus`]: Video.",
+      "- **Thành Đạt** (`NV-AI-033` · `MKT-AG-021`) — *Trưởng nhóm Media (Video · Ảnh · Banner)* [`muse/muse-pro`]: Media.",
+      "",
+      "### 2.5. Nhóm Làm Kế Hoạch (1 nhân sự)",
+      "- **Hữu Phước** (`NV-AI-021` · `MKT-AG-009`) — *Trưởng nhóm Kế Hoạch (Chiến Dịch Online · Offline · Sự Kiện)* [`openai/gpt-4.1`]: Kế hoạch.",
+      "",
+      "## 3. Cơ chế Watchdog Ads Realtime (Tự thức tỉnh mỗi 1 tiếng)",
+      "- **Nhóm Quảng Cáo** vận hành Watchdog 60 phút/lần kéo realtime 4 Ads Network.",
+      "- **Tuân thủ phê duyệt:** không tự tắt chiến dịch hoặc tăng ngân sách vượt hạn mức khi chưa có phê duyệt.",
+      "",
+    ].join("\n");
+    const mktAgentsMdPath = path.join(mktAbs, "AGENTS.md");
+    fs.writeFileSync(mktAgentsMdPath, initialAgentsMd, "utf-8");
+
+    // Update orch-marketing in company.config.json & HR roster
+    const cfgPath = path.join(env.root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    cfg.departments_registry = cfg.departments_registry.filter((d: any) => d.id !== "orch-marketing");
+    cfg.departments_registry.push({ id: "orch-marketing", code: "MKT", name: "PHÒNG MARKETING", path: mktRel, tier: "DEPARTMENT", reports_to: "Tổng Giám Đốc (CEO)" });
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf-8");
+
+    const hrRosterPath = path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM", "HR_AGENT_ROSTER_MASTER.json");
+    const existingDeptAAgents = (JSON.parse(fs.readFileSync(path.join(env.root, DEPT_A_REL, "department.manifest.json"), "utf-8")).agents || []).map((a: any) => ({
+      ...a,
+      department_id: DEPT_A_ID,
+    }));
+    const combinedRosterAgents = [...existingDeptAAgents, ...mktAgents];
+    fs.writeFileSync(hrRosterPath, JSON.stringify({ total_agents: combinedRosterAgents.length, agents: combinedRosterAgents }, null, 2), "utf-8");
+
+    const origRoot = process.env.NEXTAI_GROUP_ROOT;
+    const origMysqlPort = process.env.MYSQL_PORT;
+    await closeAllPools();
+    process.env.NEXTAI_GROUP_ROOT = env.root;
+    process.env.MYSQL_PORT = "1";
+    try {
+      // 1. BGS P2 #8: GET -> unchanged UPDATE -> rename 1 employee -> verify AGENTS.md governance + canonical 04_PHONG_MARKETING_RULES.md preserved!
+      const getRes = await orgRoute.GET();
+      assert.equal(getRes.status, 200);
+      const getJson = await getRes.json();
+      const mktDto = getJson.departments.find((d: any) => d.id === "orch-marketing");
+      assert.ok(mktDto);
+
+      const upd1 = await orgRoute.POST(
+        new NextRequest("http://127.0.0.1/api/org/departments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "UPDATE", department_id: "orch-marketing", department: mktDto }),
+        })
+      );
+      assert.equal(upd1.status, 200);
+      const mdAfterSave = fs.readFileSync(mktAgentsMdPath, "utf-8");
+      assert.ok(mdAfterSave.includes(canonicalRuleRel), "Canonical rule link 04_PHONG_MARKETING_RULES.md MUST stay intact!");
+      assert.ok(!mdAfterSave.includes("PHONG_MKT_RULES.md"), "MUST NOT rewrite rule link to generic PHONG_MKT_RULES.md!");
+      assert.equal(fs.existsSync(path.join(env.root, "Rule_for_Agents", "departments", "PHONG_MKT_RULES.md")), false, "MUST NOT create duplicate PHONG_MKT_RULES.md!");
+      assert.ok(mdAfterSave.includes("Cơ cấu 5 Nhóm"), "5-team governance section MUST survive save!");
+      assert.ok(mdAfterSave.includes("Watchdog 60 phút"), "Watchdog 60-min governance section MUST survive save!");
+      assert.ok(mdAfterSave.includes("chưa có phê duyệt"), "Approval mandate MUST survive save!");
+
+      // Rename 1 employee & save again -> name updates AND governance + canonical rule stay intact!
+      const renamedDto = structuredClone(mktDto);
+      const kv = renamedDto.employees.find((e: any) => e.agent_id === "MKT-AG-035");
+      assert.ok(kv);
+      kv.display_name = "Khánh Vy V25";
+      const upd2 = await orgRoute.POST(
+        new NextRequest("http://127.0.0.1/api/org/departments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "UPDATE", department_id: "orch-marketing", department: renamedDto }),
+        })
+      );
+      assert.equal(upd2.status, 200);
+      const mdAfterRename = fs.readFileSync(mktAgentsMdPath, "utf-8");
+      assert.ok(mdAfterRename.includes("Khánh Vy V25"), "Renamed employee MUST appear in AGENTS.md!");
+      assert.ok(mdAfterRename.includes(canonicalRuleRel) && mdAfterRename.includes("Watchdog 60 phút") && mdAfterRename.includes("chưa có phê duyệt"));
+
+      // 2. BGS P2 #9a: Media Lead resolution MUST pick MKT-AG-021 (NOT MKT-AG-003!) even when agent order is REVERSED!
+      const leadsNormal = resolveMarketingTeamLeads();
+      assert.equal(leadsNormal.media_lead?.id, "MKT-AG-021", "Media lead MUST resolve to MKT-AG-021 (Thành Đạt), NOT MKT-AG-003!");
+      assert.equal(leadsNormal.ads_lead?.id, "MKT-AG-015");
+      assert.equal(leadsNormal.rnd_lead?.id, "MKT-AG-025");
+
+      // Reverse agent order in BOTH manifest and HR roster & verify order-independence!
+      const mDoc = JSON.parse(fs.readFileSync(mktManifestPath, "utf-8"));
+      mDoc.agents = [...mDoc.agents].reverse();
+      fs.writeFileSync(mktManifestPath, JSON.stringify(mDoc, null, 2), "utf-8");
+      const hDoc = JSON.parse(fs.readFileSync(hrRosterPath, "utf-8"));
+      hDoc.agents = [...hDoc.agents].reverse();
+      fs.writeFileSync(hrRosterPath, JSON.stringify(hDoc, null, 2), "utf-8");
+      const leadsReversed = resolveMarketingTeamLeads();
+      assert.equal(leadsReversed.media_lead?.id, "MKT-AG-021", "Reversed roster order MUST STILL resolve Media lead to MKT-AG-021!");
+
+      // 3. BGS P2 #9b: HR Requisition persists `requested_team` and inherits it on FULFILL without re-entering `team`!
+      const reqCreate = await hrReqRoute.POST(
+        new NextRequest("http://127.0.0.1/api/hr/requisitions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requesting_department: "orch-marketing",
+            requested_job_title: "Chuyên viên Tối ưu Zalo Ads",
+            requested_level: "Specialist",
+            requested_team: "Nhóm Quảng Cáo",
+            justification: "Mở rộng phủ Zalo Ads theo giờ",
+          }),
+        })
+      );
+      const reqJson = await reqCreate.json();
+      assert.equal(reqCreate.status, 200, `reqCreate failed: ${JSON.stringify(reqJson)}`);
+      assert.equal(reqJson.requisition.requested_team, "Nhóm Quảng Cáo");
+
+      const reqFulfill = await hrProcessRoute.POST(
+        new NextRequest(`http://127.0.0.1/api/hr/requisitions/${reqJson.requisition.req_id}/process`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            decision: "FULFILL",
+            display_name: "Bảo Trân",
+            // Deliberately OMIT `team` -> MUST inherit `requested_team` from requisition!
+          }),
+        }),
+        { params: Promise.resolve({ reqId: reqJson.requisition.req_id }) }
+      );
+      assert.equal(reqFulfill.status, 200);
+      const fulfillJson = await reqFulfill.json();
+      assert.equal(fulfillJson.agent.team, "Nhóm Quảng Cáo", "BGS P2 #9: Fulfilled HR agent MUST inherit requested_team!");
+      assert.equal(fulfillJson.agent.team_id, "mkt-team-ads", "Fulfilled HR agent MUST also resolve matching team_id!");
+
+      // 4. v2.4 Static Hardening: Idempotency crash-window deduplication + record_version increment on projection!
+      const t1 = await createDepartmentAgentTask({
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        title: "Crash window dedup task",
+        source_idempotency_key: "scope:idem-crash-win-01",
+      });
+      const t2 = await createDepartmentAgentTask({
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        title: "Crash window dedup task",
+        source_idempotency_key: "scope:idem-crash-win-01",
+      });
+      assert.equal(t2.task_id, t1.task_id, "Same source_idempotency_key MUST return existing task (zero duplicate on crash window)!");
+      assert.equal(t1.record_version, 1);
+
+      const sRun = env.coordinator.submitRun(env.principal, {
+        task_id: t1.task_id,
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        prompt: "Check record_version increment",
+        idempotency_key: "v25-05-rec-ver",
+      });
+      const disp = await env.coordinator.dispatchRun(sRun.run.id, sRun.command.id, sRun.fencing_token);
+      env.store.transitionRun(disp.id, { run_state: "SUCCEEDED", acceptance_state: "NOT_READY" });
+      exportAndValidateArtifact(env.store, disp.id, {
+        output_relative_path: "V25RecVer_BichTram_PHONG-SPCN_03_12_2026.md",
+        content: "# Check record_version\n",
+      });
+      submitAcceptanceDecision(env.store, env.principal, disp.id, {
+        decision: "PASSED",
+        checks: [{ name: "manual_review", passed: true, detail: "Verified in V25-05" }],
+      });
+      const projectedTask = getDepartmentTasks(DEPT_A_ID).tasks.find((x) => x.task_id === t1.task_id);
+      assert.equal(projectedTask?.status, "COMPLETED");
+      assert.ok(Number(projectedTask?.record_version || 0) >= 2, "Projection MUST increment task.record_version!");
+    } finally {
+      await closeAllPools();
+      if (origMysqlPort === undefined) delete process.env.MYSQL_PORT;
+      else process.env.MYSQL_PORT = origMysqlPort;
+      if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
+      else process.env.NEXTAI_GROUP_ROOT = origRoot;
+    }
+  });
+
+  test("V25-06 (Red-Team Round-1 Closures V25-HIGH-01..06 + V25-MED-01..04): Recursive JS typecheck, output-file secret isolation, tree-change artifact refresh, --permission FS sandbox, partial Meta 503, monotonic HR IDs & CEO crash-window dedup", async () => {
+    const env = makeFixtureEnv("v25-06-redteam-closures");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+    const backupScript = path.join(portalRoot, "scripts", "runtime-backup-restore.mjs");
+
+    // 1. V25-HIGH-01 + V25-HIGH-02 + V25-HIGH-03 + V25-MED-03:
+    //    Pure-JS workspace with syntax error in src/broken.mjs + test attempting to read RUNTIME_ATTESTATION.key off disk!
+    const prodDir = path.join(env.root, "js-sandbox-app");
+    fs.mkdirSync(path.join(prodDir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(prodDir, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(prodDir, "index.mjs"), "export const ok = 1;\n", "utf-8");
+    fs.writeFileSync(path.join(prodDir, "src", "broken.mjs"), "export function bad( { return 1;\n", "utf-8");
+    const attKeyPath = getRuntimeAttestationKeyPath(env.root);
+    // Ensure real key exists on disk
+    getRuntimeAttestationSecret(env.root);
+    assert.ok(fs.existsSync(attKeyPath));
+
+    fs.writeFileSync(
+      path.join(prodDir, "tests", "sandbox.test.mjs"),
+      `import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+test("sandbox blocks reading attestation key off disk and strips NEXTAI_GROUP_ROOT", () => {
+  assert.equal(process.env.NEXTAI_GROUP_ROOT, undefined, "NEXTAI_GROUP_ROOT must be stripped");
+  assert.equal(process.env.NEXTAI_RUNTIME_ATTESTATION_KEY, undefined, "Key env must be stripped");
+  assert.throws(() => fs.readFileSync(${JSON.stringify(attKeyPath)}, "utf-8"), /Access to this API has been restricted|ERR_ACCESS_DENIED/i);
+});
+`,
+      "utf-8"
+    );
+
+    const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    deptStore.tasks.unshift({
+      task_id: "TASK-RT-V25-06",
+      department_id: DEPT_A_ID,
+      agent_id: EMP_A_ID,
+      employee_code: EMP_A_ID,
+      agent_display_name: "Bích Trâm",
+      title: "Sandbox & recursive JS check",
+      status: "IN_PROGRESS",
+      task_revision: 1,
+      record_version: 1,
+      criteria_version: 1,
+      required_checks: ["typecheck_pass", "unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+    });
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+    const ws = env.store.createWorkspace({
+      repo_id: "js-sandbox-app",
+      kind: "ARTIFACT_DIR",
+      department_id: DEPT_A_ID,
+      task_id: "TASK-RT-V25-06",
+      canonical_path: prodDir,
+    });
+    const sub = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-RT-V25-06",
+      task_revision: 1,
+      runtime: "native",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: ws.id,
+      required_checks: ["typecheck_pass", "unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+      prompt: "Check recursive JS & sandbox",
+      idempotency_key: "v25-06-sandbox-1",
+    });
+    env.store.transitionRun(sub.run.id, { run_state: "STARTING" });
+    env.store.transitionRun(sub.run.id, { run_state: "RUNNING" });
+    env.store.transitionRun(sub.run.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+
+    // V25-HIGH-02: Trying to pass RUNTIME_ATTESTATION.key via --output-file MUST FAIL CLOSED!
+    const exfilAttempt = spawnSync(
+      process.execPath,
+      [verifierScript, "--root", env.root, "--run-id", sub.run.id, "--output-file", attKeyPath],
+      { cwd: portalRoot, encoding: "utf-8" }
+    );
+    assert.notEqual(exfilAttempt.status, 0, "V25-HIGH-02: --output-file outside .runtime-outputs MUST be rejected!");
+    assert.ok(`${exfilAttempt.stderr}\n${exfilAttempt.stdout}`.includes(".runtime-outputs"));
+
+    // Run 1: src/broken.mjs has syntax error -> typecheck_pass MUST FAIL (V25-HIGH-01), while sandbox.test.mjs PASSES (proving V25-MED-03!)
+    const v1 = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--root", env.root, "--run-id", sub.run.id], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      })
+    );
+    const tc1 = v1.receipts.find((r: any) => r.check_name === "typecheck_pass");
+    const ut1 = v1.receipts.find((r: any) => r.check_name === "unit_tests_pass");
+    assert.equal(tc1.passed, false, "V25-HIGH-01: Syntax error in src/broken.mjs MUST fail pure-JS typecheck_pass!");
+    assert.equal(ut1.passed, true, "V25-MED-03: Sandboxed unit test MUST block reading RUNTIME_ATTESTATION.key off disk!");
+    const v1LogSha = v1.artifacts_created.find((a: any) => a.artifact_role === "verification_log").sha256;
+    const v1ReportPath = v1.artifacts_created.find((a: any) => a.artifact_role === "primary_report").output_relative_path;
+
+    // Fix src/broken.mjs -> Run 2 WITHOUT --force -> V25-HIGH-03 + V25-R2-MED-02 MUST write FRESH primary_report + verification_log, supersede T1 rows, and project T2 primary_report!
+    fs.writeFileSync(path.join(prodDir, "src", "broken.mjs"), "export function good() { return 1; }\n", "utf-8");
+    const v2 = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--root", env.root, "--run-id", sub.run.id], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      })
+    );
+    assert.equal(v2.all_machine_checks_passed, true);
+    const v2Log = v2.artifacts_created.find((a: any) => a.artifact_role === "verification_log");
+    const v2Report = v2.artifacts_created.find((a: any) => a.artifact_role === "primary_report");
+    assert.ok(v2Log, "V25-HIGH-03: Tree-digest change MUST generate a brand-new verification_log!");
+    assert.ok(v2Report, "V25-HIGH-03: Tree-digest change MUST generate a brand-new primary_report!");
+    assert.notEqual(v2Log.sha256, v1LogSha, "V25-HIGH-03: New PASS receipts MUST bind to fresh verification_log SHA, NOT stale FAIL log!");
+    assert.notEqual(v2Report.output_relative_path, v1ReportPath, "V25-R2-MED-02: Fresh primary_report path MUST differ from stale T1 FAIL report!");
+    assert.equal(v2.receipts.find((r: any) => r.check_name === "typecheck_pass").artifact_sha256, v2Log.sha256);
+
+    // V25-R2-MED-02: Verify T1 artifacts are SUPERSEDED in SQLite and acceptance projection picks T2 PASS primary_report!
+    const allArtsV2 = env.store.listArtifactsForRun(sub.run.id);
+    const activeReports = allArtsV2.filter(
+      (a) => a.artifact_role === "primary_report" && a.validation_result?.valid && !a.validation_result?.superseded_by_epoch
+    );
+    const supersededReports = allArtsV2.filter(
+      (a) => a.artifact_role === "primary_report" && Boolean(a.validation_result?.superseded_by_epoch)
+    );
+    assert.equal(activeReports.length, 1, "V25-R2-MED-02: Only 1 active VALID primary_report should remain after superseding T1!");
+    assert.equal(activeReports[0].output_relative_path, v2Report.output_relative_path);
+    assert.equal(supersededReports.length, 1, "V25-R2-MED-02: Stale T1 primary_report MUST be marked SUPERSEDED!");
+
+    const accV2 = submitAcceptanceDecision(env.store, env.principal, sub.run.id, { decision: "PASSED" });
+    assert.equal(accV2.run.acceptance_state, "PASSED");
+    const projectedAfterV2 = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8")).tasks.find(
+      (x: any) => x.task_id === "TASK-RT-V25-06"
+    );
+    assert.equal(
+      projectedAfterV2?.output_artifact_path,
+      v2Report.output_relative_path,
+      "V25-R2-MED-02: Task projection MUST point to NEW T2 PASS primary_report, NEVER stale T1 FAIL report!"
+    );
+
+    // 2. V25-MED-01: Corrupting a required artifact's sha256 to blank in SQLite MUST fail backup --scope full!
+    const tmpBak = path.join(os.tmpdir(), `nextai-v25-06-bak-${Date.now()}`);
+    try {
+      const sqliteMod: any = (process as any).getBuiltinModule("node:sqlite");
+      const rawDb = new sqliteMod.DatabaseSync(path.join(env.root, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite"));
+      try {
+        rawDb.prepare("UPDATE runtime_artifacts SET sha256 = '' WHERE id = ?").run(v2Log.id);
+      } finally {
+        rawDb.close();
+      }
+      const blankShaBak = spawnSync(
+        process.execPath,
+        [backupScript, "backup", tmpBak, "--scope", "full", "--root", env.root],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(blankShaBak.status, 0, "V25-MED-01: Blank sha256 on active artifact MUST fail closed on full backup!");
+    } finally {
+      fs.rmSync(tmpBak, { recursive: true, force: true });
+    }
+
+    // 3. V25-HIGH-05: Partial Meta 503 (account 200 OK while campaign/adset return 503) MUST mark Meta API_ERROR & preserve OPEN alerts!
+    let metaPartialFail = false;
+    const partialSrv = http.createServer((req, res) => {
+      const url = req.url || "/";
+      res.setHeader("Content-Type", "application/json");
+      if (url.startsWith("/meta/")) {
+        if (url.includes("level=account")) {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ data: [{ spend: "500000", impressions: "9000", clicks: "120", actions: [], action_values: [] }] }));
+          return;
+        }
+        if (metaPartialFail) {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: { message: "Meta campaign/adset 503" } }));
+          return;
+        }
+        if (url.includes("level=campaign")) {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ data: [{ campaign_id: "mc-1", campaign_name: "Meta Burn", spend: "500000", impressions: "9000", clicks: "120", actions: [], action_values: [] }] }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+      res.statusCode = 200;
+      res.end(JSON.stringify({ data: [], error: 0, code: 0 }));
+    });
+    await new Promise<void>((resolve) => partialSrv.listen(0, "127.0.0.1", () => resolve()));
+    const pPort = (partialSrv.address() as any).port;
+    const savedEnv: Record<string, string | undefined> = {};
+    const keysToSet: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `http://127.0.0.1:${pPort}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-m",
+      META_AD_ACCOUNT_ID: "act_99",
+      MYSQL_PORT: "1",
+    };
+    const keysToClear = [
+      "GOOGLE_ADS_DEVELOPER_TOKEN",
+      "GOOGLE_ADS_ACCESS_TOKEN",
+      "GOOGLE_ADS_CUSTOMER_ID",
+      "TIKTOK_ADS_ACCESS_TOKEN",
+      "TIKTOK_ADVERTISER_ID",
+      "ZALO_ADS_ACCESS_TOKEN",
+      "ZALO_ADS_ACCOUNT_ID",
+      "PANCAKE_SHOP_ID",
+      "PANCAKE_API_TOKEN",
+    ];
+    await closeAllPools();
+    for (const k of [...Object.keys(keysToSet), ...keysToClear]) savedEnv[k] = process.env[k];
+    for (const [k, v] of Object.entries(keysToSet)) process.env[k] = v;
+    for (const k of keysToClear) delete process.env[k];
+
+    try {
+      const rOk = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_PARTIAL_1", forceWriteReport: false });
+      assert.equal(rOk.alerts_summary.critical_pause, 1);
+      assert.equal(rOk.data_coverage?.safe_to_evaluate_all, false, "V25-LOW-01: 1/4 connected MUST NOT set safe_to_evaluate_all=true");
+
+      // Now Meta account returns 200 while campaign/adset return 503!
+      metaPartialFail = true;
+      const rPart = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_PARTIAL_2", forceWriteReport: false });
+      const metaNet = rPart.networks.find((n) => n.network === "meta");
+      assert.equal(metaNet?.status, "API_ERROR", "V25-HIGH-05: Partial Meta 503 on campaign/adset MUST set status=API_ERROR!");
+      assert.equal(rPart.alerts_summary.carried_over_pending_reconciliation, 1, "V25-HIGH-05: Must preserve prior OPEN Meta alert!");
+      assert.ok(!rPart.adjustment_plan.join(" ").includes("trong ngưỡng"));
+
+      // V25-R2-MED-01: 2nd consecutive partial Meta 503 cycle MUST NOT duplicate the preserved Meta alert!
+      const rPart2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_PARTIAL_3", forceWriteReport: false });
+      assert.equal(
+        rPart2.alerts_summary.carried_over_pending_reconciliation,
+        1,
+        "V25-R2-MED-01: Consecutive partial Meta 503 cycles MUST deduplicate preserved alerts (1, never 2+)!"
+      );
+      assert.equal(rPart2.alerts.filter((a) => a.network === "meta").length, 1);
+
+      // 4. V25-HIGH-06: hrHireAgent monotonic IDs (zero collision after deletion!) & V25-MED-02 + V25-R2-LOW-02 CEO crash-window dedup!
+      const { hrHireAgent } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "corp-service.js"));
+      const spcnManifestPath = path.join(env.root, DEPT_A_REL, "department.manifest.json");
+      const spcnMan = JSON.parse(fs.readFileSync(spcnManifestPath, "utf-8"));
+      spcnMan.agents = [
+        { id: "SPCN-AG-001", employee_code: "NV-AI-020", display_name: "Bích Trâm", department_id: DEPT_A_ID },
+        // Gap simulating SPCN-AG-002 deleted while SPCN-AG-003 still exists (length = 2!)
+        { id: "SPCN-AG-003", employee_code: "NV-AI-022", display_name: "Minh Anh", department_id: DEPT_A_ID },
+      ];
+      fs.writeFileSync(spcnManifestPath, JSON.stringify(spcnMan, null, 2), "utf-8");
+      const hired = await hrHireAgent({
+        department_id: DEPT_A_ID,
+        display_name: "Ngọc Linh",
+        codename: "NgocLinh_Dev",
+        job_title: "QA Engineer",
+      });
+      assert.equal(hired.id, "SPCN-AG-004", "V25-HIGH-06: Must allocate monotonic SPCN-AG-004, NOT collide with SPCN-AG-003!");
+
+      const { createChairmanRequest, createCeoAssignment } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "work-service.js"));
+      const tasksBeforeCascade = getDepartmentTasks(DEPT_A_ID).tasks.length;
+      const cr1 = await createChairmanRequest({
+        title: "CEO crash-window dedup req",
+        description: "Test",
+        auto_assign_departments: [DEPT_A_ID],
+        auto_cascade_to_agents: true,
+        source_idempotency_key: "ceo-req:crash-key-1",
+      });
+      const cr2 = await createChairmanRequest({
+        title: "CEO crash-window dedup req",
+        description: "Test",
+        auto_assign_departments: [DEPT_A_ID],
+        auto_cascade_to_agents: true,
+        source_idempotency_key: "ceo-req:crash-key-1",
+      });
+      assert.equal(cr2.request.request_id, cr1.request.request_id, "V25-MED-02: createChairmanRequest MUST deduplicate on source_idempotency_key!");
+      assert.equal(
+        getDepartmentTasks(DEPT_A_ID).tasks.length,
+        tasksBeforeCascade + 1,
+        "V25-R2-LOW-02: Cascaded department task MUST also deduplicate (zero duplicate agent tasks)!"
+      );
+
+      const asg1 = await createCeoAssignment({
+        department_id: DEPT_A_ID,
+        title: "CEO asg crash-window dedup",
+        source_idempotency_key: "ceo-asg:crash-key-2",
+      });
+      const asg2 = await createCeoAssignment({
+        department_id: DEPT_A_ID,
+        title: "CEO asg crash-window dedup",
+        source_idempotency_key: "ceo-asg:crash-key-2",
+      });
+      assert.equal(asg2.assignment_id, asg1.assignment_id, "V25-MED-02: createCeoAssignment MUST deduplicate on source_idempotency_key!");
+    } finally {
+      await new Promise<void>((resolve) => partialSrv.close(() => resolve()));
+      await closeAllPools();
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     }
   });
 });

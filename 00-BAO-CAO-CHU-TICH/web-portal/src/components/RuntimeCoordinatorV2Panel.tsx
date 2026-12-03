@@ -302,21 +302,29 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
   const isManualCheck = (name: string) =>
     /^(manual_review|manual:|human:|director_review|chairman_review)/i.test(String(name || "").trim());
 
+  const getManualCheckKey = (runId: string, catalogSha: string | undefined, checkName: string) =>
+    `${runId}:${catalogSha || "no-catalog"}:${checkName}`;
+
   const handleAcceptance = async (runId: string, decision: "PASSED" | "FAILED") => {
     setBusy(true);
     try {
       const targetRun = runDetail?.run?.id === runId ? runDetail.run : runs.find((r) => r.id === runId);
+      const currentCatalogSha = runDetail?.run?.id === runId ? runDetail?.artifact_catalog_sha256 : undefined;
       const lockedChecks: string[] = Array.isArray(targetRun?.policy_snapshot?.required_checks)
         ? targetRun.policy_snapshot.required_checks
         : [];
-      // Priority 2 (v2.3): Only submit manual reviewer confirmations from UI checkboxes; machine checks MUST come from server receipts!
+      // Priority 2 (v2.3) & v2.5 Hardening: Key manual review checkboxes by runId + artifact_catalog_sha256 + checkName!
       const manualChecksPayload = lockedChecks
         .filter((name) => isManualCheck(name))
-        .map((name) => ({
-          name,
-          passed: Boolean(checkedCriteria[name]),
-          detail: checkedCriteria[name] ? "Người duyệt đã xác nhận duyệt tay trên Portal." : "Chưa xác nhận duyệt tay.",
-        }));
+        .map((name) => {
+          const chkKey = getManualCheckKey(runId, currentCatalogSha, name);
+          const isChecked = Boolean(checkedCriteria[chkKey]);
+          return {
+            name,
+            passed: isChecked,
+            detail: isChecked ? "Người duyệt đã xác nhận duyệt tay trên Portal." : "Chưa xác nhận duyệt tay.",
+          };
+        });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (targetRun?.version !== undefined) {
         headers["If-Match"] = `"${targetRun.version}"`;
@@ -846,12 +854,13 @@ export default function RuntimeCoordinatorV2Panel({ departments, onNotify }: Pro
                         const eff = runDetail.effective_checks?.[chk];
                         if (isManualCheck(chk)) {
                           const staleManual = eff?.status === "STALE_CATALOG";
+                          const chkKey = getManualCheckKey(runDetail.run.id, runDetail.artifact_catalog_sha256, chk);
                           return (
-                            <label key={chk} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", flexWrap: "wrap" }}>
+                            <label key={chkKey} style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", flexWrap: "wrap" }}>
                               <input
                                 type="checkbox"
-                                checked={Boolean(checkedCriteria[chk])}
-                                onChange={(e) => setCheckedCriteria((prev) => ({ ...prev, [chk]: e.target.checked }))}
+                                checked={Boolean(checkedCriteria[chkKey])}
+                                onChange={(e) => setCheckedCriteria((prev) => ({ ...prev, [chkKey]: e.target.checked }))}
                               />
                               <span>
                                 <b>[Duyệt tay]</b> {chk}

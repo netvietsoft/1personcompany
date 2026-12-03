@@ -65,7 +65,8 @@
       ],
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-director"
     },
     {
       "id": "MKT-AG-002",
@@ -96,7 +97,8 @@
       "duties": "Giám sát sức khỏe FFmpeg, yt-dlp, Whisper CUDA và độ sạch của gói bài đăng 4 kênh trước khi xuất kho.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-003",
@@ -127,7 +129,8 @@
       "duties": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-004",
@@ -158,7 +161,8 @@
       "duties": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-005",
@@ -189,7 +193,8 @@
       "duties": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-006",
@@ -220,7 +225,8 @@
       "duties": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-007",
@@ -251,7 +257,8 @@
       "duties": "Zoom/crop, cân màu EQ, tốc độ 1.02x, xóa metadata (-map_metadata -1) tạo chữ ký file mới.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-008",
@@ -282,7 +289,8 @@
       "duties": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-009",
@@ -313,7 +321,8 @@
       "duties": "Điều phối lịch đăng hàng loạt trên FB Reels, YT Shorts, Threads và X kéo Traffic về NextAI.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-010",
@@ -344,7 +353,8 @@
       "duties": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-011",
@@ -375,7 +385,8 @@
       "duties": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-012",
@@ -406,7 +417,8 @@
       "duties": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-content"
     },
     {
       "id": "MKT-AG-013",
@@ -437,7 +449,8 @@
       "duties": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-014",
@@ -468,7 +481,8 @@
       "duties": "Gắn UTM chuẩn để đo hiệu quả chuyển đổi về Web Portal, App và Affiliate.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-015",
@@ -499,7 +513,8 @@
       "duties": "Tự thức tỉnh mỗi 60 phút lấy dữ liệu realtime từ các Ads Network, tổng hợp kế hoạch điều chỉnh và phát cảnh báo nhóm chiến dịch đang lỗ cần tắt/giảm.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-ads"
     },
     {
       "id": "MKT-AG-016",
@@ -530,7 +545,8 @@
       "duties": "Theo dõi ROAS/CTR, phát hiện quảng cáo kém hiệu quả để đề xuất tắt/nhân nhóm.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-ads"
     },
     {
       "id": "MKT-AG-017",
@@ -561,7 +577,8 @@
       "duties": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-ads"
     },
     {
       "id": "MKT-AG-018",
@@ -592,7 +609,8 @@
       "duties": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-019",
@@ -623,7 +641,8 @@
       "duties": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-020",
@@ -654,7 +673,8 @@
       "duties": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-021",
@@ -685,7 +705,8 @@
       "duties": "Bảo đảm 100% hình ảnh, video, thông điệp nhất quán theo chuẩn thương hiệu NextAI.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-022",
@@ -716,7 +737,8 @@
       "duties": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-media"
     },
     {
       "id": "MKT-AG-023",
@@ -747,7 +769,8 @@
       "duties": "Viết kịch bản 30–60 giây tối ưu giữ chân 3 giây đầu cho từng ngách nội dung.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-content"
     },
     {
       "id": "MKT-AG-024",
@@ -778,7 +801,8 @@
       "duties": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-content"
     },
     {
       "id": "MKT-AG-025",
@@ -809,7 +833,8 @@
       "duties": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-026",
@@ -840,7 +865,8 @@
       "duties": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-027",
@@ -871,7 +897,8 @@
       "duties": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-028",
@@ -902,7 +929,8 @@
       "duties": "Lập danh sách KOC tiềm năng, soạn đề nghị hợp tác và theo dõi KPI bài đăng.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-029",
@@ -933,7 +961,8 @@
       "duties": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-content"
     },
     {
       "id": "MKT-AG-030",
@@ -964,7 +993,8 @@
       "duties": "Lọc khách hàng tiềm năng B2B/B2C và phát phiếu Handoff CT-02 sang Phòng Kinh doanh.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-planning"
     },
     {
       "id": "MKT-AG-031",
@@ -995,7 +1025,8 @@
       "duties": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-032",
@@ -1026,7 +1057,8 @@
       "duties": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-content"
     },
     {
       "id": "MKT-AG-033",
@@ -1057,7 +1089,8 @@
       "duties": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-034",
@@ -1088,7 +1121,8 @@
       "duties": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung.",
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-rnd"
     },
     {
       "id": "MKT-AG-035",
@@ -1124,7 +1158,8 @@
       },
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-ads"
     },
     {
       "id": "MKT-AG-036",
@@ -1160,7 +1195,8 @@
       },
       "department_id": "orch-marketing",
       "department_name": "PHÒNG MARKETING",
-      "department_code": "MKT"
+      "department_code": "MKT",
+      "team_id": "mkt-team-ads"
     }
   ],
   "updated_at": "2026-12-02 22:20:41",
@@ -1169,7 +1205,8 @@
       "id": "mkt-team-director",
       "name": "Ban Chỉ Huy Marketing",
       "role_summary": "Giám đốc Marketing — Chuyên gia hàng đầu lĩnh vực Marketing, bao quát từ sản phẩm đến quảng cáo, lập kế hoạch tổng thể chi tiết, điều phối 5 nhóm và tổng hợp báo cáo lên CEO & Chủ tịch.",
-      "sla": "Tổng hợp báo cáo & duyệt phương án 3 khung giờ (07:30 · 12:00 · 20:00) + phản ứng ngay khi có cảnh báo lỗ theo giờ"
+      "sla": "Tổng hợp báo cáo & duyệt phương án 3 khung giờ (07:30 · 12:00 · 20:00) + phản ứng ngay khi có cảnh báo lỗ theo giờ",
+      "lead_agent_id": "MKT-AG-001"
     },
     {
       "id": "mkt-team-ads",
@@ -1181,31 +1218,36 @@
         "Google Ads",
         "TikTok Ads",
         "Zalo Ads"
-      ]
+      ],
+      "lead_agent_id": "MKT-AG-015"
     },
     {
       "id": "mkt-team-rnd",
       "name": "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)",
       "role_summary": "Nghiên cứu sâu chiến dịch tới tận từng nhóm quảng cáo (Adset/Ad Group), tệp đối tượng (Target/Audience/Lookalike), từ khóa, sản phẩm & đối thủ để tìm nguyên nhân lỗ và tối ưu hóa chiến dịch tốt nhất.",
-      "sla": "Mổ xẻ Adset/Target trong 60 phút sau cảnh báo từ Nhóm Quảng Cáo + Báo cáo tối ưu hàng ngày"
+      "sla": "Mổ xẻ Adset/Target trong 60 phút sau cảnh báo từ Nhóm Quảng Cáo + Báo cáo tối ưu hàng ngày",
+      "lead_agent_id": "MKT-AG-025"
     },
     {
       "id": "mkt-team-content",
       "name": "Nhóm Làm Content",
       "role_summary": "Viết bài truyền thông, bài đăng mạng xã hội/SEO/Email, viết lời quảng cáo (Ad Copy, Hook 3 giây, CTA, Kịch bản bán hàng/Video) chuyển đổi cao.",
-      "sla": "Cung cấp lời quảng cáo A/B test & tuyến bài theo lịch chiến dịch"
+      "sla": "Cung cấp lời quảng cáo A/B test & tuyến bài theo lịch chiến dịch",
+      "lead_agent_id": "MKT-AG-024"
     },
     {
       "id": "mkt-team-media",
       "name": "Nhóm Làm Media",
       "role_summary": "Chỉnh sửa video, dựng video ngắn Reels/TikTok/Ads, thiết kế hình ảnh, Lookbook, banner, thumbnail & ấn phẩm chiến dịch đa kích thước.",
-      "sla": "Sản xuất & làm mới creative Ads khi tần suất cao hoặc CTR giảm"
+      "sla": "Sản xuất & làm mới creative Ads khi tần suất cao hoặc CTR giảm",
+      "lead_agent_id": "MKT-AG-021"
     },
     {
       "id": "mkt-team-planning",
       "name": "Nhóm Làm Kế Hoạch",
       "role_summary": "Lập kế hoạch tổng thể & chi tiết chiến dịch Online, Offline, Sự kiện, ra mắt sản phẩm/BST, lịch khuyến mãi và điều phối tiến độ liên nhóm.",
-      "sla": "Masterplan chiến dịch Online/Offline/Sự kiện & kiểm soát tiến độ triển khai"
+      "sla": "Masterplan chiến dịch Online/Offline/Sự kiện & kiểm soát tiến độ triển khai",
+      "lead_agent_id": "MKT-AG-009"
     }
   ],
   "director_profile": {
@@ -1235,7 +1277,8 @@
       "duties": "Giám sát sức khỏe FFmpeg, yt-dlp, Whisper CUDA và độ sạch của gói bài đăng 4 kênh trước khi xuất kho.",
       "skills": [],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash"
+      "ai_model": "gemini-2.5-flash",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-003",
@@ -1247,7 +1290,8 @@
       "duties": "Điều hành dây chuyền biến 1 video nguồn thành tài sản đa định dạng không trùng bản quyền.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen3-coder-plus"
+      "ai_model": "qwen3-coder-plus",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-004",
@@ -1259,7 +1303,8 @@
       "duties": "Tự động tải video từ FB Reels, YouTube, TikTok, Bilibili bằng yt-dlp --ignore-errors.",
       "skills": [],
       "ai_provider": "openai",
-      "ai_model": "gpt-4.1-mini"
+      "ai_model": "gpt-4.1-mini",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-005",
@@ -1271,7 +1316,8 @@
       "duties": "Tách phụ đề mili-giây bằng Whisper CUDA (fp16=False) và dịch đa ngữ Việt/Anh.",
       "skills": [],
       "ai_provider": "local",
-      "ai_model": "local-whisper-ffmpeg"
+      "ai_model": "local-whisper-ffmpeg",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-006",
@@ -1283,7 +1329,8 @@
       "duties": "Tạo giọng đọc Voice AI tự nhiên khớp nhịp câu phụ đề.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3-mini"
+      "ai_model": "grok-3-mini",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-007",
@@ -1295,7 +1342,8 @@
       "duties": "Zoom/crop, cân màu EQ, tốc độ 1.02x, xóa metadata (-map_metadata -1) tạo chữ ký file mới.",
       "skills": [],
       "ai_provider": "local",
-      "ai_model": "local-whisper-ffmpeg"
+      "ai_model": "local-whisper-ffmpeg",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-008",
@@ -1307,7 +1355,8 @@
       "duties": "Cắt 3 giây mở đầu giữ chân người xem và chọn khung hình tạo Thumbnail CTR cao.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen-max"
+      "ai_model": "qwen-max",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-009",
@@ -1319,7 +1368,8 @@
       "duties": "Điều phối lịch đăng hàng loạt trên FB Reels, YT Shorts, Threads và X kéo Traffic về NextAI.",
       "skills": [],
       "ai_provider": "openai",
-      "ai_model": "gpt-4.1"
+      "ai_model": "gpt-4.1",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-010",
@@ -1331,7 +1381,8 @@
       "duties": "Lên lịch đăng Reels/Video và gắn bình luận ghim (Pinned Comment) chứa CTA.",
       "skills": [],
       "ai_provider": "deepseek",
-      "ai_model": "deepseek-chat"
+      "ai_model": "deepseek-chat",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-011",
@@ -1343,7 +1394,8 @@
       "duties": "Tối ưu tiêu đề SEO, mô tả, thẻ tag và khung giờ vàng xuất bản YouTube.",
       "skills": [],
       "ai_provider": "openai",
-      "ai_model": "gpt-4.1-mini"
+      "ai_model": "gpt-4.1-mini",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-012",
@@ -1355,7 +1407,8 @@
       "duties": "Chuyển hóa nội dung video thành chuỗi 3 bài Threads và bài X kích thích thảo luận.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3"
+      "ai_model": "grok-3",
+      "team_id": "mkt-team-content"
     },
     {
       "agent_id": "MKT-AG-013",
@@ -1367,7 +1420,8 @@
       "duties": "Kiểm tra độ sạch IP Proxy và cách ly hồ sơ trình duyệt trước khi đăng hàng loạt.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3-mini"
+      "ai_model": "grok-3-mini",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-014",
@@ -1379,7 +1433,8 @@
       "duties": "Gắn UTM chuẩn để đo hiệu quả chuyển đổi về Web Portal, App và Affiliate.",
       "skills": [],
       "ai_provider": "muse",
-      "ai_model": "muse-fast"
+      "ai_model": "muse-fast",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-015",
@@ -1391,7 +1446,8 @@
       "duties": "Tự thức tỉnh mỗi 60 phút lấy dữ liệu realtime từ các Ads Network, tổng hợp kế hoạch điều chỉnh và phát cảnh báo nhóm chiến dịch đang lỗ cần tắt/giảm.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen3-coder-plus"
+      "ai_model": "qwen3-coder-plus",
+      "team_id": "mkt-team-ads"
     },
     {
       "agent_id": "MKT-AG-016",
@@ -1403,7 +1459,8 @@
       "duties": "Theo dõi ROAS/CTR, phát hiện quảng cáo kém hiệu quả để đề xuất tắt/nhân nhóm.",
       "skills": [],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash-lite"
+      "ai_model": "gemini-2.5-flash-lite",
+      "team_id": "mkt-team-ads"
     },
     {
       "agent_id": "MKT-AG-017",
@@ -1415,7 +1472,8 @@
       "duties": "Tối ưu từ khóa tìm kiếm và chiến dịch cài đặt App Android NextAI.",
       "skills": [],
       "ai_provider": "deepseek",
-      "ai_model": "deepseek-chat"
+      "ai_model": "deepseek-chat",
+      "team_id": "mkt-team-ads"
     },
     {
       "agent_id": "MKT-AG-018",
@@ -1427,7 +1485,8 @@
       "duties": "Xây cụm bài SEO kéo organic traffic bền vững cho nextai.global và nextai.solution.",
       "skills": [],
       "ai_provider": "openai",
-      "ai_model": "gpt-4.1-mini"
+      "ai_model": "gpt-4.1-mini",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-019",
@@ -1439,7 +1498,8 @@
       "duties": "Tối ưu tiêu đề, mô tả, screenshot và từ khóa tìm kiếm cho App/Game NextAI.",
       "skills": [],
       "ai_provider": "anthropic",
-      "ai_model": "claude-haiku-3.5"
+      "ai_model": "claude-haiku-3.5",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-020",
@@ -1451,7 +1511,8 @@
       "duties": "Thử nghiệm A/B tiêu đề, CTA và phễu đăng ký để tăng tỷ lệ chuyển đổi lead.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3-mini"
+      "ai_model": "grok-3-mini",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-021",
@@ -1463,7 +1524,8 @@
       "duties": "Bảo đảm 100% hình ảnh, video, thông điệp nhất quán theo chuẩn thương hiệu NextAI.",
       "skills": [],
       "ai_provider": "muse",
-      "ai_model": "muse-pro"
+      "ai_model": "muse-pro",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-022",
@@ -1475,7 +1537,8 @@
       "duties": "Thiết kế ấn phẩm mạng xã hội, banner quảng cáo và bộ nhận diện chiến dịch.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen-max"
+      "ai_model": "qwen-max",
+      "team_id": "mkt-team-media"
     },
     {
       "agent_id": "MKT-AG-023",
@@ -1487,7 +1550,8 @@
       "duties": "Viết kịch bản 30–60 giây tối ưu giữ chân 3 giây đầu cho từng ngách nội dung.",
       "skills": [],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash-lite"
+      "ai_model": "gemini-2.5-flash-lite",
+      "team_id": "mkt-team-content"
     },
     {
       "agent_id": "MKT-AG-024",
@@ -1499,7 +1563,8 @@
       "duties": "Chuẩn hóa văn phong bài viết, email marketing và thông báo sản phẩm NextAI.",
       "skills": [],
       "ai_provider": "muse",
-      "ai_model": "muse-fast"
+      "ai_model": "muse-fast",
+      "team_id": "mkt-team-content"
     },
     {
       "agent_id": "MKT-AG-025",
@@ -1511,7 +1576,8 @@
       "duties": "Tổng hợp xu hướng sáng tạo, góc tiếp cận và định dạng quảng cáo đang thắng trên thị trường.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3-mini"
+      "ai_model": "grok-3-mini",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-026",
@@ -1523,7 +1589,8 @@
       "duties": "Xây dựng mạng lưới cộng tác viên, KOC và tối ưu doanh thu tiếp thị liên kết.",
       "skills": [],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash"
+      "ai_model": "gemini-2.5-flash",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-027",
@@ -1535,7 +1602,8 @@
       "duties": "Tự động chọn sản phẩm Affiliate hoa hồng cao khớp đúng nội dung từng video.",
       "skills": [],
       "ai_provider": "xai",
-      "ai_model": "grok-3-mini"
+      "ai_model": "grok-3-mini",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-028",
@@ -1547,7 +1615,8 @@
       "duties": "Lập danh sách KOC tiềm năng, soạn đề nghị hợp tác và theo dõi KPI bài đăng.",
       "skills": [],
       "ai_provider": "muse",
-      "ai_model": "muse-fast"
+      "ai_model": "muse-fast",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-029",
@@ -1559,7 +1628,8 @@
       "duties": "Phản hồi bình luận, dẫn dắt thảo luận tự nhiên và thu thập phản hồi người xem.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen-max"
+      "ai_model": "qwen-max",
+      "team_id": "mkt-team-content"
     },
     {
       "agent_id": "MKT-AG-030",
@@ -1571,7 +1641,8 @@
       "duties": "Lọc khách hàng tiềm năng B2B/B2C và phát phiếu Handoff CT-02 sang Phòng Kinh doanh.",
       "skills": [],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash-lite"
+      "ai_model": "gemini-2.5-flash-lite",
+      "team_id": "mkt-team-planning"
     },
     {
       "agent_id": "MKT-AG-031",
@@ -1583,7 +1654,8 @@
       "duties": "Thiết kế thử nghiệm tăng trưởng 10x và nhân bản nội dung sang thị trường RPM cao.",
       "skills": [],
       "ai_provider": "qwen",
-      "ai_model": "qwen3-coder-plus"
+      "ai_model": "qwen3-coder-plus",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-032",
@@ -1595,7 +1667,8 @@
       "duties": "Chuyển ngữ chiến dịch thắng lợi sang thị trường Mỹ/Âu/Nhật để nâng eCPM 8–12 lần.",
       "skills": [],
       "ai_provider": "openai",
-      "ai_model": "gpt-4.1-mini"
+      "ai_model": "gpt-4.1-mini",
+      "team_id": "mkt-team-content"
     },
     {
       "agent_id": "MKT-AG-033",
@@ -1607,7 +1680,8 @@
       "duties": "Tổng hợp lượt xem, CTR, traffic về Web/App và tiến độ KPI hàng ngày của Phòng Marketing.",
       "skills": [],
       "ai_provider": "anthropic",
-      "ai_model": "claude-haiku-3.5"
+      "ai_model": "claude-haiku-3.5",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-034",
@@ -1619,7 +1693,8 @@
       "duties": "Đề xuất cập nhật công thức viral mới và lỗi cần tránh vào Hệ thống Thông tin Chung.",
       "skills": [],
       "ai_provider": "muse",
-      "ai_model": "muse-fast"
+      "ai_model": "muse-fast",
+      "team_id": "mkt-team-rnd"
     },
     {
       "agent_id": "MKT-AG-035",
@@ -1635,7 +1710,8 @@
         "Tối ưu CPA TikTok"
       ],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash"
+      "ai_model": "gemini-2.5-flash",
+      "team_id": "mkt-team-ads"
     },
     {
       "agent_id": "MKT-AG-036",
@@ -1651,7 +1727,9 @@
         "Tối ưu chi phí Lead"
       ],
       "ai_provider": "google",
-      "ai_model": "gemini-2.5-flash"
+      "ai_model": "gemini-2.5-flash",
+      "team_id": "mkt-team-ads"
     }
-  ]
+  ],
+  "rule_file": "Rule_for_Agents/departments/04_PHONG_MARKETING_RULES.md"
 }

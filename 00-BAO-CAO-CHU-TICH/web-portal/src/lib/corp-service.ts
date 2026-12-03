@@ -292,10 +292,17 @@ export async function appendActivityLog(entry: Omit<ActivityLogEntry, "created_a
 export async function runPythonCorporateSync(withMarketing = false): Promise<{ ok: boolean; stdout: string }> {
   const root = getGroupRoot();
   const enginePy = path.join(root, "00-TAI-NGUYEN-TAP-DOAN", "TOOLS", "corporate_engine.py");
+  if (!fs.existsSync(enginePy)) {
+    return { ok: true, stdout: "corporate_engine.py not present in groupRoot; JSON manifest synced directly." };
+  }
   const args = [enginePy];
   if (withMarketing) args.push("--with-marketing");
-  const { stdout } = await execFileAsync("python", args, { cwd: root, timeout: 40000 });
-  return { ok: true, stdout };
+  try {
+    const { stdout } = await execFileAsync("python", args, { cwd: root, timeout: 40000 });
+    return { ok: true, stdout };
+  } catch (err: any) {
+    return { ok: false, stdout: String(err?.message || err) };
+  }
 }
 
 /**
@@ -435,21 +442,21 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
         desk_zone=VALUES(desk_zone), last_action_at=VALUES(last_action_at)`,
       [
         ag.id,
-        ag.employee_code,
-        ag.department_id,
-        ag.display_name,
-        ag.name,
-        ag.job_title,
-        ag.level,
-        ag.team,
+        ag.employee_code || ag.id,
+        ag.department_id || "",
+        ag.display_name || ag.name || ag.id,
+        ag.name || ag.display_name || ag.id,
+        ag.job_title || ag.role || "AI Agent",
+        ag.level || "Specialist",
+        ag.team || "",
         ag.ai_provider || "google",
         ag.ai_model || "gemini-2.5-flash",
-        ag.model_tier,
-        ag.status,
-        ag.work_status,
-        ag.task,
-        ag.current_task,
-        ag.avatar_color,
+        ag.model_tier || `${ag.ai_provider || "google"} / ${ag.ai_model || "gemini-2.5-flash"}`,
+        ag.status || "ACTIVE",
+        ag.work_status || "WORKING",
+        ag.task || "",
+        ag.current_task || "",
+        ag.avatar_color || "#0284c7",
         Number(ag.desk_position?.x || 0),
         Number(ag.desk_position?.y || 0),
         Number(ag.desk_position?.z || 0),
@@ -470,23 +477,23 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
        ON DUPLICATE KEY UPDATE status=VALUES(status), fulfilled_agent_id=VALUES(fulfilled_agent_id),
         fulfilled_employee_code=VALUES(fulfilled_employee_code), hr_note=VALUES(hr_note), processed_at=VALUES(processed_at)`,
       [
-        r.req_id,
-        r.request_type,
-        r.requesting_department,
-        r.target_department,
-        r.target_agent_id,
-        r.requested_job_title,
-        r.requested_level,
-        r.preferred_provider,
-        r.preferred_model,
+        r.req_id || "",
+        r.request_type || "REQUEST_HIRE",
+        r.requesting_department || "",
+        r.target_department ?? null,
+        r.target_agent_id ?? null,
+        r.requested_job_title || "",
+        r.requested_level || "Specialist",
+        r.preferred_provider || "google",
+        r.preferred_model || "gemini-2.5-flash",
         Number(r.quantity || 1),
         r.justification || "",
-        r.status,
-        r.fulfilled_agent_id,
-        r.fulfilled_employee_code,
+        r.status || "PENDING",
+        r.fulfilled_agent_id ?? null,
+        r.fulfilled_employee_code ?? null,
         r.hr_note || "",
         r.created_at || nowStr(),
-        r.processed_at || null,
+        r.processed_at ?? null,
       ]
     );
   }
@@ -602,8 +609,25 @@ export async function hrHireAgent(payload: {
   const cols = deptAgents.length >= 12 ? 6 : 4;
   const ws: WorkStatus = payload.work_status || "WORKING";
 
+  // V25-HIGH-06: Compute monotonic maxAgentNum across existing dept & HR IDs so deletions/transfers NEVER collide IDs!
+  const codePrefix = String(dept.code || "AG").toUpperCase();
+  const idRegex = new RegExp(`^${codePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-AG-(\\d+)$`, "i");
+  let maxAgentNum = 0;
+  for (const existing of [...deptAgents, ...existingAll]) {
+    const m = String(existing?.id || "").match(idRegex);
+    if (m) maxAgentNum = Math.max(maxAgentNum, Number(m[1]));
+  }
+  const nextAgentId = `${codePrefix}-AG-${String(maxAgentNum + 1).padStart(3, "0")}`;
+
+  const teamName = payload.team?.trim() || "Mở rộng";
+  const matchedTeamDef = Array.isArray(manifest.teams_structure)
+    ? manifest.teams_structure.find(
+        (t: any) => String(t?.name || "").trim().toLowerCase() === teamName.toLowerCase()
+      )
+    : null;
+
   const newAgent: AgentRecord = {
-    id: `${dept.code || "AG"}-AG-${String(idx + 1).padStart(3, "0")}`,
+    id: nextAgentId,
     employee_code: `NV-AI-${String(nextEmpNum).padStart(3, "0")}`,
     department_id: dept.id,
     department_name: dept.name,
@@ -613,7 +637,8 @@ export async function hrHireAgent(payload: {
     job_title: payload.job_title.trim(),
     role: payload.job_title.trim(),
     level: payload.level || "Specialist",
-    team: payload.team?.trim() || "Mở rộng",
+    team: teamName,
+    ...(matchedTeamDef?.id ? { team_id: String(matchedTeamDef.id) } : {}),
     ai_provider: payload.ai_provider || "google",
     ai_model: payload.ai_model || "gemini-2.5-flash",
     model_tier: payload.model_tier || `${payload.ai_provider || "google"} / ${payload.ai_model || "gemini-2.5-flash"}`,
@@ -635,8 +660,37 @@ export async function hrHireAgent(payload: {
 
   deptAgents.push(newAgent);
   manifest.agents = deptAgents;
+  if (Array.isArray(manifest.employee_profiles)) {
+    manifest.employee_profiles.push({
+      agent_id: newAgent.id,
+      employee_code: newAgent.employee_code,
+      display_name: newAgent.display_name,
+      job_title: newAgent.job_title,
+      team: newAgent.team,
+      ...(newAgent.team_id ? { team_id: newAgent.team_id } : {}),
+      functions: newAgent.task,
+      duties: newAgent.task,
+      skills: [],
+      ai_provider: newAgent.ai_provider,
+      ai_model: newAgent.ai_model,
+    });
+  }
   manifest.updated_at = nowStr();
   writeJsonSafe(manifestPath, manifest);
+
+  // Directly keep HR_AGENT_ROSTER_MASTER.json in sync even when corporate_engine.py is unavailable
+  const hrRosterPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM", "HR_AGENT_ROSTER_MASTER.json");
+  if (fs.existsSync(hrRosterPath)) {
+    const hrDoc = readJsonSafe<Record<string, any>>(hrRosterPath, { agents: [] });
+    const hrAgents = Array.isArray(hrDoc.agents) ? hrDoc.agents : [];
+    if (!hrAgents.some((a: any) => a.id === newAgent.id && a.department_id === dept.id)) {
+      hrAgents.push(newAgent);
+      hrDoc.agents = hrAgents;
+      hrDoc.total_agents = hrAgents.length;
+      hrDoc.updated_at = nowStr();
+      writeJsonSafe(hrRosterPath, hrDoc);
+    }
+  }
 
   await appendActivityLog({
     agent_id: newAgent.id,
@@ -806,6 +860,7 @@ export async function submitHrRequisition(payload: {
   target_agent_id?: string | null;
   requested_job_title: string;
   requested_level?: string;
+  requested_team?: string | null;
   preferred_provider?: string;
   preferred_model?: string;
   quantity?: number;
@@ -819,6 +874,7 @@ export async function submitHrRequisition(payload: {
   });
   const list = data.requisitions || [];
   const nextNum = list.length + 1;
+  const reqTeam = String(payload.requested_team || "").trim() || null;
   const item: HrRequisition = {
     req_id: `HR-REQ-${String(nextNum).padStart(4, "0")}`,
     request_type: payload.request_type || "REQUEST_HIRE",
@@ -827,6 +883,7 @@ export async function submitHrRequisition(payload: {
     target_agent_id: payload.target_agent_id || null,
     requested_job_title: payload.requested_job_title.trim(),
     requested_level: payload.requested_level || "Specialist",
+    requested_team: reqTeam,
     preferred_provider: payload.preferred_provider || "google",
     preferred_model: payload.preferred_model || "gemini-2.5-flash",
     quantity: Math.max(1, Number(payload.quantity || 1)),
@@ -890,6 +947,11 @@ export async function processHrRequisition(
   const title = hrPayload.job_title?.trim() || target.requested_job_title;
   const level = hrPayload.level || target.requested_level || "Specialist";
   const destDept = hrPayload.target_department_id || target.target_department || target.requesting_department;
+  // v2.5 Fix (P2 HR Requisition): Inherit `requested_team` from requisition when HR fulfillment omits `team`!
+  const inheritedTeam =
+    String(hrPayload.team || "").trim() ||
+    String(target.requested_team || "").trim() ||
+    "Cấp phát theo HR Requisition";
 
   if (target.request_type === "REQUEST_HIRE") {
     const autoName = hrPayload.display_name?.trim() || `Nhân sự ${target.req_id}`;
@@ -899,7 +961,7 @@ export async function processHrRequisition(
       codename: hrPayload.codename?.trim() || `${provider}_${model.replace(/[^a-z0-9]+/gi, "_")}_Agent`,
       job_title: title,
       level,
-      team: hrPayload.team || "Cấp phát theo HR Requisition",
+      team: inheritedTeam,
       ai_provider: provider,
       ai_model: model,
       model_tier: `${provider} / ${model}`,
@@ -907,10 +969,13 @@ export async function processHrRequisition(
       work_status: hrPayload.work_status || "WORKING",
     });
   } else if (target.target_agent_id) {
+    const explicitOrReqTeam =
+      String(hrPayload.team || "").trim() || String(target.requested_team || "").trim() || undefined;
     affectedAgent = await hrUpdateAgent(target.target_agent_id, {
       display_name: hrPayload.display_name,
       job_title: title,
       level,
+      ...(explicitOrReqTeam ? { team: explicitOrReqTeam } : {}),
       ai_provider: provider,
       ai_model: model,
       model_tier: `${provider} / ${model}`,

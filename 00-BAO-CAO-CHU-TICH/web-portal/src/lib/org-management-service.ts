@@ -186,6 +186,286 @@ function computeZoneCoord(index: number): { x: number; z: number; color: string 
   return { x, z, color: ZONE_PALETTE[index % ZONE_PALETTE.length] };
 }
 
+function normalizeAsciiSlug(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
+ * v2.5 Fix (P2 Canonical Rule Preservation):
+ * Resolve existing canonical department rule file (e.g. `Rule_for_Agents/departments/04_PHONG_MARKETING_RULES.md`
+ * or `09_PHONG_MARKETING_RULES.md`) instead of fabricating a duplicate `PHONG_MKT_RULES.md` and changing links!
+ */
+function resolveCanonicalDepartmentRuleRelPath(
+  root: string,
+  deptCode: string,
+  deptName: string,
+  prevManifest: Record<string, any>,
+  existingAgentsMd: string
+): { ruleFileRel: string; isExistingCanonical: boolean } {
+  const safeCheck = (rel: string): string | null => {
+    const clean = String(rel || "").trim().replace(/\\/g, "/");
+    if (!/^Rule_for_Agents\/departments\/[A-Za-z0-9_.-]+\.md$/i.test(clean)) return null;
+    if (fs.existsSync(path.join(root, clean))) return clean;
+    return null;
+  };
+
+  // 1. Explicit rule_file recorded in department.manifest.json
+  const fromManifest = safeCheck(prevManifest?.rule_file || "");
+  if (fromManifest) return { ruleFileRel: fromManifest, isExistingCanonical: true };
+
+  // 2. Existing canonical link inside current AGENTS.md
+  const linkMatches = Array.from(
+    String(existingAgentsMd || "").matchAll(/Rule_for_Agents\/departments\/([A-Za-z0-9_.-]+\.md)/gi)
+  );
+  for (const m of linkMatches) {
+    const found = safeCheck(`Rule_for_Agents/departments/${m[1]}`);
+    if (found) return { ruleFileRel: found, isExistingCanonical: true };
+  }
+
+  // 3. Scan Rule_for_Agents/departments/ for an existing numbered canonical rule matching this department
+  const rulesDir = path.join(root, "Rule_for_Agents", "departments");
+  if (fs.existsSync(rulesDir)) {
+    try {
+      const files = fs.readdirSync(rulesDir).filter((f) => /\.md$/i.test(f)).sort();
+      const codeUpper = normalizeAsciiSlug(deptCode);
+      const nameTokens = normalizeAsciiSlug(deptName)
+        .split("_")
+        .filter((t) => t.length >= 3 && !["PHONG", "BAN", "KHOI", "CONG", "TY", "VA"].includes(t));
+      const numberedFiles = files.filter((f) => /^\d+_/.test(f));
+      const searchPool = [...numberedFiles, ...files.filter((f) => !/^\d+_/.test(f))];
+
+      for (const f of searchPool) {
+        const up = f.toUpperCase();
+        if (codeUpper && (up.includes(`PHONG_${codeUpper}_RULES`) || up.includes(`_${codeUpper}_RULES`))) {
+          return { ruleFileRel: `Rule_for_Agents/departments/${f}`, isExistingCanonical: true };
+        }
+        if (nameTokens.length > 0 && nameTokens.some((tok) => up.includes(`_${tok}_`) || up.includes(`PHONG_${tok}`))) {
+          return { ruleFileRel: `Rule_for_Agents/departments/${f}`, isExistingCanonical: true };
+        }
+      }
+    } catch {}
+  }
+
+  return {
+    ruleFileRel: `Rule_for_Agents/departments/PHONG_${deptCode}_RULES.md`,
+    isExistingCanonical: false,
+  };
+}
+
+function formatTeamMemberBullet(e: OrgEmployeeInput): string {
+  const codePart = `\`${e.employee_code || "NV-AI"}\`${e.agent_id ? ` · \`${e.agent_id}\`` : ""}`;
+  const modelPart = `\`${e.ai_provider || "google"}/${e.ai_model || "gemini-2.5-flash"}\``;
+  const dutyText = (e.duties || e.functions || "Thực thi tác vụ chuyên môn theo phân công.").trim();
+  return `- **${e.display_name}** (${codePart}) — *${e.job_title}* [${modelPart}]: ${dutyText}`;
+}
+
+/**
+ * v2.5 Fix (P2 Governance Preservation on Department Save):
+ * Updates roster / director / headcount inside `AGENTS.md` while strictly preserving:
+ * - Existing canonical rule file links (`04_PHONG_MARKETING_RULES.md`, etc.)
+ * - Custom governance sections (5-team missions/SLAs, Watchdog 60-min mechanism, approval mandates, custom SOPs)
+ */
+function syncDepartmentAgentsMd(opts: {
+  existingMd: string;
+  deptName: string;
+  deptCode: string;
+  description: string;
+  director: OrgDirectorInput;
+  employees: OrgEmployeeInput[];
+  ruleFileRel: string;
+  teamsStructure?: Array<{ id?: string; name?: string; role_summary?: string; sla?: string; lead_agent_id?: string }>;
+}): string {
+  const { existingMd, deptName, deptCode, description, director, employees, ruleFileRel, teamsStructure } = opts;
+  const trimmedExisting = String(existingMd || "").trim();
+
+  // If no existing AGENTS.md, generate a clean initial charter
+  if (!trimmedExisting) {
+    return buildDepartmentAgentsMd(deptName, deptCode, description, director, employees, ruleFileRel);
+  }
+
+  // Case 1: Explicit managed roster markers present -> replace ONLY inside markers
+  const startMarker = "<!-- NEXTAI_ROSTER_START -->";
+  const endMarker = "<!-- NEXTAI_ROSTER_END -->";
+  const sIdx = trimmedExisting.indexOf(startMarker);
+  const eIdx = trimmedExisting.indexOf(endMarker);
+  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+    const innerRoster = buildDepartmentAgentsMd(deptName, deptCode, description, director, employees, ruleFileRel);
+    return (
+      trimmedExisting.slice(0, sIdx + startMarker.length) +
+      "\n" +
+      innerRoster +
+      "\n" +
+      trimmedExisting.slice(eIdx)
+    );
+  }
+
+  // Case 2: Split existing AGENTS.md into header + top-level `## ` sections so ALL custom governance sections stay verbatim!
+  const lines = trimmedExisting.split(/\r?\n/);
+  const headerLines: string[] = [];
+  const sections: Array<{ heading: string; body: string[] }> = [];
+  let curSec: { heading: string; body: string[] } | null = null;
+
+  for (const line of lines) {
+    if (/^##\s+/.test(line)) {
+      curSec = { heading: line, body: [] };
+      sections.push(curSec);
+    } else if (curSec) {
+      curSec.body.push(line);
+    } else {
+      headerLines.push(line);
+    }
+  }
+
+  const totalStaff = employees.length + 1;
+  const ts = nowStr();
+  const updatedHeader = headerLines.map((line) => {
+    let out = line;
+    if (/\*\*Cập nhật cơ cấu:\*\*/i.test(out)) {
+      out = out.replace(/(\*\*Cập nhật cơ cấu:\*\*\s*)[^·\n]+/i, `$1${ts} `);
+    }
+    if (/\*\*Tổng biên chế:\*\*/i.test(out)) {
+      out = out.replace(/(\*\*Tổng biên chế:\*\*\s*)\d+(\s*AI Agents)/i, `$1${totalStaff}$2`);
+    }
+    if (/^>\s*Cập nhật tự động bởi Hệ thống Quản lý Khối Văn phòng lúc/i.test(out)) {
+      out = `> Cập nhật tự động bởi Hệ thống Quản lý Khối Văn phòng lúc ${ts}`;
+    }
+    return out;
+  });
+
+  const teamsStructList = Array.isArray(teamsStructure) ? teamsStructure : [];
+  const hasRichTeams =
+    teamsStructList.length > 0 ||
+    sections.some((s) => s.body.some((b) => /^###\s+/.test(b)));
+
+  const rebuiltSections: string[] = [];
+  for (const sec of sections) {
+    const h = sec.heading;
+
+    // 1. Update Director section while keeping custom role prose if present
+    if (/ban chỉ huy|giám đốc phòng/i.test(h)) {
+      const hasCompactFormat = sec.body.some((l) => /^- \*\*.+\*\* \(`NV-AI/i.test(l));
+      if (hasCompactFormat) {
+        const preservedCustomLines = sec.body.filter(
+          (l) => !/^- \*\*.+\*\* \(`NV-AI/i.test(l) && !/^- \*\*Model AI:\*\*/i.test(l)
+        );
+        const dirLine = `- **${director.display_name}** (\`${director.employee_code || "NV-AI"}\`${director.agent_id ? ` · \`${director.agent_id}\`` : ""}) — *${director.job_title}*`;
+        const modelLine = `- **Model AI:** \`${director.ai_provider || "openai"}/${director.ai_model || "gpt-5"}\``;
+        const bodyOut = [dirLine, ...preservedCustomLines.filter((l) => l.trim() !== ""), modelLine];
+        rebuiltSections.push([h, ...bodyOut].join("\n"));
+      } else {
+        rebuiltSections.push(
+          [
+            h,
+            `- **Họ tên & Mã nhân sự:** ${director.display_name} (\`${director.employee_code || "NV-AI"}\`)`,
+            `- **Chức vụ:** ${director.job_title}`,
+            `- **Quyền hạn:** ${director.authority || "Điều phối toàn bộ nhân sự phòng, phê duyệt báo cáo gửi CEO/Chủ tịch."}`,
+            `- **Nhiệm vụ:** ${director.duties || "Nhận lệnh từ CEO/Chủ tịch, phân rã đầu việc cho nhân viên và kiểm soát chất lượng."}`,
+            `- **Kỹ năng lõi:** ${director.skills.join(", ") || "Quản trị phòng ban, điều phối AI Agents, kiểm soát KPI"}`,
+            `- **AI Model:** \`${director.ai_provider || "openai"}\` / \`${director.ai_model || "gpt-5.4"}\``,
+          ].join("\n")
+        );
+      }
+      continue;
+    }
+
+    // 2. Update Team Structure / Staff Roster section while preserving each team's Sứ mệnh & SLA metadata!
+    if (/cơ cấu.*nhóm|danh sách nhân viên/i.test(h)) {
+      if (hasRichTeams) {
+        // Parse existing ### team meta (Sứ mệnh, SLA, etc.) keyed by normalized team name
+        const existingTeamMeta = new Map<string, { title: string; metaLines: string[] }>();
+        const orderedTeamKeys: string[] = [];
+        let curTeamKey = "";
+        for (const bl of sec.body) {
+          const m = bl.match(/^###\s+(?:\d+\.\d+\.\s+)?(.+?)(?:\s*\(\d+\s*nhân sự\))?\s*$/i);
+          if (m) {
+            const cleanTitle = m[1].trim();
+            curTeamKey = cleanTitle.toLowerCase();
+            if (!existingTeamMeta.has(curTeamKey)) {
+              existingTeamMeta.set(curTeamKey, { title: cleanTitle, metaLines: [] });
+              orderedTeamKeys.push(curTeamKey);
+            }
+          } else if (curTeamKey) {
+            const trimmedBl = bl.trim();
+            const isMemberBullet = /^- \*\*.+\*\* \(`NV-AI[^`]*`(?: · `[^`]+`)?\) — \*.+\*/i.test(trimmedBl);
+            // V25-LOW-04: Preserve ALL custom team-level governance notes/bullets (not just Sứ mệnh/SLA!)
+            if (trimmedBl !== "" && !isMemberBullet) {
+              existingTeamMeta.get(curTeamKey)!.metaLines.push(bl);
+            }
+          }
+        }
+
+        // Group employees by team preserving order from existingMd -> teamsStructure -> remaining teams
+        const byTeam = new Map<string, { title: string; members: OrgEmployeeInput[] }>();
+        for (const k of orderedTeamKeys) {
+          byTeam.set(k, { title: existingTeamMeta.get(k)!.title, members: [] });
+        }
+        for (const t of teamsStructList) {
+          const tName = String(t.name || "").trim();
+          if (!tName || /ban chỉ huy/i.test(tName)) continue;
+          const k = tName.toLowerCase();
+          if (!byTeam.has(k)) byTeam.set(k, { title: tName, members: [] });
+        }
+        for (const emp of employees) {
+          const tName = String(emp.team || deptName).trim() || deptName;
+          const k = tName.toLowerCase();
+          if (!byTeam.has(k)) byTeam.set(k, { title: tName, members: [] });
+          byTeam.get(k)!.members.push(emp);
+        }
+
+        const outLines: string[] = [h, ""];
+        let subIdx = 0;
+        for (const [k, grp] of byTeam.entries()) {
+          if (grp.members.length === 0 && !existingTeamMeta.has(k)) continue;
+          subIdx += 1;
+          outLines.push(`### 2.${subIdx}. ${grp.title} (${grp.members.length} nhân sự)`);
+          const savedMeta = existingTeamMeta.get(k)?.metaLines || [];
+          if (savedMeta.length > 0) {
+            outLines.push(...savedMeta);
+          } else {
+            const def = teamsStructList.find((t) => String(t.name || "").trim().toLowerCase() === k);
+            if (def?.role_summary) outLines.push(`- **Sứ mệnh:** ${def.role_summary}`);
+            if (def?.sla) outLines.push(`- **SLA / Nhịp chạy:** ${def.sla}`);
+          }
+          for (const emp of grp.members) {
+            outLines.push(formatTeamMemberBullet(emp));
+          }
+          outLines.push("");
+        }
+        rebuiltSections.push(outLines.join("\n").trimEnd());
+      } else {
+        const empLines =
+          employees.length === 0
+            ? "- (Chưa có nhân viên bổ sung — Giám đốc phòng trực tiếp điều phối.)"
+            : employees
+                .map(
+                  (e, idx) =>
+                    `${idx + 1}. **${e.display_name}** (\`${e.employee_code || "NV-AI"}\`) — *${e.job_title}*\n` +
+                    `   - **Chức năng:** ${e.functions || "Chuyên trách tác vụ phòng ban"}\n` +
+                    `   - **Nhiệm vụ:** ${e.duties || "Thực thi đúng deadline & báo cáo chuẩn 6 hạng mục"}\n` +
+                    `   - **Kỹ năng:** ${e.skills.join(", ") || "Phân tích, tổng hợp, báo cáo"}\n` +
+                    `   - **AI Model:** \`${e.ai_provider || "google"}\` / \`${e.ai_model || "gemini-2.5-flash"}\``
+                )
+                .join("\n");
+        const updatedHeading = h.replace(/\(\d+\)/, `(${employees.length})`);
+        rebuiltSections.push([updatedHeading, empLines].join("\n"));
+      }
+      continue;
+    }
+
+    // 3. Preserve EVERY OTHER section (Watchdog 60-min mechanism, approval mandates, custom SOPs, rules) 100% VERBATIM!
+    rebuiltSections.push([h, ...sec.body].join("\n").trimEnd());
+  }
+
+  return [updatedHeader.join("\n").trimEnd(), "", ...rebuiltSections.flatMap((s) => [s, ""])].join("\n").trimEnd() + "\n";
+}
+
 function buildDepartmentAgentsMd(
   deptName: string,
   deptCode: string,
@@ -657,7 +937,13 @@ export function listOfficeDepartmentsWithStaff(): {
     const deptAbs = path.join(root, d.path || "");
     const manifestPath = path.join(deptAbs, "department.manifest.json");
     const manifest = readJsonSafe<any>(manifestPath, {});
-    const deptAgents = allAgents.filter((a) => a.department_id === d.id);
+    const hrDeptAgents = allAgents.filter((a) => a.department_id === d.id);
+    const deptAgents: any[] =
+      hrDeptAgents.length > 0
+        ? hrDeptAgents
+        : Array.isArray(manifest.agents)
+        ? manifest.agents.map((a: any) => ({ ...a, department_id: a.department_id || d.id }))
+        : [];
     const policy = policyById.get(d.id);
     const folderSlug = policy?.folder_slug || slugifyVietnamese(d.name);
 
@@ -731,7 +1017,16 @@ export function listOfficeDepartmentsWithStaff(): {
     }
     const teamsSummary = Array.from(teamCounter.entries()).map(([team, count]) => ({ team, count }));
 
-    const ruleFileRel = `Rule_for_Agents/departments/PHONG_${String(d.code || "DEPT").toUpperCase()}_RULES.md`;
+    const existingAgentsMdForList = fs.existsSync(path.join(deptAbs, "AGENTS.md"))
+      ? fs.readFileSync(path.join(deptAbs, "AGENTS.md"), "utf-8")
+      : "";
+    const { ruleFileRel } = resolveCanonicalDepartmentRuleRelPath(
+      root,
+      String(d.code || "DEPT").toUpperCase(),
+      String(d.name || ""),
+      manifest,
+      existingAgentsMdForList
+    );
 
     return {
       id: d.id,
@@ -1335,25 +1630,89 @@ export async function updateOfficeDepartment(
   };
   writeJsonSafe(hrPath, hrRoster);
 
-  // Update AGENTS.md, department.manifest.json, Rule file, BUSINESS DATA policy
-  const ruleFileRel = `Rule_for_Agents/departments/PHONG_${deptCode}_RULES.md`;
-  fs.mkdirSync(path.dirname(path.join(root, ruleFileRel)), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, ruleFileRel),
-    buildDepartmentRuleMd(name, deptCode, relPath, description, normalizedDirector, normalizedEmployees),
-    "utf-8"
+  // Update AGENTS.md, department.manifest.json, Rule file (PRESERVING canonical rule path & custom AGENTS.md governance!)
+  const manifestAbs = path.join(deptAbs, "department.manifest.json");
+  const prevManifest = readJsonSafe<any>(manifestAbs, {});
+  const prevTeamsStruct: any[] = Array.isArray(prevManifest?.teams_structure) ? prevManifest.teams_structure : [];
+
+  // V25-MED-04: Recompute `team_id` from `teams_structure` on every agent (prevents stale `team_id` when staff move teams!)
+  // AND clear any stale `lead_agent_id` in `teams_structure` if the former lead left that team or department!
+  if (prevTeamsStruct.length > 0) {
+    const teamIdByName = new Map<string, string>();
+    for (const t of prevTeamsStruct) {
+      const k = String(t?.name || "").trim().toLowerCase();
+      if (k && t?.id) teamIdByName.set(k, String(t.id));
+    }
+    for (const a of updatedDeptAgents) {
+      const tKey = String(a.team || "").trim().toLowerCase();
+      const resolvedTeamId = teamIdByName.get(tKey);
+      if (resolvedTeamId) {
+        a.team_id = resolvedTeamId;
+      } else {
+        delete a.team_id;
+      }
+    }
+    for (const ep of normalizedEmployees as any[]) {
+      const tKey = String(ep.team || "").trim().toLowerCase();
+      const resolvedTeamId = teamIdByName.get(tKey);
+      if (resolvedTeamId) ep.team_id = resolvedTeamId;
+      else delete ep.team_id;
+    }
+    // Re-sync hrRoster with refreshed team_id values
+    hrRoster.agents = [...otherAgents, ...updatedDeptAgents];
+    writeJsonSafe(hrPath, hrRoster);
+  }
+  const updatedTeamsStruct = prevTeamsStruct.map((t) => {
+    if (!t?.lead_agent_id) return t;
+    const leadAgent = updatedDeptAgents.find((a) => a.id === t.lead_agent_id);
+    const sameTeam =
+      leadAgent &&
+      ((leadAgent.team_id && t.id && leadAgent.team_id === t.id) ||
+        String(leadAgent.team || "").trim().toLowerCase() === String(t.name || "").trim().toLowerCase());
+    if (!sameTeam) {
+      const copy = { ...t };
+      delete copy.lead_agent_id;
+      return copy;
+    }
+    return t;
+  });
+
+  const agentsMdAbs = path.join(deptAbs, "AGENTS.md");
+  const existingAgentsMd = fs.existsSync(agentsMdAbs) ? fs.readFileSync(agentsMdAbs, "utf-8") : "";
+
+  const { ruleFileRel, isExistingCanonical } = resolveCanonicalDepartmentRuleRelPath(
+    root,
+    deptCode,
+    name,
+    prevManifest,
+    existingAgentsMd
   );
-  filesSynced.push(ruleFileRel);
+  if (!isExistingCanonical) {
+    fs.mkdirSync(path.dirname(path.join(root, ruleFileRel)), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ruleFileRel),
+      buildDepartmentRuleMd(name, deptCode, relPath, description, normalizedDirector, normalizedEmployees),
+      "utf-8"
+    );
+    filesSynced.push(ruleFileRel);
+  }
 
   fs.writeFileSync(
-    path.join(deptAbs, "AGENTS.md"),
-    buildDepartmentAgentsMd(name, deptCode, description, normalizedDirector, normalizedEmployees, ruleFileRel),
+    agentsMdAbs,
+    syncDepartmentAgentsMd({
+      existingMd: existingAgentsMd,
+      deptName: name,
+      deptCode,
+      description,
+      director: normalizedDirector,
+      employees: normalizedEmployees,
+      ruleFileRel,
+      teamsStructure: updatedTeamsStruct.length > 0 ? updatedTeamsStruct : undefined,
+    }),
     "utf-8"
   );
   filesSynced.push(`${relPath}/AGENTS.md`);
 
-  const manifestAbs = path.join(deptAbs, "department.manifest.json");
-  const prevManifest = readJsonSafe<any>(manifestAbs, {});
   writeJsonSafe(manifestAbs, {
     ...prevManifest,
     id: deptId,
@@ -1361,6 +1720,8 @@ export async function updateOfficeDepartment(
     name,
     description,
     mission: description,
+    rule_file: ruleFileRel,
+    ...(updatedTeamsStruct.length > 0 ? { teams_structure: updatedTeamsStruct } : {}),
     reports_to: input.reports_to || current.reports_to || "TỔNG GIÁM ĐỐC (CEO)",
     tier: input.tier || current.tier || "PHONG-BAN-CHUC-NANG",
     zone_color: zoneColor,

@@ -131,3 +131,23 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-02 18:02:43)
 - **Nguyên nhân gốc:** Thieu cong kiem toan doi khang doc lap truoc khi ban giao va de HTTP handler chay package.json/tsc cua workspace voi full process.env cua server.
 - **Rào chắn phòng ngừa:** Bat buoc 3 vong kiem toan doi khang doc lap (read-only red-team-auditor VERDICT: PASS) truoc khi ban giao; chi cho phep kiem tra artifact thuan in-process trong Web Portal, moi kiem tra ma nguon chay ngoai va chung thuc HMAC qua scope runtime:worker_attest.
+
+### ERR-025 — Gửi lại một yêu cầu tạo việc sinh thêm task dù worker bảo vệ run khỏi trùng
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 18:31:57)
+- **Nguyên nhân gốc:** API ghi task nghiệp vụ trước khi bộ điều phối đối chiếu khóa idempotency. Lần retry đã tạo ID task khác trước khi phát hiện xung đột payload của run.
+- **Rào chắn phòng ngừa:** Ghi receipt cho thao tác cha trước khi sinh task/assignment. Mỗi task con có khóa riêng. Test HTTP với cùng Idempotency-Key và kiểm đúng một task/run theo từng phòng ngay cả sau mất phản hồi.
+
+### ERR-026 — Nghiệm thu hoặc backup báo đạt khi thiếu bài kiểm nghiệp vụ, nội dung hoặc file thành phẩm
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-02 22:19:48)
+- **Nguyên nhân gốc:** Verifier ưu tiên fast suite khi có, report dùng preview giới hạn 400 ký tự và full DR chỉ xác minh tập file đã thu thập, có thể ít hơn danh sách trong SQLite.
+- **Rào chắn phòng ngừa:** Khóa bộ test theo task, lưu thành phẩm nguyên văn và đối soát mọi file theo SHA gốc. Thử một bài nghiệp vụ lỗi, một báo cáo vượt 400 ký tự, một gói thiếu file trước khi tuyên bố đủ.
+
+### ERR-027 — Watchdog quảng cáo nhân đôi số liệu và báo an toàn khi thiếu dữ liệu
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-03 07:25:10)
+- **Nguyên nhân gốc:** Gộp POS toàn cửa hàng vào Meta, cộng cả chiến dịch lẫn nhóm quảng cáo, thay danh sách cảnh báo bằng kết quả lượt lỗi.
+- **Rào chắn phòng ngừa:** Kiểm bằng fixture có một đơn trùng nguồn và một nhóm con. Khi mất API phải giữ cảnh báo, ghi độ phủ và trạng thái chưa đủ dữ liệu.
+
+### ERR-028 — Bẫy kế thừa NODE_TEST_CONTEXT và đồng bộ đường dẫn [param] trên Windows
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-03 10:25:25)
+- **Nguyên nhân gốc:** Khi Verifier chạy node --test trong tiến trình test cha, NODE_TEST_CONTEXT khiến test con bỏ qua toàn bộ tệp mà vẫn trả exit 0; đồng thời Test-Path không có -LiteralPath bỏ qua tệp route động [id].
+- **Rào chắn phòng ngừa:** Luôn xóa NODE_TEST_CONTEXT/TEST_CONTEXT khỏi env tiến trình con và fail-closed khi 0 test thực thi; luôn dùng -LiteralPath kèm đối chiếu SHA-256 khi đồng bộ mã nguồn giữa 1COMPANY và MINHCHAU.

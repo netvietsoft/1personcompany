@@ -32,6 +32,7 @@ export async function POST(req: Request) {
       target_agent_id: body.target_agent_id,
       requested_job_title: body.requested_job_title,
       requested_level: body.requested_level,
+      requested_team: body.requested_team || body.team || undefined,
       preferred_provider: body.preferred_provider,
       preferred_model: body.preferred_model,
       quantity: body.quantity,

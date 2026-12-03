@@ -203,6 +203,173 @@ function verifyMachineReceiptsWithKey(sqliteMod, dbPath, keyPath, expectedCheckR
   }
 }
 
+/**
+ * v2.5 Fix (P1 Full DR Completeness): Strictly audit EVERY required active valid row in `runtime_artifacts`
+ * against actual files on disk (existence + symlink/path containment + SHA-256 verification)!
+ * Never silently skip a missing or tampered artifact file.
+ */
+function auditRequiredArtifactsAgainstDisk(sqliteMod, dbPathToInspect, rootDir) {
+  const canonicalRoot = path.resolve(rootDir);
+  const missingArtifacts = [];
+  const corruptedArtifacts = [];
+  const verifiedPaths = new Set();
+  const requiredPaths = new Set();
+
+  const db = new sqliteMod.DatabaseSync(dbPathToInspect, { readOnly: true });
+  try {
+    // V25-MED-01: Query ALL runtime_artifacts rows (never omit blank paths or malformed validation_result!)
+    const rows = db
+      .prepare(
+        `SELECT id, run_id, output_relative_path, artifact_role, sha256, byte_size, validation_result
+         FROM runtime_artifacts`
+      )
+      .all();
+
+    for (const row of rows) {
+      let vr = {};
+      let malformedValidation = false;
+      try {
+        vr = row.validation_result ? JSON.parse(String(row.validation_result)) : {};
+      } catch {
+        malformedValidation = true;
+      }
+      // Skip only explicitly invalid or epoch-superseded artifacts; all active valid (or malformed) rows are REQUIRED!
+      if (!malformedValidation && (vr.valid === false || Boolean(vr.superseded_by_epoch))) continue;
+
+      const rawRel = String(row.output_relative_path || "").trim();
+      if (!rawRel) {
+        missingArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: "",
+          expected_sha256: String(row.sha256 || ""),
+          reason: "EMPTY_OUTPUT_RELATIVE_PATH",
+        });
+        continue;
+      }
+      if (malformedValidation) {
+        corruptedArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: toPosixRel(rawRel),
+          expected_sha256: String(row.sha256 || ""),
+          reason: "MALFORMED_VALIDATION_RESULT",
+        });
+        continue;
+      }
+      const posixRel = toPosixRel(rawRel);
+      requiredPaths.add(posixRel);
+
+      if (!isSafeRelativeBusinessPath(posixRel)) {
+        missingArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: String(row.sha256 || ""),
+          reason: "UNSAFE_RELATIVE_PATH",
+        });
+        continue;
+      }
+
+      let candidateAbs = "";
+      try {
+        candidateAbs = resolveInsideRoot(canonicalRoot, posixRel);
+      } catch (err) {
+        missingArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: String(row.sha256 || ""),
+          reason: `PATH_OR_SYMLINK_REJECTED: ${err?.message || err}`,
+        });
+        continue;
+      }
+
+      if (!fs.existsSync(candidateAbs)) {
+        missingArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: String(row.sha256 || ""),
+          reason: "MISSING_ON_DISK",
+        });
+        continue;
+      }
+
+      try {
+        const lst = fs.lstatSync(candidateAbs);
+        if (!lst.isFile() || lst.isSymbolicLink()) {
+          missingArtifacts.push({
+            artifact_id: row.id,
+            run_id: row.run_id,
+            artifact_role: row.artifact_role || "primary_report",
+            output_relative_path: posixRel,
+            expected_sha256: String(row.sha256 || ""),
+            reason: "NOT_REGULAR_FILE",
+          });
+          continue;
+        }
+      } catch (err) {
+        missingArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: String(row.sha256 || ""),
+          reason: `STAT_ERROR: ${err?.message || err}`,
+        });
+        continue;
+      }
+
+      const actualSha = sha256File(candidateAbs);
+      const expectedSha = String(row.sha256 || "").trim().toLowerCase();
+      // V25-MED-01: Require valid 64-hex SHA-256 on every required active artifact (never skip blank SHA!)
+      if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+        corruptedArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: expectedSha,
+          actual_sha256: actualSha,
+          reason: "MISSING_OR_INVALID_EXPECTED_SHA256",
+        });
+        continue;
+      }
+      if (actualSha.toLowerCase() !== expectedSha) {
+        corruptedArtifacts.push({
+          artifact_id: row.id,
+          run_id: row.run_id,
+          artifact_role: row.artifact_role || "primary_report",
+          output_relative_path: posixRel,
+          expected_sha256: expectedSha,
+          actual_sha256: actualSha,
+          reason: "SHA256_MISMATCH",
+        });
+        continue;
+      }
+
+      verifiedPaths.add(posixRel);
+    }
+  } finally {
+    db.close();
+  }
+
+  return {
+    complete: missingArtifacts.length === 0 && corruptedArtifacts.length === 0,
+    required_count: requiredPaths.size,
+    verified_count: verifiedPaths.size,
+    required_paths: Array.from(requiredPaths).sort(),
+    missing_artifacts: missingArtifacts,
+    corrupted_artifacts: corruptedArtifacts,
+  };
+}
+
 function collectBusinessFilesToBackup(sqliteMod, frozenDbPath, groupRoot) {
   const canonicalRoot = path.resolve(groupRoot);
   const collected = new Map(); // relPath -> category
@@ -444,9 +611,39 @@ function main() {
       };
     }
 
-    // 3. v2.4 Finding #6: Full DR scope captures linked artifacts + corporate config + HR + task/compliance ledgers!
+    // 3. v2.4 Finding #6 & v2.5 P1 Full DR Completeness:
+    // Audit EVERY required active artifact in frozen SQLite against disk + SHA-256 BEFORE emitting a full backup!
     const businessFiles = {};
+    let artifactAudit = {
+      complete: true,
+      required_count: 0,
+      verified_count: 0,
+      required_paths: [],
+      missing_artifacts: [],
+      corrupted_artifacts: [],
+    };
     if (scope !== "runtime-only") {
+      artifactAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, outDb, groupRoot);
+      if (!artifactAudit.complete) {
+        try {
+          fs.rmSync(outDir, { recursive: true, force: true });
+        } catch {}
+        const failPayload = {
+          ok: false,
+          complete: false,
+          mode: "backup",
+          scope: "full",
+          error: "INCOMPLETE_REQUIRED_ARTIFACTS",
+          message: `Full backup FAILED: ${artifactAudit.missing_artifacts.length} missing artifact(s), ${artifactAudit.corrupted_artifacts.length} SHA-256 mismatch(es) (${artifactAudit.verified_count}/${artifactAudit.required_count} verified).`,
+          required_artifacts_count: artifactAudit.required_count,
+          verified_artifacts_count: artifactAudit.verified_count,
+          missing_artifacts: artifactAudit.missing_artifacts,
+          corrupted_artifacts: artifactAudit.corrupted_artifacts,
+        };
+        console.error(JSON.stringify(failPayload, null, 2));
+        process.exit(1);
+      }
+
       const collected = collectBusinessFilesToBackup(sqliteMod, outDb, groupRoot);
       const businessOutRoot = path.join(outDir, "business");
       for (const [relPath, category] of collected.entries()) {
@@ -460,17 +657,32 @@ function main() {
           category,
         };
       }
+      // Double-check every required artifact made it into businessFiles AND passes post-copy SHA-256 audit (V25-MED-01 anti-TOCTOU)!
+      const missingInBundle = artifactAudit.required_paths.filter((p) => !businessFiles[p]);
+      const postCopyAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, outDb, businessOutRoot);
+      if (missingInBundle.length > 0 || !postCopyAudit.complete) {
+        try {
+          fs.rmSync(outDir, { recursive: true, force: true });
+        } catch {}
+        throw new Error(
+          `Full backup post-copy verification FAILED (missingInBundle=${missingInBundle.join(",") || "none"}, missing=${postCopyAudit.missing_artifacts.length}, corrupted=${postCopyAudit.corrupted_artifacts.length})`
+        );
+      }
     }
 
     const manifest = {
       format: scope === "runtime-only" ? "nextai-runtime-sqlite-bundle-v2" : "nextai-runtime-dr-bundle-v3",
       scope: scope === "runtime-only" ? "runtime-only" : "full",
+      complete: scope === "runtime-only" ? true : artifactAudit.complete,
       created_at: new Date().toISOString(),
       source_group_root: groupRoot,
       integrity: snapStats.integrity,
       runs_count: snapStats.runs_count,
       events_count: snapStats.events_count,
       artifacts_count: snapStats.artifacts_count,
+      required_artifacts_count: artifactAudit.required_count,
+      verified_artifacts_count: artifactAudit.verified_count,
+      required_artifact_paths: artifactAudit.required_paths,
       check_receipts_count: snapStats.check_receipts_count,
       attestation_key_present: Boolean(files["RUNTIME_ATTESTATION.key"]),
       attestation_key_sha256_prefix: files["RUNTIME_ATTESTATION.key"]
@@ -484,6 +696,7 @@ function main() {
       JSON.stringify(
         {
           ok: true,
+          complete: manifest.complete,
           mode: "backup",
           format: manifest.format,
           scope: manifest.scope,
@@ -492,6 +705,8 @@ function main() {
           runs_count: snapStats.runs_count,
           events_count: snapStats.events_count,
           artifacts_count: snapStats.artifacts_count,
+          required_artifacts_count: artifactAudit.required_count,
+          verified_artifacts_count: artifactAudit.verified_count,
           check_receipts_count: snapStats.check_receipts_count,
           files: Object.keys(files),
           business_files: Object.keys(businessFiles),
@@ -608,6 +823,33 @@ function main() {
         path.join(stagingDir, "RUNTIME_ATTESTATION.key"),
         Number(manifest.check_receipts_count || 0)
       );
+
+      // v2.5 Fix (P1 Full DR Completeness): For full bundles, verify EVERY required active artifact in SQLite
+      // exists inside bundle's `business/` AND matches SHA-256 + manifest.business_files BEFORE touching target!
+      const isFullRestoreBundle =
+        String(manifest.scope || "").toLowerCase() === "full" ||
+        manifest.format === "nextai-runtime-dr-bundle-v3";
+      if (isFullRestoreBundle) {
+        const stagedArtAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, stagedDbPath, businessInRoot);
+        const omittedFromManifest = stagedArtAudit.required_paths.filter((rel) => !manifestBusinessFiles[rel]);
+        if (!stagedArtAudit.complete || omittedFromManifest.length > 0) {
+          const detailObj = {
+            ok: false,
+            complete: false,
+            mode: "restore",
+            stage: "pre_swap_validation",
+            error: "INCOMPLETE_REQUIRED_ARTIFACTS",
+            required_artifacts_count: stagedArtAudit.required_count,
+            verified_artifacts_count: stagedArtAudit.verified_count,
+            missing_artifacts: stagedArtAudit.missing_artifacts,
+            corrupted_artifacts: stagedArtAudit.corrupted_artifacts,
+            omitted_from_manifest: omittedFromManifest,
+          };
+          throw new Error(
+            `Full restore aborted BEFORE swap — backup bundle missing/corrupted required artifacts (${stagedArtAudit.verified_count}/${stagedArtAudit.required_count} verified): ${JSON.stringify(detailObj)}`
+          );
+        }
+      }
 
       // 4. Snapshot ALL pre-existing target files (runtime + business) into rollbackDir BEFORE swapping!
       const backedUpEntries = []; // { label, targetAbs, backupAbs }
@@ -744,12 +986,25 @@ function main() {
           path.join(stateDir, "RUNTIME_ATTESTATION.key"),
           Number(manifest.check_receipts_count || 0)
         );
+        let postSwapArtAudit = { complete: true, required_count: 0, verified_count: 0, missing_artifacts: [], corrupted_artifacts: [] };
+        if (isFullRestoreBundle) {
+          postSwapArtAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, dbPath, groupRoot);
+          if (!postSwapArtAudit.complete) {
+            throw new Error(
+              `Post-swap required artifact verification FAILED (${postSwapArtAudit.verified_count}/${postSwapArtAudit.required_count} verified): ${JSON.stringify({
+                missing_artifacts: postSwapArtAudit.missing_artifacts,
+                corrupted_artifacts: postSwapArtAudit.corrupted_artifacts,
+              })}`
+            );
+          }
+        }
 
         swapSucceeded = true;
         console.log(
           JSON.stringify(
             {
               ok: true,
+              complete: true,
               mode: "restore",
               format: manifest.format || "nextai-runtime-sqlite-bundle-v2",
               target_root: groupRoot,
@@ -760,6 +1015,8 @@ function main() {
               restored_runs: finalStats.runs_count,
               restored_events: finalStats.events_count,
               restored_artifacts: finalStats.artifacts_count,
+              verified_required_artifacts: postSwapArtAudit.verified_count,
+              required_artifacts_count: postSwapArtAudit.required_count,
               restored_check_receipts: finalStats.check_receipts_count,
               verified_machine_receipts: postSwapAttest.verified,
               staged_verified_machine_receipts: stagedAttest.verified,

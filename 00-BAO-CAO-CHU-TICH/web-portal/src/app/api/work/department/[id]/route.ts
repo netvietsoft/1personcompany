@@ -127,6 +127,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         required_checks: Array.isArray(body.required_checks) ? body.required_checks : undefined,
         required_artifact_roles: Array.isArray(body.required_artifact_roles) ? body.required_artifact_roles : undefined,
         criteria_version: body.criteria_version ? Number(body.criteria_version) : undefined,
+        source_idempotency_key: idemKey ? `${idemScope}:${idemKey}` : undefined,
       });
       if (idemKey && ownsIdemSlot) {
         partialState = { task_id: task.task_id, task };

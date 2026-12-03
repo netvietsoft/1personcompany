@@ -282,6 +282,54 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-02 18:02:43"
+    },
+    {
+      "id": "ERR-025",
+      "title": "Gửi lại một yêu cầu tạo việc sinh thêm task dù worker bảo vệ run khỏi trùng",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Đo thấy gửi lại cùng lệnh tạo task phòng ban trả 409, có 2 task cho cùng yêu cầu, 1 task gắn run. Gói DR runtime-only khôi phục đủ bản ghi nhưng muốn lấy file đầu ra và sổ task phải phục hồi filesystem nghiệp vụ riêng.",
+      "root_cause": "API ghi task nghiệp vụ trước khi bộ điều phối đối chiếu khóa idempotency. Lần retry đã tạo ID task khác trước khi phát hiện xung đột payload của run.",
+      "guardrail": "Ghi receipt cho thao tác cha trước khi sinh task/assignment. Mỗi task con có khóa riêng. Test HTTP với cùng Idempotency-Key và kiểm đúng một task/run theo từng phòng ngay cả sau mất phản hồi.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 18:31:57"
+    },
+    {
+      "id": "ERR-026",
+      "title": "Nghiệm thu hoặc backup báo đạt khi thiếu bài kiểm nghiệp vụ, nội dung hoặc file thành phẩm",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Ca nghiệp vụ lỗi exit 1 nhưng unit_tests_pass chỉ chạy bài runtime và ghi PASS. Backend xuất 1239 ký tự, nội dung bàn giao còn 399 sau trim. DR full chấp nhận nguồn thiếu 1/2 artifact. Bản xuất không có metadata Git thiếu commit SHA trong 1 test; checkout đúng SHA đạt 48/48.",
+      "root_cause": "Verifier ưu tiên fast suite khi có, report dùng preview giới hạn 400 ký tự và full DR chỉ xác minh tập file đã thu thập, có thể ít hơn danh sách trong SQLite.",
+      "guardrail": "Khóa bộ test theo task, lưu thành phẩm nguyên văn và đối soát mọi file theo SHA gốc. Thử một bài nghiệp vụ lỗi, một báo cáo vượt 400 ký tự, một gói thiếu file trước khi tuyên bố đủ.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-02 22:19:48"
+    },
+    {
+      "id": "ERR-027",
+      "title": "Watchdog quảng cáo nhân đôi số liệu và báo an toàn khi thiếu dữ liệu",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Watchdog cộng trùng đơn và chi phí, báo an toàn khi mất dữ liệu, ghi đè báo cáo cùng giờ. Lưu phòng từ mẫu chung làm mất nội dung quản trị. Ba lỗi runtime của vòng trước còn tái hiện.",
+      "root_cause": "Gộp POS toàn cửa hàng vào Meta, cộng cả chiến dịch lẫn nhóm quảng cáo, thay danh sách cảnh báo bằng kết quả lượt lỗi.",
+      "guardrail": "Kiểm bằng fixture có một đơn trùng nguồn và một nhóm con. Khi mất API phải giữ cảnh báo, ghi độ phủ và trạng thái chưa đủ dữ liệu.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-03 07:25:10"
+    },
+    {
+      "id": "ERR-028",
+      "title": "Bẫy kế thừa NODE_TEST_CONTEXT và đồng bộ đường dẫn [param] trên Windows",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Phát hiện & xử lý 4 bẫy vận hành: NODE_TEST_CONTEXT làm node --test con bỏ qua test âm thầm; Test-Path PowerShell coi [id] là wildcard phải dùng -LiteralPath; getPool() cache kết nối MySQL khi test; T1 artifact cũ cần đánh superseded_by_epoch trong cùng transaction.",
+      "root_cause": "Khi Verifier chạy node --test trong tiến trình test cha, NODE_TEST_CONTEXT khiến test con bỏ qua toàn bộ tệp mà vẫn trả exit 0; đồng thời Test-Path không có -LiteralPath bỏ qua tệp route động [id].",
+      "guardrail": "Luôn xóa NODE_TEST_CONTEXT/TEST_CONTEXT khỏi env tiến trình con và fail-closed khi 0 test thực thi; luôn dùng -LiteralPath kèm đối chiếu SHA-256 khi đồng bộ mã nguồn giữa 1COMPANY và MINHCHAU.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-03 10:25:25"
     }
   ]
 }

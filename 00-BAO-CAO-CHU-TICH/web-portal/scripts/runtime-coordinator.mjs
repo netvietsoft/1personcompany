@@ -555,6 +555,32 @@ async function reconcileActiveRuns(db, supportedBackends) {
     }
 
     const evKey = `daemon:${job.job_id}:${st}`;
+    // v2.5 Fix (P1 Full Deliverable + V25-HIGH-02): Persist FULL UNTRUNCATED UTF-8 worker output to disk with SHA-256 BEFORE marking COMPLETED!
+    let persistedOutputMeta = null;
+    if (st === "COMPLETED") {
+      try {
+        const fullText = String(job.result_text || "");
+        const outputsDir = path.join(GROUP_ROOT, "00-BAO-CAO-CHU-TICH", ".runtime-outputs");
+        fs.mkdirSync(outputsDir, { recursive: true });
+        const safeFileName = `${String(run.id || "RUN").replace(/[^A-Za-z0-9._-]/g, "_")}.txt`;
+        const absOutPath = path.join(outputsDir, safeFileName);
+        const tmpOutPath = `${absOutPath}.${process.pid}.${Date.now()}.tmp`;
+        const buf = Buffer.from(fullText, "utf-8");
+        fs.writeFileSync(tmpOutPath, buf);
+        fs.renameSync(tmpOutPath, absOutPath);
+        persistedOutputMeta = {
+          output_file_rel: `00-BAO-CAO-CHU-TICH/.runtime-outputs/${safeFileName}`,
+          output_sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+          output_chars: fullText.length,
+          output_bytes: buf.byteLength,
+        };
+      } catch (persistErr) {
+        // V25-HIGH-02: Fail closed on disk write error — log and retry next reconcile tick instead of silently truncating to 400 chars!
+        lastError = `PersistFullOutput(${run.id}): ${persistErr?.message || persistErr}`;
+        continue;
+      }
+    }
+
     const guard = guardedUpdateRun(db, {
       runId: run.id,
       taskId: run.task_id,
@@ -568,7 +594,13 @@ async function reconcileActiveRuns(db, supportedBackends) {
           db,
           cur.id,
           `BACKEND_STATE_${st}`,
-          { job_id: job.job_id, status: st, output_preview: String(job.result_text || "").slice(0, 400), error: job.error || "" },
+          {
+            job_id: job.job_id,
+            status: st,
+            output_preview: String(job.result_text || "").slice(0, 400),
+            ...(persistedOutputMeta || {}),
+            error: job.error || "",
+          },
           evKey
         );
 
@@ -1146,7 +1178,7 @@ function drainOutboxVerified(db) {
           try {
             const artRows = db
               .prepare(
-                "SELECT output_relative_path, artifact_role, validation_result FROM runtime_artifacts WHERE run_id = ? ORDER BY CASE WHEN artifact_role = 'primary_report' THEN 0 ELSE 1 END, created_at ASC"
+                "SELECT output_relative_path, artifact_role, validation_result FROM runtime_artifacts WHERE run_id = ? ORDER BY CASE WHEN artifact_role = 'primary_report' THEN 0 ELSE 1 END, created_at DESC"
               )
               .all(String(payload.run_id));
             const validRow = artRows.find((a) => {
@@ -1230,6 +1262,7 @@ function drainOutboxVerified(db) {
         if (payload.acceptance_id) task.last_acceptance_id = String(payload.acceptance_id);
         if (incAttempt > 0) task.last_projected_attempt_no = incAttempt;
         if (payload.task_revision !== undefined) task.last_projected_task_revision = Number(payload.task_revision);
+        task.record_version = Number(task.record_version || 1) + 1;
         task.updated_at = nowVnStr();
         s.tasks[idx] = task;
         s.applied_operations = [...(Array.isArray(s.applied_operations) ? s.applied_operations.slice(-200) : []), op.operation_id];
@@ -1497,18 +1530,24 @@ const VERIFIER_CHILD_TIMEOUT_MS = Math.max(30_000, Number(process.env.NEXTAI_VER
 function findRunsNeedingVerification(db) {
   if (String(process.env.NEXTAI_DISABLE_AUTO_VERIFY || "").trim() === "1") return [];
   if (verifyingRunIds.size >= MAX_CONCURRENT_VERIFIERS) return [];
-  // R2-MED-02: Fetch up to 50 unverified runs so backed-off failures never starve newer runs!
+  // R2-MED-02 & v2.5 Hardening (V25-HIGH-04): Pick up BOTH never-verified runs AND runs whose epoch (`TIMELINE_EPOCH_REPLACED`) or completion changed AFTER last VERIFIER_COMPLETED!
   const rows = db
     .prepare(
-      `SELECT r.id, r.task_id, r.runtime, r.policy_snapshot
+      `SELECT r.id, r.task_id, r.runtime, r.policy_snapshot,
+              COALESCE((SELECT MAX(e.event_seq) FROM runtime_events e WHERE e.run_id = r.id AND e.event_type = 'VERIFIER_COMPLETED'), 0) AS last_verified_seq,
+              COALESCE((SELECT MAX(e.event_seq) FROM runtime_events e WHERE e.run_id = r.id AND e.event_type IN ('BACKEND_STATE_COMPLETED', 'TIMELINE_EPOCH_REPLACED', 'EPOCH_CHANGED', 'ACCEPTANCE_INVALIDATED_BY_EPOCH')), 0) AS last_trigger_seq
        FROM runtime_runs r
        WHERE r.run_state = 'SUCCEEDED'
          AND r.acceptance_state = 'PENDING'
          AND r.runtime IN ('native', 'paseo')
-         AND NOT EXISTS (
-           SELECT 1 FROM runtime_events e
-           WHERE e.run_id = r.id
-             AND e.event_type = 'VERIFIER_COMPLETED'
+         AND (
+           NOT EXISTS (
+             SELECT 1 FROM runtime_events e
+             WHERE e.run_id = r.id
+               AND e.event_type = 'VERIFIER_COMPLETED'
+           )
+           OR COALESCE((SELECT MAX(e.event_seq) FROM runtime_events e WHERE e.run_id = r.id AND e.event_type IN ('BACKEND_STATE_COMPLETED', 'TIMELINE_EPOCH_REPLACED', 'EPOCH_CHANGED', 'ACCEPTANCE_INVALIDATED_BY_EPOCH')), 0)
+              > COALESCE((SELECT MAX(e.event_seq) FROM runtime_events e WHERE e.run_id = r.id AND e.event_type = 'VERIFIER_COMPLETED'), 0)
          )
        ORDER BY r.updated_at ASC
        LIMIT 50`
@@ -1527,18 +1566,25 @@ function findRunsNeedingVerification(db) {
       )
       .get(r.id);
     let outputPreview = "";
+    let outputFileRel = "";
+    let outputSha256 = "";
     if (ev?.payload) {
       try {
-        outputPreview = String(JSON.parse(ev.payload)?.output_preview || "");
+        const parsed = JSON.parse(ev.payload);
+        outputPreview = String(parsed?.output_preview || "");
+        outputFileRel = String(parsed?.output_file_rel || "");
+        outputSha256 = String(parsed?.output_sha256 || "");
       } catch {}
     }
-    candidates.push({ runId: r.id, outputPreview });
+    const forceReverify = Number(r.last_verified_seq || 0) > 0 && Number(r.last_trigger_seq || 0) > Number(r.last_verified_seq || 0);
+    candidates.push({ runId: r.id, outputPreview, outputFileRel, outputSha256, force: forceReverify });
   }
   return candidates;
 }
 
 /**
- * HIGH-02 & R2-HIGH-02: Non-blocking child process verifier launcher!
+ * HIGH-02 & R2-HIGH-02 & v2.5 Full Deliverable: Non-blocking child process verifier launcher!
+ * - Passes FULL untruncated output via `--output-file` + `--output-sha256` (NEVER truncates deliverables to 400 chars!).
  * - Uses `stdio: ["ignore", "ignore", "pipe"]` so Windows 4 KB stdout pipe buffer can NEVER deadlock the child!
  * - Strips NUL bytes and wraps `spawn(...)` in try/catch so sync spawn throws can NEVER leak `verifyingRunIds`!
  * - Enforces a bounded watchdog timeout so wedged verifier children cannot occupy slots permanently!
@@ -1548,9 +1594,20 @@ function spawnBackgroundVerifier(item) {
   verifyingRunIds.add(item.runId);
   const safeRunId = String(item.runId || "").replace(/\0/g, "");
   const args = [VERIFIER_SCRIPT_PATH, "--root", GROUP_ROOT, "--run-id", safeRunId];
-  const safePreview = String(item.outputPreview || "").replace(/\0/g, "").slice(0, 2000);
-  if (safePreview) {
-    args.push("--output-preview", safePreview);
+  if (item.outputFileRel) {
+    const absOut = path.resolve(GROUP_ROOT, String(item.outputFileRel).replace(/\0/g, ""));
+    args.push("--output-file", absOut);
+    if (item.outputSha256) {
+      args.push("--output-sha256", String(item.outputSha256).replace(/\0/g, ""));
+    }
+  } else {
+    const safePreview = String(item.outputPreview || "").replace(/\0/g, "").slice(0, 2000);
+    if (safePreview) {
+      args.push("--output-preview", safePreview);
+    }
+  }
+  if (item.force) {
+    args.push("--force");
   }
   let stderrBuf = "";
   let child;

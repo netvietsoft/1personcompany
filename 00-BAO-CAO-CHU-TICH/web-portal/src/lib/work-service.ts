@@ -49,6 +49,7 @@ export interface ChairmanRequest {
   progress_pct: number;
   created_by: string;
   created_at: string;
+  source_idempotency_key?: string;
 }
 
 export interface CeoAssignment {
@@ -66,6 +67,7 @@ export interface CeoAssignment {
   escalation_note: string;
   created_at: string;
   updated_at: string;
+  source_idempotency_key?: string;
 }
 
 export type ExecutionStage =
@@ -101,6 +103,7 @@ export interface AgentTask {
   task_revision?: number;
   record_version?: number;
   criteria_version?: number;
+  source_idempotency_key?: string;
   required_checks?: string[];
   required_artifact_roles?: string[];
   last_projected_run_id?: string;
@@ -860,6 +863,7 @@ export async function createChairmanRequest(payload: {
   deadline?: string;
   auto_assign_departments?: string[];
   auto_cascade_to_agents?: boolean;
+  source_idempotency_key?: string;
 }): Promise<{
   request: ChairmanRequest;
   assignments_created: CeoAssignment[];
@@ -886,6 +890,7 @@ export async function createChairmanRequest(payload: {
 
   const ceoPath = getCeoBoardPath();
   const now = nowStr();
+  const srcIdem = String(payload.source_idempotency_key || "").trim();
 
   const { reqObj, createdAssignments, dispatchedTasks } = withFileLock(ceoPath, () => {
     const board = readJsonSafe<CeoBoardStore>(ceoPath, {
@@ -893,6 +898,26 @@ export async function createChairmanRequest(payload: {
       chairman_requests: [],
       ceo_assignments: [],
     });
+    // V25-MED-02: Close idempotency crash window between ceo_work_board.json write & work_idempotency partial update!
+    if (srcIdem) {
+      const existingReq = board.chairman_requests.find((r) => String(r.source_idempotency_key || "").trim() === srcIdem);
+      if (existingReq) {
+        const existingAsgs = board.ceo_assignments.filter((a) => a.chairman_request_id === existingReq.request_id);
+        const existingAsgIds = new Set(existingAsgs.map((a) => a.assignment_id));
+        const existingTasks: AgentTask[] = [];
+        for (const deptId of new Set(existingAsgs.map((a) => a.department_id))) {
+          const dept = (cfg.departments_registry || []).find((d: any) => d.id === deptId);
+          if (!dept) continue;
+          const tStore = readJsonSafe<DeptTasksStore>(getDeptTasksPath(dept.path), { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
+          for (const t of tStore.tasks || []) {
+            if (t.ceo_assignment_id && existingAsgIds.has(t.ceo_assignment_id)) {
+              existingTasks.push(t);
+            }
+          }
+        }
+        return { reqObj: existingReq, createdAssignments: existingAsgs, dispatchedTasks: existingTasks };
+      }
+    }
     const reqId = nextSequenceId("CH-REQ-", board.chairman_requests.map((r) => r.request_id));
     const reqItem: ChairmanRequest = {
       request_id: reqId,
@@ -904,6 +929,7 @@ export async function createChairmanRequest(payload: {
       progress_pct: 0,
       created_by: "Chủ tịch Tony Phạm",
       created_at: now,
+      ...(srcIdem ? { source_idempotency_key: srcIdem } : {}),
     };
     board.chairman_requests.unshift(reqItem);
 
@@ -949,8 +975,14 @@ export async function createChairmanRequest(payload: {
       if (shouldCascade && deptAgents.length > 0) {
         const specialist = deptAgents[1] || deptAgents[0];
         const tPath = getDeptTasksPath(dept.path);
+        const taskIdemKey = srcIdem ? `${srcIdem}:dept:${dept.id}` : "";
         const task = withFileLock(tPath, () => {
           const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.2.0", department_id: dept.id, tasks: [] });
+          // V25-R2-LOW-02: Deduplicate cascaded task on mid-loop crash recovery before ceo_work_board.json write!
+          if (taskIdemKey) {
+            const existingTask = store.tasks.find((t) => String(t.source_idempotency_key || "").trim() === taskIdemKey);
+            if (existingTask) return existingTask;
+          }
           // MED-04: Do NOT pre-write a fake synthetic run_id before Runtime Coordinator v2 actually creates one!
           const gov = inferDefaultTaskGovernance(dept.id, reqItem.title);
           const createdTask: AgentTask = {
@@ -972,7 +1004,9 @@ export async function createChairmanRequest(payload: {
             execution_stage: isBlockedCap ? "BLOCKED_CAPABILITY" : "QUEUED",
             execution_engine: "managed_v2",
             task_revision: gov.task_revision,
+            record_version: 1,
             criteria_version: gov.criteria_version,
+            ...(taskIdemKey ? { source_idempotency_key: taskIdemKey } : {}),
             required_checks: gov.required_checks,
             required_artifact_roles: gov.required_artifact_roles,
             run_id: "",
@@ -1229,6 +1263,7 @@ export async function createCeoAssignment(payload: {
   description?: string;
   priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   deadline?: string;
+  source_idempotency_key?: string;
 }): Promise<CeoAssignment> {
   seedDefaultWorkIfMissing();
   const sysCtrl = getSystemControlState();
@@ -1243,6 +1278,7 @@ export async function createCeoAssignment(payload: {
   const lead = allAgents.find((a) => a.department_id === dept.id);
   const now = nowStr();
   const ceoPath = getCeoBoardPath();
+  const srcIdem = String(payload.source_idempotency_key || "").trim();
 
   const asg = withFileLock(ceoPath, () => {
     const board = readJsonSafe<CeoBoardStore>(ceoPath, {
@@ -1250,6 +1286,11 @@ export async function createCeoAssignment(payload: {
       chairman_requests: [],
       ceo_assignments: [],
     });
+    // V25-MED-02: Close idempotency crash window between ceo_work_board.json write & work_idempotency partial update!
+    if (srcIdem) {
+      const existing = board.ceo_assignments.find((a) => String(a.source_idempotency_key || "").trim() === srcIdem);
+      if (existing) return existing;
+    }
     const created: CeoAssignment = {
       assignment_id: nextSequenceId("CEO-ASG-", board.ceo_assignments.map((a) => a.assignment_id)),
       chairman_request_id: payload.chairman_request_id || null,
@@ -1265,6 +1306,7 @@ export async function createCeoAssignment(payload: {
       escalation_note: "",
       created_at: now,
       updated_at: now,
+      ...(srcIdem ? { source_idempotency_key: srcIdem } : {}),
     };
     board.ceo_assignments.unshift(created);
     writeJsonSafe(ceoPath, board);
@@ -1410,6 +1452,7 @@ export async function createDepartmentAgentTask(payload: {
   required_checks?: string[];
   required_artifact_roles?: string[];
   criteria_version?: number;
+  source_idempotency_key?: string;
 }): Promise<AgentTask> {
   seedDefaultWorkIfMissing();
   const sysCtrl = getSystemControlState();
@@ -1436,6 +1479,14 @@ export async function createDepartmentAgentTask(payload: {
 
   const task = withFileLock(tPath, () => {
     const store = readJsonSafe<DeptTasksStore>(tPath, { schema_version: "1.1.0", department_id: dept.id, tasks: [] });
+    // v2.5 Hardening: Close crash window between agent_tasks.json write & work_idempotency partial update!
+    const srcIdem = String(payload.source_idempotency_key || "").trim();
+    if (srcIdem) {
+      const existingByIdem = store.tasks.find((x) => String(x.source_idempotency_key || "").trim() === srcIdem);
+      if (existingByIdem) {
+        return existingByIdem;
+      }
+    }
     const created: AgentTask = {
       task_id: nextSequenceId(`${dept.code}-T-`, store.tasks.map((x) => x.task_id)),
       ceo_assignment_id: payload.ceo_assignment_id || null,
@@ -1455,10 +1506,12 @@ export async function createDepartmentAgentTask(payload: {
       execution_stage: "QUEUED",
       execution_engine: "managed_v2",
       task_revision: 1,
+      record_version: 1,
       criteria_version:
         payload.criteria_version && Number(payload.criteria_version) >= 1
           ? Math.floor(Number(payload.criteria_version))
           : defaultGov.criteria_version,
+      ...(srcIdem ? { source_idempotency_key: srcIdem } : {}),
       required_checks: reqChecks,
       required_artifact_roles: reqRoles,
       issue_reason: "",

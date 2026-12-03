@@ -16,7 +16,7 @@ import fs from "fs";
 import http from "http";
 import os from "os";
 import path from "path";
-import { execFile, spawn } from "child_process";
+import { execFile, execFileSync, spawn } from "child_process";
 import { promisify } from "util";
 
 const execFileAsync = promisify(execFile);
@@ -89,14 +89,21 @@ function killChildProcessTree(child) {
   } catch {}
 }
 
-function registerJobKiller(jobId, killer) {
+function registerJobKiller(jobId, killer, childPid = null) {
   if (!jobId || typeof killer !== "function") return;
   activeKillers.set(jobId, killer);
   const job = jobsMap.get(jobId);
-  if (job && job.status === "CANCEL_REQUESTED") {
-    try {
-      killer();
-    } catch {}
+  if (job) {
+    // V25-R2-LOW-01: Persist spawned child PID on job record so crash-boot recovery can verify/kill real orphan PIDs!
+    if (Number.isFinite(childPid) && childPid > 0) {
+      job.pid = childPid;
+      persistJobsStore();
+    }
+    if (job.status === "CANCEL_REQUESTED") {
+      try {
+        killer();
+      } catch {}
+    }
   }
 }
 
@@ -225,15 +232,58 @@ let totalExecuted = 0;
 let totalWarmHits = 0;
 let totalCacheReadTokens = 0;
 
+function isPidAlive(pid) {
+  if (!Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function forceKillPidBestEffort(pid) {
+  if (!isPidAlive(pid)) return true;
+  try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 3000 });
+    } else {
+      process.kill(pid, "SIGKILL");
+    }
+  } catch {}
+  return !isPidAlive(pid);
+}
+
 function loadDurableStoresOnBoot() {
   const savedJobs = readJsonSafe(JOBS_PATH, { jobs: [] });
   let dirtyJobs = false;
   for (const j of Array.isArray(savedJobs.jobs) ? savedJobs.jobs : []) {
     if (!j || !j.job_id) continue;
-    // Honest boot recovery: any job left RUNNING/QUEUED from a dead daemon instance is dead
-    if (j.status === "RUNNING" || j.status === "QUEUED") {
+    // Honest boot recovery (V25-LOW-03): verify any persisted child PID is dead before marking CANCELLED/process_exited!
+    if (j.status === "CANCEL_REQUESTED") {
+      const pid = Number(j.pid || 0);
+      const exited = pid > 0 ? forceKillPidBestEffort(pid) : true;
+      if (exited) {
+        j.status = "CANCELLED";
+        j.activity_state = "cancelled";
+        j.process_exited = true;
+        j.pid = null;
+        j.error = j.error || "Tác vụ đã kết thúc do daemon khởi động lại sau lệnh hủy.";
+        j.finished_at = nowStr();
+        j.updated_at = j.finished_at;
+        dirtyJobs = true;
+      } else {
+        j.process_exited = false;
+        j.updated_at = nowStr();
+        dirtyJobs = true;
+      }
+    } else if (j.status === "RUNNING" || j.status === "QUEUED") {
+      const pid = Number(j.pid || 0);
+      if (pid > 0) forceKillPidBestEffort(pid);
       j.status = "FAILED";
       j.activity_state = "failed";
+      j.process_exited = true;
+      j.pid = null;
       j.error = "NextAI Local Daemon đã khởi động lại trước khi tác vụ hoàn tất.";
       j.finished_at = nowStr();
       j.updated_at = j.finished_at;
@@ -735,7 +785,7 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
     writeState("ONLINE");
 
     let res = await host.runTurn(promptWithImgs, limitMs, (killer) => {
-      registerJobKiller(jobId, killer);
+      registerJobKiller(jobId, killer, host.child?.pid ?? null);
     });
 
     // If resuming an expired/stale native conversation failed, auto-recover once with a fresh warm host!
@@ -754,7 +804,7 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
       wasResumed = false;
       wasWarmHit = false;
       res = await freshHost.runTurn(promptWithImgs, limitMs, (killer) => {
-        registerJobKiller(jobId, killer);
+        registerJobKiller(jobId, killer, freshHost.child?.pid ?? null);
       });
       host = freshHost;
     }
@@ -837,10 +887,14 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
       }
     };
     if (jobId) {
-      registerJobKiller(jobId, () => {
-        cancelled = true;
-        killChildProcessTree(child);
-      });
+      registerJobKiller(
+        jobId,
+        () => {
+          cancelled = true;
+          killChildProcessTree(child);
+        },
+        child.pid ?? null
+      );
     }
     const timer = setTimeout(() => {
       if (!done) {
@@ -952,10 +1006,14 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
     let done = false;
     let cancelled = false;
     if (jobId) {
-      registerJobKiller(jobId, () => {
-        cancelled = true;
-        killChildProcessTree(child);
-      });
+      registerJobKiller(
+        jobId,
+        () => {
+          cancelled = true;
+          killChildProcessTree(child);
+        },
+        child.pid ?? null
+      );
     }
     const timer = setTimeout(() => {
       if (!done) {
@@ -1163,10 +1221,14 @@ async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, t
     let done = false;
     let cancelled = false;
     if (jobId) {
-      registerJobKiller(jobId, () => {
-        cancelled = true;
-        killChildProcessTree(child);
-      });
+      registerJobKiller(
+        jobId,
+        () => {
+          cancelled = true;
+          killChildProcessTree(child);
+        },
+        child.pid ?? null
+      );
     }
     const timer = setTimeout(() => {
       if (!done) {
@@ -1297,6 +1359,7 @@ function enqueueDurableJob(reqBody) {
     permission_mode: permissionMode,
     status: "QUEUED",
     activity_state: "queued",
+    pid: null,
     engine: `${cliTool}/${model}`,
     native_session_id: "",
     warm_hit: false,
@@ -1401,6 +1464,7 @@ async function startJobExecution(job, req) {
     if (req.cliTool === "codex") runningCodex = Math.max(0, runningCodex - 1);
     if (req.sessionKey) busySessionKeys.delete(req.sessionKey);
     activeKillers.delete(job.job_id);
+    job.pid = null;
   }
 
   // v2.4 Finding #5: Transition CANCEL_REQUESTED -> CANCELLED ONLY HERE after child process has actually exited!
