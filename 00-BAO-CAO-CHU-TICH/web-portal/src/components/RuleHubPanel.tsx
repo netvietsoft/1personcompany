@@ -3,9 +3,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
+  Edit3,
   FileCheck2,
   FolderLock,
+  History,
   Plus,
+  RotateCcw,
+  Save,
   ShieldAlert,
   Sparkles,
   X,
@@ -27,6 +31,16 @@ export default function RuleHubPanel({
   const [data, setData] = useState<any>(null);
   const [selectedRuleKey, setSelectedRuleKey] = useState("core:index");
   const [busy, setBusy] = useState(false);
+
+  // In-web rule editor & revision history state
+  const [editingRule, setEditingRule] = useState(false);
+  const [draftContent, setDraftContent] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [savingRule, setSavingRule] = useState(false);
+  const [lastSaveMeta, setLastSaveMeta] = useState<{ doc_key: string; db_synced: boolean; version: number; updated_at: string } | null>(null);
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [revisions, setRevisions] = useState<any[]>([]);
+  const [loadingRevisions, setLoadingRevisions] = useState(false);
 
   // Filename builder & validator state
   const [fnTitle, setFnTitle] = useState("Bao Cao KPI Tuan");
@@ -162,6 +176,91 @@ export default function RuleHubPanel({
     ? coreRules.find((c) => `core:${c.key}` === selectedRuleKey)
     : deptRules.find((d) => `dept:${d.code}` === selectedRuleKey);
 
+  const isDirty = editingRule && activeDoc && draftContent !== (activeDoc.content || "");
+
+  const selectRuleDoc = (nextKey: string) => {
+    if (nextKey === selectedRuleKey) return;
+    if (isDirty && !window.confirm("Bạn đang có thay đổi chưa lưu. Bỏ thay đổi và chuyển sang bộ luật khác?")) {
+      return;
+    }
+    setEditingRule(false);
+    setEditNote("");
+    setShowRevisions(false);
+    setRevisions([]);
+    setSelectedRuleKey(nextKey);
+  };
+
+  const startEditActiveRule = () => {
+    if (!activeDoc) return;
+    setDraftContent(activeDoc.content || "");
+    setEditNote("");
+    setEditingRule(true);
+  };
+
+  const handleSaveRuleDoc = useCallback(async () => {
+    if (!activeDoc) return;
+    if (!draftContent.trim()) {
+      onNotify("Nội dung bộ luật không được để trống.", true);
+      return;
+    }
+    setSavingRule(true);
+    try {
+      const res = await fetch("/api/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_RULE_DOC",
+          doc_key: selectedRuleKey,
+          content: draftContent,
+          note: editNote.trim() || "Chỉnh sửa trực tiếp trên Web Portal",
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error || "Lưu bộ luật thất bại");
+      setLastSaveMeta({
+        doc_key: selectedRuleKey,
+        db_synced: Boolean(res.db_synced),
+        version: Number(res.version || 1),
+        updated_at: String(res.updated_at || ""),
+      });
+      onNotify(
+        res.db_synced
+          ? `Đã lưu '${res.rel_path}' vào tệp gốc & đồng bộ MySQL (v${res.version}).`
+          : `Đã lưu '${res.rel_path}' vào tệp gốc trên đĩa.`
+      );
+      setEditingRule(false);
+      setEditNote("");
+      await loadRules();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi lưu bộ luật", true);
+    } finally {
+      setSavingRule(false);
+    }
+  }, [activeDoc, draftContent, editNote, loadRules, onNotify, selectedRuleKey]);
+
+  const handleToggleRevisions = async () => {
+    if (showRevisions) {
+      setShowRevisions(false);
+      return;
+    }
+    setShowRevisions(true);
+    setLoadingRevisions(true);
+    try {
+      const res = await fetch("/api/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "GET_REVISIONS", doc_key: selectedRuleKey }),
+      }).then((r) => r.json());
+      if (res.ok) setRevisions(res.revisions || []);
+    } catch {
+      setRevisions([]);
+    } finally {
+      setLoadingRevisions(false);
+    }
+  };
+
+  const deptCount = summary?.dept_rules_total ?? deptRules.length;
+  const deptReady = summary?.dept_rules_ready ?? deptRules.length;
+
   return (
     <div className="rules-left-scope">
       <div className="metric-grid">
@@ -175,9 +274,9 @@ export default function RuleHubPanel({
         <div className="metric-card">
           <div className="metric-label">Luật riêng từng Phòng ban</div>
           <div className="metric-value" style={{ color: "var(--accent-blue)" }}>
-            {summary?.dept_rules_ready ?? 10}/{summary?.dept_rules_total ?? 10}
+            {deptReady}/{deptCount}
           </div>
-          <div className="metric-sub">Đủ 10/10 Orchestrators</div>
+          <div className="metric-sub">Đủ {deptReady}/{deptCount} Orchestrators</div>
         </div>
         <div className="metric-card">
           <div className="metric-label">Tuân thủ tên file cứng</div>
@@ -260,24 +359,27 @@ export default function RuleHubPanel({
         </form>
       </div>
 
-      {/* CENTRAL RULE VIEWER (5 CORE + 10 DEPARTMENT HARD RULES) */}
+      {/* CENTRAL RULE VIEWER & IN-WEB EDITOR (5 CORE + ALL DEPARTMENT HARD RULES) */}
       <div className="card">
         <div className="card-head">
           <h2><FolderLock size={16} /> <code>Rule_for_Agents/</code></h2>
+          <span className="muted" style={{ fontSize: "0.78rem" }}>
+            File gốc trên đĩa (100% AI Agents đọc trực tiếp) · Tự đồng bộ Mirror sang MySQL
+          </span>
         </div>
 
         <div className="dept-select-mobile">
           <select
             style={{ width: "100%", minHeight: 42, fontWeight: 600 }}
             value={selectedRuleKey}
-            onChange={(e) => setSelectedRuleKey(e.target.value)}
+            onChange={(e) => selectRuleDoc(e.target.value)}
           >
-            <optgroup label="5 Bộ luật cứng toàn Tập đoàn">
+            <optgroup label={`5 Bộ luật cứng toàn Tập đoàn`}>
               {coreRules.map((c) => (
                 <option key={c.key} value={`core:${c.key}`}>{c.title}</option>
               ))}
             </optgroup>
-            <optgroup label="Luật cứng riêng 10 Phòng ban">
+            <optgroup label={`Luật cứng riêng ${deptRules.length} Phòng ban`}>
               {deptRules.map((d) => (
                 <option key={d.code} value={`dept:${d.code}`}>PHONG-{d.code} — {d.name}</option>
               ))}
@@ -287,24 +389,24 @@ export default function RuleHubPanel({
 
         <div className="dept-layout">
           <div className="dept-list-desktop" style={{ borderRight: "1px solid var(--border-hairline)", paddingRight: 10 }}>
-            <div className="muted" style={{ fontWeight: 700, marginBottom: 6 }}>LUẬT TOÀN CÔNG TY (5)</div>
+            <div className="muted" style={{ fontWeight: 700, marginBottom: 6 }}>LUẬT TOÀN CÔNG TY ({coreRules.length})</div>
             {coreRules.map((c) => (
               <button
                 key={c.key}
                 className={`dept-item ${selectedRuleKey === `core:${c.key}` ? "selected" : ""}`}
-                onClick={() => setSelectedRuleKey(`core:${c.key}`)}
+                onClick={() => selectRuleDoc(`core:${c.key}`)}
               >
                 <b style={{ fontSize: "0.84rem" }}>{c.title}</b>
                 <span className="muted" style={{ fontSize: "0.74rem" }}>{c.rel}</span>
               </button>
             ))}
 
-            <div className="muted" style={{ fontWeight: 700, margin: "12px 0 6px" }}>LUẬT TỪNG PHÒNG BAN (10)</div>
+            <div className="muted" style={{ fontWeight: 700, margin: "12px 0 6px" }}>LUẬT TỪNG PHÒNG BAN ({deptRules.length})</div>
             {deptRules.map((d) => (
               <button
                 key={d.code}
                 className={`dept-item ${selectedRuleKey === `dept:${d.code}` ? "selected" : ""}`}
-                onClick={() => setSelectedRuleKey(`dept:${d.code}`)}
+                onClick={() => selectRuleDoc(`dept:${d.code}`)}
               >
                 <b style={{ fontSize: "0.83rem" }}>PHONG-{d.code} · {d.name}</b>
               </button>
@@ -314,28 +416,156 @@ export default function RuleHubPanel({
           <div style={{ minWidth: 0 }}>
             {activeDoc ? (
               <>
-                <div className="row-head" style={{ marginBottom: 8 }}>
-                  <code>{activeDoc.rel || activeDoc.rule_file}</code>
-                  <span className="pill pill-ok">Bắt buộc đọc trước khi chạy</span>
+                <div className="row-head" style={{ marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <code>{activeDoc.rel || activeDoc.rule_file}</code>
+                    {isDirty ? (
+                      <span className="pill pill-warn">Chưa lưu</span>
+                    ) : lastSaveMeta?.doc_key === selectedRuleKey ? (
+                      <span className="pill pill-ok">
+                        {lastSaveMeta.db_synced
+                          ? `Đã lưu tệp & MySQL (v${lastSaveMeta.version})`
+                          : "Đã lưu tệp gốc"}
+                      </span>
+                    ) : (
+                      <span className="pill pill-ok">Bắt buộc đọc trước khi chạy</span>
+                    )}
+                  </div>
+                  <div className="btn-row" style={{ gap: 6 }}>
+                    {!editingRule ? (
+                      <>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleToggleRevisions}>
+                          <History size={14} /> Lịch sử
+                        </button>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={startEditActiveRule}>
+                          <Edit3 size={14} /> Chỉnh sửa
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={savingRule}
+                          onClick={() => {
+                            setEditingRule(false);
+                            setDraftContent(activeDoc.content || "");
+                            setEditNote("");
+                          }}
+                        >
+                          <X size={14} /> Hủy
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={savingRule}
+                          onClick={handleSaveRuleDoc}
+                        >
+                          <Save size={14} /> {savingRule ? "Đang lưu..." : "Lưu thay đổi"}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <pre
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    fontFamily: "inherit",
-                    fontSize: "0.88rem",
-                    lineHeight: 1.6,
-                    margin: 0,
-                    padding: 14,
-                    background: "#f8fafc",
-                    border: "1px solid var(--border-hairline)",
-                    borderRadius: 12,
-                    maxHeight: 520,
-                    overflowY: "auto",
-                  }}
-                >
-                  {activeDoc.content}
-                </pre>
+
+                {editingRule ? (
+                  <div className="form-stack" style={{ gap: 8 }}>
+                    <input
+                      placeholder="Ghi chú lý do chỉnh sửa (tùy chọn, lưu vào lịch sử phiên bản)..."
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                    />
+                    <textarea
+                      value={draftContent}
+                      onChange={(e) => setDraftContent(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                          e.preventDefault();
+                          handleSaveRuleDoc();
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        minHeight: 460,
+                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                        fontSize: "0.85rem",
+                        lineHeight: 1.6,
+                        padding: 14,
+                        borderRadius: 12,
+                        border: "1px solid var(--accent-blue)",
+                        background: "#ffffff",
+                        resize: "vertical",
+                      }}
+                    />
+                    <div className="row-head muted" style={{ fontSize: "0.78rem" }}>
+                      <span>
+                        {draftContent.split(/\r?\n/).length} dòng · {draftContent.length.toLocaleString("vi-VN")} ký tự · Nhấn Ctrl+S để lưu nhanh
+                      </span>
+                      <span>Lưu xuống tệp gốc Markdown & mirror sang MySQL</span>
+                    </div>
+                  </div>
+                ) : (
+                  <pre
+                    style={{
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      fontFamily: "inherit",
+                      fontSize: "0.88rem",
+                      lineHeight: 1.6,
+                      margin: 0,
+                      padding: 14,
+                      background: "#f8fafc",
+                      border: "1px solid var(--border-hairline)",
+                      borderRadius: 12,
+                      maxHeight: 520,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {activeDoc.content}
+                  </pre>
+                )}
+
+                {showRevisions && (
+                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border-hairline)" }}>
+                    <div className="row-head" style={{ marginBottom: 8 }}>
+                      <b style={{ fontSize: "0.84rem" }}>Lịch sử phiên bản (MySQL Mirror)</b>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowRevisions(false)}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                    {loadingRevisions ? (
+                      <p className="muted">Đang tải lịch sử...</p>
+                    ) : revisions.length === 0 ? (
+                      <p className="muted">Chưa có lịch sử chỉnh sửa trong MySQL cho tài liệu này.</p>
+                    ) : (
+                      <div className="list-stack">
+                        {revisions.map((rev: any) => (
+                          <div className="list-row" key={rev.id} style={{ padding: "8px 10px" }}>
+                            <div className="row-head">
+                              <span>
+                                <code>v{rev.version}</code> <b>{rev.updated_by}</b>{" "}
+                                <span className="muted">· {rev.created_at}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setDraftContent(rev.content_md || "");
+                                  setEditNote(`Khôi phục từ phiên bản v${rev.version}`);
+                                  setEditingRule(true);
+                                  onNotify(`Đã nạp bản v${rev.version} vào trình chỉnh sửa — kiểm tra rồi bấm Lưu.`);
+                                }}
+                              >
+                                <RotateCcw size={13} /> Nạp bản này
+                              </button>
+                            </div>
+                            {rev.note && <div className="muted" style={{ fontSize: "0.8rem" }}>{rev.note}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <p className="muted">Chọn 1 bộ luật để xem chi tiết.</p>

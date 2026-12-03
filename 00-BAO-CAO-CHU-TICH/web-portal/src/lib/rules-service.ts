@@ -1,6 +1,16 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { getCompanyConfig, getGroupRoot, readJsonSafe, writeJsonSafe } from "./corp-service";
+import { getPool, probeMySql } from "./db";
+
+export const CORE_RULE_SPECS = [
+  { key: "index", title: "00. Bảng lệnh đọc trước (Pre-Flight Gate)", rel: "Rule_for_Agents/00_INDEX_READ_FIRST.md" },
+  { key: "corporate", title: "01. Luật cứng toàn Tập đoàn", rel: "Rule_for_Agents/01_CORPORATE_HARD_RULES.md" },
+  { key: "redlines", title: "02. 15 Việc TUYỆT ĐỐI CẤM (Red Lines)", rel: "Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md" },
+  { key: "naming", title: "03. Luật cứng đặt tên File & Báo cáo", rel: "Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md" },
+  { key: "post_task", title: "04. Bắt buộc 6 mục sau khi xong việc", rel: "Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md" },
+] as const;
 
 export const HARD_FILENAME_REGEX =
   /^[A-Za-z0-9-]+_[A-Za-z0-9-]+_PHONG-[A-Za-z0-9-]+_(0[1-9]|[12][0-9]|3[01])_(0[1-9]|1[0-2])_[0-9]{4}\.[A-Za-z0-9]+$/;
@@ -98,13 +108,7 @@ export function getRuleHubOverview() {
   const manifest = readJsonSafe<any>(path.join(ruleRoot, "rules_manifest.json"), {});
   const ledgerDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "06-KY-UC-VA-KINH-NGHIEM");
 
-  const coreFiles = [
-    { key: "index", title: "00. Bảng lệnh đọc trước (Pre-Flight Gate)", rel: "Rule_for_Agents/00_INDEX_READ_FIRST.md" },
-    { key: "corporate", title: "01. Luật cứng toàn Tập đoàn", rel: "Rule_for_Agents/01_CORPORATE_HARD_RULES.md" },
-    { key: "redlines", title: "02. 15 Việc TUYỆT ĐỐI CẤM (Red Lines)", rel: "Rule_for_Agents/02_DO_NOT_DO_RED_LINES.md" },
-    { key: "naming", title: "03. Luật cứng đặt tên File & Báo cáo", rel: "Rule_for_Agents/03_FILE_NAMING_HARD_RULE.md" },
-    { key: "post_task", title: "04. Bắt buộc 6 mục sau khi xong việc", rel: "Rule_for_Agents/04_POST_TASK_MANDATORY_PROTOCOL.md" },
-  ].map((item) => {
+  const coreFiles = CORE_RULE_SPECS.map((item) => {
     const abs = path.join(root, item.rel);
     return {
       ...item,
@@ -414,4 +418,686 @@ export function deleteDepartmentPostTaskLog(params: {
     writeJsonlAtomic(logsPath, kept);
   }
   return { removed_count: removed, remaining_count: kept.length };
+}
+
+// ============================================================================
+// IN-WEB EDITING & MYSQL MIRROR FOR RULE_FOR_AGENTS, VISION, ERRORS & PLAYBOOKS
+// Source of Truth: Markdown/JSON files on disk (100% AI Agents read directly).
+// MySQL Mirror: `corporate_knowledge_docs` + `corporate_knowledge_revisions` +
+//               `distilled_errors` + `proven_playbooks` (best-effort audit & search).
+// ============================================================================
+
+function realpathNativeSafe(p: string): string {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native ? fs.realpathSync.native(resolved) : fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function assertContainedInDir(baseDir: string, targetAbs: string, label: string): void {
+  const baseReal = realpathNativeSafe(baseDir);
+  const targetParentReal = realpathNativeSafe(path.dirname(targetAbs));
+  const checkPath = fs.existsSync(targetAbs) ? realpathNativeSafe(targetAbs) : path.join(targetParentReal, path.basename(targetAbs));
+  const bNorm = process.platform === "win32" ? baseReal.toLowerCase() : baseReal;
+  const cNorm = process.platform === "win32" ? checkPath.toLowerCase() : checkPath;
+  const rel = path.relative(bNorm, cNorm);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Chặn đường dẫn thoát phạm vi '${label}': '${targetAbs}'.`);
+  }
+  if (fs.existsSync(targetAbs)) {
+    const lst = fs.lstatSync(targetAbs);
+    if (lst.isSymbolicLink()) {
+      throw new Error(`Từ chối ghi đè symlink tại '${targetAbs}'.`);
+    }
+  }
+}
+
+function writeTextAtomic(filePath: string, content: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, content, "utf-8");
+  fs.renameSync(tmp, filePath);
+}
+
+function sha256Text(content: string): string {
+  return crypto.createHash("sha256").update(content, "utf-8").digest("hex");
+}
+
+let knowledgeTablesReady = false;
+
+export async function ensureKnowledgeDocTables(): Promise<boolean> {
+  const dbStatus = await probeMySql();
+  if (!dbStatus.connected) return false;
+  if (knowledgeTablesReady) return true;
+  try {
+    const pool = getPool();
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS corporate_knowledge_docs (
+        doc_key VARCHAR(120) PRIMARY KEY,
+        doc_type ENUM('CORE_RULE','DEPT_RULE','VISION') NOT NULL,
+        department_id VARCHAR(80) DEFAULT NULL,
+        rel_path VARCHAR(300) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        content_md MEDIUMTEXT NOT NULL,
+        sha256 CHAR(64) NOT NULL,
+        version INT NOT NULL DEFAULT 1,
+        updated_by VARCHAR(120) NOT NULL DEFAULT 'Chủ tịch',
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_ckd_type (doc_type),
+        INDEX idx_ckd_dept (department_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS corporate_knowledge_revisions (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        doc_key VARCHAR(120) NOT NULL,
+        version INT NOT NULL DEFAULT 1,
+        sha256 CHAR(64) NOT NULL,
+        content_md MEDIUMTEXT NOT NULL,
+        updated_by VARCHAR(120) NOT NULL DEFAULT 'Chủ tịch',
+        note VARCHAR(300) DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_ckr_doc_ver (doc_key, version)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    knowledgeTablesReady = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getScopedKnowledgeDocKey(rawDocKey: string): string {
+  const cfg = getCompanyConfig();
+  const companyId = String(cfg?.company_id || cfg?.id || path.basename(getGroupRoot()) || "default")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .slice(0, 56);
+  const cleanKey = String(rawDocKey || "").trim();
+  if (cleanKey.startsWith(`${companyId}::`)) return cleanKey.slice(0, 120);
+  return `${companyId}::${cleanKey}`.slice(0, 120);
+}
+
+async function mirrorKnowledgeDocToMySql(doc: {
+  doc_key: string;
+  doc_type: "CORE_RULE" | "DEPT_RULE" | "VISION";
+  department_id?: string | null;
+  rel_path: string;
+  title: string;
+  content_md: string;
+  sha256: string;
+  updated_by?: string;
+  note?: string;
+}): Promise<{ db_synced: boolean; version: number }> {
+  try {
+    const ready = await ensureKnowledgeDocTables();
+    if (!ready) return { db_synced: false, version: 1 };
+    const scopedKey = getScopedKnowledgeDocKey(doc.doc_key);
+    const pool = getPool();
+    const [existingRows] = await pool.query(
+      "SELECT sha256, version FROM corporate_knowledge_docs WHERE doc_key = ? LIMIT 1",
+      [scopedKey]
+    );
+    const prev = Array.isArray(existingRows) && existingRows[0] ? (existingRows[0] as { sha256?: string; version?: number }) : null;
+    const unchanged = prev && prev.sha256 === doc.sha256;
+    const nextVersion = prev ? (unchanged ? Number(prev.version || 1) : Number(prev.version || 1) + 1) : 1;
+    const actor = (doc.updated_by || "Chủ tịch").trim().slice(0, 120) || "Chủ tịch";
+
+    await pool.execute(
+      `INSERT INTO corporate_knowledge_docs (doc_key, doc_type, department_id, rel_path, title, content_md, sha256, version, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         doc_type=VALUES(doc_type),
+         department_id=VALUES(department_id),
+         rel_path=VALUES(rel_path),
+         title=VALUES(title),
+         content_md=VALUES(content_md),
+         sha256=VALUES(sha256),
+         version=VALUES(version),
+         updated_by=VALUES(updated_by)`,
+      [scopedKey, doc.doc_type, doc.department_id || null, doc.rel_path, doc.title, doc.content_md, doc.sha256, nextVersion, actor]
+    );
+
+    if (!unchanged) {
+      await pool.execute(
+        `INSERT INTO corporate_knowledge_revisions (doc_key, version, sha256, content_md, updated_by, note)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [scopedKey, nextVersion, doc.sha256, doc.content_md, actor, (doc.note || "").trim().slice(0, 300)]
+      );
+    }
+
+    return { db_synced: true, version: nextVersion };
+  } catch {
+    return { db_synced: false, version: 1 };
+  }
+}
+
+export async function syncKnowledgeDocsToMySql(): Promise<{ synced_count: number; db_connected: boolean }> {
+  const ready = await ensureKnowledgeDocTables();
+  if (!ready) return { synced_count: 0, db_connected: false };
+
+  const root = getGroupRoot();
+  const manifest = readJsonSafe<any>(path.join(root, "Rule_for_Agents", "rules_manifest.json"), {});
+  let syncedCount = 0;
+
+  for (const c of CORE_RULE_SPECS) {
+    const abs = path.join(root, c.rel);
+    if (!fs.existsSync(abs)) continue;
+    const content = fs.readFileSync(abs, "utf-8");
+    const r = await mirrorKnowledgeDocToMySql({
+      doc_key: `core:${c.key}`,
+      doc_type: "CORE_RULE",
+      rel_path: c.rel,
+      title: c.title,
+      content_md: content,
+      sha256: sha256Text(content),
+      updated_by: "NextAI Sync",
+      note: "Đồng bộ từ tệp gốc",
+    });
+    if (r.db_synced) syncedCount++;
+  }
+
+  for (const d of manifest.department_rules || []) {
+    if (!d?.code || !d?.rule_file) continue;
+    const abs = path.join(root, d.rule_file);
+    if (!fs.existsSync(abs)) continue;
+    const content = fs.readFileSync(abs, "utf-8");
+    const r = await mirrorKnowledgeDocToMySql({
+      doc_key: `dept:${d.code}`,
+      doc_type: "DEPT_RULE",
+      department_id: d.department_id || null,
+      rel_path: String(d.rule_file),
+      title: `PHONG-${d.code} — ${d.name || d.code}`,
+      content_md: content,
+      sha256: sha256Text(content),
+      updated_by: "NextAI Sync",
+      note: "Đồng bộ từ tệp gốc",
+    });
+    if (r.db_synced) syncedCount++;
+  }
+
+  const visionRel = "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md";
+  const visionAbs = path.join(root, visionRel);
+  if (fs.existsSync(visionAbs)) {
+    const content = fs.readFileSync(visionAbs, "utf-8");
+    const r = await mirrorKnowledgeDocToMySql({
+      doc_key: "vision:main",
+      doc_type: "VISION",
+      rel_path: visionRel,
+      title: "Tầm nhìn · Sứ mệnh · Sản phẩm (VISION_MISSION_PRODUCTS.md)",
+      content_md: content,
+      sha256: sha256Text(content),
+      updated_by: "NextAI Sync",
+      note: "Đồng bộ từ tệp gốc",
+    });
+    if (r.db_synced) syncedCount++;
+  }
+
+  return { synced_count: syncedCount, db_connected: true };
+}
+
+export async function updateRuleDocument(params: {
+  doc_key: string;
+  content: string;
+  updated_by?: string;
+  note?: string;
+}): Promise<{
+  doc_key: string;
+  rel_path: string;
+  title: string;
+  sha256: string;
+  bytes: number;
+  lines: number;
+  db_synced: boolean;
+  version: number;
+  updated_at: string;
+}> {
+  const docKey = String(params.doc_key || "").trim();
+  const content = String(params.content ?? "");
+  if (!docKey) throw new Error("Thiếu doc_key của tài liệu luật cần lưu.");
+  if (!content.trim()) throw new Error("Nội dung bộ luật không được để trống.");
+
+  const root = getGroupRoot();
+  const ruleRoot = path.join(root, "Rule_for_Agents");
+  const manifest = readJsonSafe<any>(path.join(ruleRoot, "rules_manifest.json"), {});
+
+  let relPath = "";
+  let title = "";
+  let docType: "CORE_RULE" | "DEPT_RULE" = "CORE_RULE";
+  let deptId: string | null = null;
+
+  if (docKey.startsWith("core:")) {
+    const k = docKey.slice(5);
+    const spec = CORE_RULE_SPECS.find((c) => c.key === k);
+    if (!spec) throw new Error(`Không tìm thấy luật lõi '${docKey}' trong danh sách cho phép.`);
+    relPath = spec.rel;
+    title = spec.title;
+    docType = "CORE_RULE";
+  } else if (docKey.startsWith("dept:")) {
+    const code = docKey.slice(5);
+    const deptRule = (manifest.department_rules || []).find((d: any) => String(d.code) === code);
+    if (!deptRule?.rule_file) throw new Error(`Không tìm thấy luật phòng ban '${docKey}' trong rules_manifest.json.`);
+    relPath = String(deptRule.rule_file);
+    title = `PHONG-${deptRule.code} — ${deptRule.name || deptRule.code}`;
+    docType = "DEPT_RULE";
+    deptId = deptRule.department_id || null;
+  } else {
+    throw new Error(`Khóa tài liệu '${docKey}' không hợp lệ (chỉ chấp nhận core:* hoặc dept:*).`);
+  }
+
+  const targetAbs = path.resolve(root, relPath);
+  assertContainedInDir(ruleRoot, targetAbs, "Rule_for_Agents");
+
+  const normalizedContent = content.endsWith("\n") ? content : content + "\n";
+  writeTextAtomic(targetAbs, normalizedContent);
+
+  const digest = sha256Text(normalizedContent);
+  const mirror = await mirrorKnowledgeDocToMySql({
+    doc_key: docKey,
+    doc_type: docType,
+    department_id: deptId,
+    rel_path: relPath,
+    title,
+    content_md: normalizedContent,
+    sha256: digest,
+    updated_by: params.updated_by || "Chủ tịch (Web Portal)",
+    note: params.note || "Chỉnh sửa trực tiếp trên Web Portal",
+  });
+
+  return {
+    doc_key: docKey,
+    rel_path: relPath,
+    title,
+    sha256: digest,
+    bytes: Buffer.byteLength(normalizedContent, "utf-8"),
+    lines: normalizedContent.split(/\r?\n/).length,
+    db_synced: mirror.db_synced,
+    version: mirror.version,
+    updated_at: nowParts().iso,
+  };
+}
+
+export async function getRuleDocumentRevisions(
+  docKey: string,
+  limit = 15
+): Promise<Array<{ id: number; version: number; sha256: string; updated_by: string; note: string; created_at: string; content_md: string }>> {
+  const key = String(docKey || "").trim();
+  if (!key) return [];
+  try {
+    const ready = await ensureKnowledgeDocTables();
+    if (!ready) return [];
+    const scopedKey = getScopedKnowledgeDocKey(key);
+    const pool = getPool();
+    const [rows] = await pool.query(
+      `SELECT id, version, sha256, updated_by, note, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at, content_md
+       FROM corporate_knowledge_revisions
+       WHERE doc_key = ?
+       ORDER BY version DESC, id DESC
+       LIMIT ?`,
+      [scopedKey, Math.max(1, Math.min(30, limit))]
+    );
+    return Array.isArray(rows) ? (rows as any[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateVisionMarkdown(params: {
+  content: string;
+  updated_by?: string;
+  note?: string;
+}): Promise<{
+  rel_path: string;
+  sha256: string;
+  bytes: number;
+  lines: number;
+  db_synced: boolean;
+  version: number;
+  updated_at: string;
+}> {
+  const content = String(params.content ?? "");
+  if (!content.trim()) throw new Error("Nội dung Tầm nhìn không được để trống.");
+
+  const root = getGroupRoot();
+  const visionDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN");
+  const relPath = "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md";
+  const targetAbs = path.resolve(root, relPath);
+  assertContainedInDir(visionDir, targetAbs, "01-DINH-HUONG-TAM-NHIN");
+
+  const normalizedContent = content.endsWith("\n") ? content : content + "\n";
+  writeTextAtomic(targetAbs, normalizedContent);
+
+  const digest = sha256Text(normalizedContent);
+  const mirror = await mirrorKnowledgeDocToMySql({
+    doc_key: "vision:main",
+    doc_type: "VISION",
+    rel_path: relPath,
+    title: "Tầm nhìn · Sứ mệnh · Sản phẩm (VISION_MISSION_PRODUCTS.md)",
+    content_md: normalizedContent,
+    sha256: digest,
+    updated_by: params.updated_by || "Chủ tịch (Web Portal)",
+    note: params.note || "Cập nhật Tầm nhìn trực tiếp trên Web Portal",
+  });
+
+  return {
+    rel_path: relPath,
+    sha256: digest,
+    bytes: Buffer.byteLength(normalizedContent, "utf-8"),
+    lines: normalizedContent.split(/\r?\n/).length,
+    db_synced: mirror.db_synced,
+    version: mirror.version,
+    updated_at: nowParts().iso,
+  };
+}
+
+function nextMonotonicCode(items: Array<{ id?: string }>, prefix: string): string {
+  let maxNum = 0;
+  const re = new RegExp(`^${prefix}-(\\d+)$`, "i");
+  for (const item of items) {
+    const m = String(item?.id || "").trim().match(re);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `${prefix}-${String(maxNum + 1).padStart(3, "0")}`;
+}
+
+function renderCorporateErrorsMarkdown(errors: any[]): string {
+  const header = [
+    "# KHO CHƯNG CẤT LỖI TOÀN TẬP ĐOÀN (`CORPORATE_ERRORS.md`)",
+    "",
+    "> **Mục đích chiến lược:** Mọi lỗi phát sinh trong quá trình vận hành bất kỳ phòng ban hay AI Agent nào đều được chưng cất tại đây và `errors_registry.json`. Khi nhân bản sang công ty mới, bộ tri thức này được đóng gói kèm ngay từ ngày đầu để không bao giờ vấp lại lỗi cũ.",
+    "",
+    "---",
+    "",
+  ].join("\n");
+
+  const blocks = errors.map((e) => {
+    const lines = [`### ${e.id} — ${e.title}`];
+    lines.push(`- **Phòng phát sinh:** \`${e.department || "orch-ceo"}\`${e.recorded_at ? ` (${e.recorded_at})` : ""} | **Mức độ:** ${e.severity || "HIGH"}`);
+    if (e.symptom) lines.push(`- **Triệu chứng:** ${e.symptom}`);
+    if (e.root_cause) lines.push(`- **Nguyên nhân gốc:** ${e.root_cause}`);
+    if (e.guardrail) lines.push(`- **Rào chắn phòng ngừa:** ${e.guardrail}`);
+    return lines.join("\n");
+  });
+
+  return header + blocks.join("\n\n") + "\n";
+}
+
+function renderProvenPlaybooksMarkdown(playbooks: any[]): string {
+  const header = [
+    "# KHO CHƯNG CẤT QUY TRÌNH HOẠT ĐỘNG HIỆU QUẢ (`PROVEN_PLAYBOOKS.md`)",
+    "",
+    "> **Mục đích chiến lược:** Mọi quy trình đã vận hành thực tế hiệu quả được đóng gói thành Mẫu Quy Trình Chuẩn (SOP Blueprint) lưu tại đây và `playbooks_registry.json`, dùng để nhân bản sang các công ty tương lai.",
+    "",
+    "---",
+    "",
+  ].join("\n");
+
+  const blocks = playbooks.map((p) => {
+    const lines = [`## ${p.id}: ${p.name}`];
+    lines.push(`- **Phòng sở hữu:** \`${p.owner_department || "orch-ceo"}\` | **Nhóm:** \`${p.category || "OPERATIONS"}\` | **Trạng thái:** \`${p.status || "PROVEN_BLUEPRINT"}\``);
+    if (p.summary) lines.push(`- **Tóm tắt cốt lõi:** ${p.summary}`);
+    if (p.expected_impact) lines.push(`- **Hiệu quả kỳ vọng:** ${p.expected_impact}`);
+    return lines.join("\n");
+  });
+
+  return header + blocks.join("\n\n") + "\n";
+}
+
+export async function saveDistilledError(payload: {
+  id?: string;
+  title: string;
+  department?: string;
+  severity?: string;
+  symptom?: string;
+  root_cause?: string;
+  guardrail?: string;
+}): Promise<{ item: any; mode: "created" | "updated"; db_synced: boolean }> {
+  const title = String(payload.title || "").trim();
+  if (!title) throw new Error("Tên lỗi không được để trống.");
+
+  const root = getGroupRoot();
+  const errDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "02-CHUNG-CAT-LOI");
+  const jsonPath = path.join(errDir, "errors_registry.json");
+  const mdPath = path.join(errDir, "CORPORATE_ERRORS.md");
+
+  const reg = readJsonSafe<any>(jsonPath, { schema_version: "1.0.0", errors: [] });
+  const list: any[] = Array.isArray(reg.errors) ? [...reg.errors] : [];
+  const { iso } = nowParts();
+
+  const editId = String(payload.id || "").trim();
+  let mode: "created" | "updated" = "created";
+  let item: any;
+
+  if (editId) {
+    const idx = list.findIndex((e) => String(e?.id || "").trim() === editId);
+    if (idx === -1) throw new Error(`Không tìm thấy lỗi '${editId}' để cập nhật.`);
+    const prev = list[idx];
+    item = {
+      ...prev,
+      title,
+      department: String(payload.department || prev.department || "orch-ceo").trim(),
+      severity: String(payload.severity || prev.severity || "HIGH").trim().toUpperCase(),
+      symptom: String(payload.symptom ?? prev.symptom ?? "").trim(),
+      root_cause: String(payload.root_cause ?? prev.root_cause ?? "").trim(),
+      guardrail: String(payload.guardrail ?? prev.guardrail ?? "").trim(),
+      updated_at: iso,
+    };
+    list[idx] = item;
+    mode = "updated";
+  } else {
+    const newId = nextMonotonicCode(list, "ERR");
+    item = {
+      id: newId,
+      title,
+      department: String(payload.department || "orch-ceo").trim(),
+      severity: String(payload.severity || "HIGH").trim().toUpperCase(),
+      symptom: String(payload.symptom || "").trim(),
+      root_cause: String(payload.root_cause || "").trim(),
+      guardrail: String(payload.guardrail || "").trim(),
+      reusable_for_future_companies: true,
+      status: "DISTILLED_ACTIVE",
+      recorded_at: iso,
+    };
+    list.push(item);
+  }
+
+  reg.updated_at = iso;
+  reg.errors = list;
+  writeJsonSafe(jsonPath, reg);
+  writeTextAtomic(mdPath, renderCorporateErrorsMarkdown(list));
+
+  let dbSynced = false;
+  try {
+    const dbStatus = await probeMySql();
+    if (dbStatus.connected) {
+      const pool = getPool();
+      await pool.execute(
+        `INSERT INTO distilled_errors (id, title, department, severity, symptom, root_cause, guardrail, reusable_for_future_companies, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           title=VALUES(title),
+           department=VALUES(department),
+           severity=VALUES(severity),
+           symptom=VALUES(symptom),
+           root_cause=VALUES(root_cause),
+           guardrail=VALUES(guardrail),
+           status=VALUES(status)`,
+        [
+          item.id,
+          item.title,
+          item.department,
+          item.severity || "HIGH",
+          item.symptom || "",
+          item.root_cause || "",
+          item.guardrail || "",
+          item.reusable_for_future_companies ? 1 : 0,
+          item.status || "DISTILLED_ACTIVE",
+        ]
+      );
+      dbSynced = true;
+    }
+  } catch {}
+
+  return { item, mode, db_synced: dbSynced };
+}
+
+export async function deleteDistilledError(id: string): Promise<{ deleted_id: string; remaining: number; db_synced: boolean }> {
+  const targetId = String(id || "").trim();
+  if (!targetId) throw new Error("Thiếu mã lỗi cần xóa.");
+
+  const root = getGroupRoot();
+  const errDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "02-CHUNG-CAT-LOI");
+  const jsonPath = path.join(errDir, "errors_registry.json");
+  const mdPath = path.join(errDir, "CORPORATE_ERRORS.md");
+
+  const reg = readJsonSafe<any>(jsonPath, { schema_version: "1.0.0", errors: [] });
+  const list: any[] = Array.isArray(reg.errors) ? reg.errors : [];
+  const next = list.filter((e) => String(e?.id || "").trim() !== targetId);
+  if (next.length === list.length) throw new Error(`Không tìm thấy lỗi '${targetId}'.`);
+
+  reg.updated_at = nowParts().iso;
+  reg.errors = next;
+  writeJsonSafe(jsonPath, reg);
+  writeTextAtomic(mdPath, renderCorporateErrorsMarkdown(next));
+
+  let dbSynced = false;
+  try {
+    const dbStatus = await probeMySql();
+    if (dbStatus.connected) {
+      await getPool().execute("DELETE FROM distilled_errors WHERE id = ?", [targetId]);
+      dbSynced = true;
+    }
+  } catch {}
+
+  return { deleted_id: targetId, remaining: next.length, db_synced: dbSynced };
+}
+
+export async function saveProvenPlaybook(payload: {
+  id?: string;
+  name: string;
+  owner_department?: string;
+  category?: string;
+  summary?: string;
+  expected_impact?: string;
+}): Promise<{ item: any; mode: "created" | "updated"; db_synced: boolean }> {
+  const name = String(payload.name || "").trim();
+  if (!name) throw new Error("Tên quy trình không được để trống.");
+
+  const root = getGroupRoot();
+  const pbDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "03-CHUNG-CAT-QUY-TRINH");
+  const jsonPath = path.join(pbDir, "playbooks_registry.json");
+  const mdPath = path.join(pbDir, "PROVEN_PLAYBOOKS.md");
+
+  const reg = readJsonSafe<any>(jsonPath, { schema_version: "1.0.0", playbooks: [] });
+  const list: any[] = Array.isArray(reg.playbooks) ? [...reg.playbooks] : [];
+  const { iso } = nowParts();
+
+  const editId = String(payload.id || "").trim();
+  let mode: "created" | "updated" = "created";
+  let item: any;
+
+  if (editId) {
+    const idx = list.findIndex((p) => String(p?.id || "").trim() === editId);
+    if (idx === -1) throw new Error(`Không tìm thấy quy trình '${editId}' để cập nhật.`);
+    const prev = list[idx];
+    item = {
+      ...prev,
+      name,
+      owner_department: String(payload.owner_department || prev.owner_department || "orch-ceo").trim(),
+      category: String(payload.category || prev.category || "OPERATIONS").trim().toUpperCase(),
+      summary: String(payload.summary ?? prev.summary ?? "").trim(),
+      expected_impact: String(payload.expected_impact ?? prev.expected_impact ?? "").trim(),
+      updated_at: iso,
+    };
+    list[idx] = item;
+    mode = "updated";
+  } else {
+    const newId = nextMonotonicCode(list, "PB");
+    item = {
+      id: newId,
+      name,
+      owner_department: String(payload.owner_department || "orch-ceo").trim(),
+      category: String(payload.category || "OPERATIONS").trim().toUpperCase(),
+      summary: String(payload.summary || "").trim(),
+      expected_impact: String(payload.expected_impact || "").trim(),
+      reusable_for_future_companies: true,
+      status: "PROVEN_BLUEPRINT",
+      recorded_at: iso,
+    };
+    list.push(item);
+  }
+
+  reg.updated_at = iso;
+  reg.playbooks = list;
+  writeJsonSafe(jsonPath, reg);
+  writeTextAtomic(mdPath, renderProvenPlaybooksMarkdown(list));
+
+  let dbSynced = false;
+  try {
+    const dbStatus = await probeMySql();
+    if (dbStatus.connected) {
+      const pool = getPool();
+      await pool.execute(
+        `INSERT INTO proven_playbooks (id, name, owner_department, category, summary, expected_impact, reusable_for_future_companies, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           name=VALUES(name),
+           owner_department=VALUES(owner_department),
+           category=VALUES(category),
+           summary=VALUES(summary),
+           expected_impact=VALUES(expected_impact),
+           status=VALUES(status)`,
+        [
+          item.id,
+          item.name,
+          item.owner_department,
+          item.category || "OPERATIONS",
+          item.summary || "",
+          item.expected_impact || "",
+          item.reusable_for_future_companies ? 1 : 0,
+          item.status || "PROVEN_BLUEPRINT",
+        ]
+      );
+      dbSynced = true;
+    }
+  } catch {}
+
+  return { item, mode, db_synced: dbSynced };
+}
+
+export async function deleteProvenPlaybook(id: string): Promise<{ deleted_id: string; remaining: number; db_synced: boolean }> {
+  const targetId = String(id || "").trim();
+  if (!targetId) throw new Error("Thiếu mã quy trình cần xóa.");
+
+  const root = getGroupRoot();
+  const pbDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "03-CHUNG-CAT-QUY-TRINH");
+  const jsonPath = path.join(pbDir, "playbooks_registry.json");
+  const mdPath = path.join(pbDir, "PROVEN_PLAYBOOKS.md");
+
+  const reg = readJsonSafe<any>(jsonPath, { schema_version: "1.0.0", playbooks: [] });
+  const list: any[] = Array.isArray(reg.playbooks) ? reg.playbooks : [];
+  const next = list.filter((p) => String(p?.id || "").trim() !== targetId);
+  if (next.length === list.length) throw new Error(`Không tìm thấy quy trình '${targetId}'.`);
+
+  reg.updated_at = nowParts().iso;
+  reg.playbooks = next;
+  writeJsonSafe(jsonPath, reg);
+  writeTextAtomic(mdPath, renderProvenPlaybooksMarkdown(next));
+
+  let dbSynced = false;
+  try {
+    const dbStatus = await probeMySql();
+    if (dbStatus.connected) {
+      await getPool().execute("DELETE FROM proven_playbooks WHERE id = ?", [targetId]);
+      dbSynced = true;
+    }
+  } catch {}
+
+  return { deleted_id: targetId, remaining: next.length, db_synced: dbSynced };
 }

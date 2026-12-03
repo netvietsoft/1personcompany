@@ -335,6 +335,7 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
     escalations: (execRep.escalations || []).length,
     errors: (errorsReg.errors || []).length,
     playbooks: (playbooksReg.playbooks || []).length,
+    knowledge_docs: 0,
   };
 
   if (!dbStatus.connected) {
@@ -558,7 +559,7 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
     await pool.execute(
       `INSERT INTO distilled_errors (id, title, department, severity, symptom, root_cause, guardrail, reusable_for_future_companies, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE title=VALUES(title), guardrail=VALUES(guardrail), status=VALUES(status)`,
+       ON DUPLICATE KEY UPDATE title=VALUES(title), department=VALUES(department), severity=VALUES(severity), symptom=VALUES(symptom), root_cause=VALUES(root_cause), guardrail=VALUES(guardrail), status=VALUES(status)`,
       [e.id, e.title, e.department, e.severity || "HIGH", e.symptom || "", e.root_cause || "", e.guardrail || "", e.reusable_for_future_companies ? 1 : 0, e.status || "DISTILLED_ACTIVE"]
     );
   }
@@ -567,10 +568,17 @@ export async function syncAllToMySql(): Promise<{ synced: boolean; db_status: Aw
     await pool.execute(
       `INSERT INTO proven_playbooks (id, name, owner_department, category, summary, expected_impact, reusable_for_future_companies, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE name=VALUES(name), summary=VALUES(summary), status=VALUES(status)`,
+       ON DUPLICATE KEY UPDATE name=VALUES(name), owner_department=VALUES(owner_department), category=VALUES(category), summary=VALUES(summary), expected_impact=VALUES(expected_impact), status=VALUES(status)`,
       [pb.id, pb.name, pb.owner_department, pb.category || "OPERATIONS", pb.summary || "", pb.expected_impact || "", pb.reusable_for_future_companies ? 1 : 0, pb.status || "PROVEN_BLUEPRINT"]
     );
   }
+
+  // Mirror Rule_for_Agents/*.md & VISION_MISSION_PRODUCTS.md (Files = Source of Truth, MySQL = Read/Audit Mirror)
+  try {
+    const { syncKnowledgeDocsToMySql } = await import("./rules-service");
+    const docSync = await syncKnowledgeDocsToMySql();
+    counts.knowledge_docs = docSync.synced_count;
+  } catch {}
 
   return { synced: true, db_status: dbStatus, counts };
 }

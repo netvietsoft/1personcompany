@@ -1,11 +1,17 @@
 import fs from "fs";
 import path from "path";
-import { execFile } from "child_process";
-import { promisify } from "util";
 import { NextResponse } from "next/server";
-import { checkChairmanPin, getGroupRoot, readJsonSafe, syncAllToMySql } from "@/lib/corp-service";
+import { checkChairmanPin, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
+import { probeMySql } from "@/lib/db";
+import {
+  deleteDistilledError,
+  deleteProvenPlaybook,
+  getRuleDocumentRevisions,
+  saveDistilledError,
+  saveProvenPlaybook,
+  updateVisionMarkdown,
+} from "@/lib/rules-service";
 
-const execFileAsync = promisify(execFile);
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -21,11 +27,15 @@ export async function GET() {
       path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "03-CHUNG-CAT-QUY-TRINH", "playbooks_registry.json"),
       { playbooks: [] }
     );
+    const dbStatus = await probeMySql();
     return NextResponse.json({
       ok: true,
       vision_markdown: visionMarkdown,
+      vision_rel_path: "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md",
       errors_registry: errorsRegistry,
       playbooks_registry: playbooksRegistry,
+      db_connected: dbStatus.connected,
+      db_mode: dbStatus.mode,
     });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
@@ -38,36 +48,58 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    const root = getGroupRoot();
-    const pyScript = `
-import json, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-sys.path.insert(0, str(root / "00-TAI-NGUYEN-TAP-DOAN" / "TOOLS"))
-from corporate_engine import add_distilled_error, add_distilled_playbook
-payload = json.loads(sys.argv[2])
-if payload.get("kind") == "error":
-    item = add_distilled_error(
-        title=payload["title"], department=payload.get("department", "orch-ceo"),
-        severity=payload.get("severity", "HIGH"), symptom=payload.get("symptom", ""),
-        root_cause=payload.get("root_cause", ""), guardrail=payload.get("guardrail", "")
-    )
-    print(json.dumps({"ok": True, "item": item}, ensure_ascii=False))
-else:
-    item = add_distilled_playbook(
-        name=payload["name"], owner_department=payload.get("owner_department", "orch-van-hanh-ho-tro"),
-        category=payload.get("category", "OPERATIONS"), summary=payload.get("summary", ""),
-        expected_impact=payload.get("expected_impact", "")
-    )
-    print(json.dumps({"ok": True, "item": item}, ensure_ascii=False))
-`;
-    const { stdout } = await execFileAsync("python", ["-c", pyScript, root, JSON.stringify(body)], {
-      cwd: root,
-      timeout: 25000,
-    });
-    const parsed = JSON.parse(stdout.trim());
-    await syncAllToMySql();
-    return NextResponse.json(parsed);
+    const kind = String(body.kind || "").trim().toLowerCase();
+
+    if (kind === "vision") {
+      const saved = await updateVisionMarkdown({
+        content: String(body.content ?? ""),
+        updated_by: body.updated_by ? String(body.updated_by) : "Chủ tịch (Web Portal)",
+        note: body.note ? String(body.note) : "Cập nhật Tầm nhìn trên Web Portal",
+      });
+      return NextResponse.json({ ok: true, ...saved });
+    }
+
+    if (kind === "vision_revisions") {
+      const revisions = await getRuleDocumentRevisions("vision:main", 15);
+      return NextResponse.json({ ok: true, revisions });
+    }
+
+    if (kind === "error" || kind === "error_update") {
+      const res = await saveDistilledError({
+        id: body.id ? String(body.id) : undefined,
+        title: String(body.title || ""),
+        department: body.department ? String(body.department) : "orch-ceo",
+        severity: body.severity ? String(body.severity) : "HIGH",
+        symptom: body.symptom !== undefined ? String(body.symptom) : "",
+        root_cause: body.root_cause !== undefined ? String(body.root_cause) : "",
+        guardrail: body.guardrail !== undefined ? String(body.guardrail) : "",
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (kind === "error_delete") {
+      const res = await deleteDistilledError(String(body.id || ""));
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (kind === "playbook" || kind === "playbook_update") {
+      const res = await saveProvenPlaybook({
+        id: body.id ? String(body.id) : undefined,
+        name: String(body.name || ""),
+        owner_department: body.owner_department ? String(body.owner_department) : "orch-ceo",
+        category: body.category ? String(body.category) : "OPERATIONS",
+        summary: body.summary !== undefined ? String(body.summary) : "",
+        expected_impact: body.expected_impact !== undefined ? String(body.expected_impact) : "",
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (kind === "playbook_delete") {
+      const res = await deleteProvenPlaybook(String(body.id || ""));
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    return NextResponse.json({ ok: false, error: `Loại thao tác '${kind}' không hợp lệ.` }, { status: 400 });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }

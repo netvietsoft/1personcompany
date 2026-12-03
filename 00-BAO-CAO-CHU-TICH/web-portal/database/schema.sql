@@ -337,3 +337,32 @@ CREATE TABLE IF NOT EXISTS agent_autonomy_assets (
   installed_by VARCHAR(120) DEFAULT 'Agent',
   created_at VARCHAR(40) DEFAULT ''
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 20. Mirror Luat cung (Rule_for_Agents) & Tam nhin (File Markdown tren dia la Source of Truth, DB la Mirror/Audit)
+CREATE TABLE IF NOT EXISTS corporate_knowledge_docs (
+  doc_key VARCHAR(120) PRIMARY KEY,
+  doc_type ENUM('CORE_RULE','DEPT_RULE','VISION') NOT NULL,
+  department_id VARCHAR(80) DEFAULT NULL,
+  rel_path VARCHAR(300) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  content_md MEDIUMTEXT NOT NULL,
+  sha256 CHAR(64) NOT NULL,
+  version INT NOT NULL DEFAULT 1,
+  updated_by VARCHAR(120) NOT NULL DEFAULT 'Chủ tịch',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_ckd_type (doc_type),
+  INDEX idx_ckd_dept (department_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 21. Lich su phien ban chinh sua Luat cung & Tam nhin tren Web Portal (ho tro xem lich su & khoi phuc)
+CREATE TABLE IF NOT EXISTS corporate_knowledge_revisions (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  doc_key VARCHAR(120) NOT NULL,
+  version INT NOT NULL DEFAULT 1,
+  sha256 CHAR(64) NOT NULL,
+  content_md MEDIUMTEXT NOT NULL,
+  updated_by VARCHAR(120) NOT NULL DEFAULT 'Chủ tịch',
+  note VARCHAR(300) DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_ckr_doc_ver (doc_key, version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

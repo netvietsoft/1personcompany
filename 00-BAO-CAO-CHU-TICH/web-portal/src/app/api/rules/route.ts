@@ -3,9 +3,12 @@ import { checkChairmanPin } from "@/lib/corp-service";
 import {
   buildCompliantFileName,
   deleteDepartmentPostTaskLog,
+  getRuleDocumentRevisions,
   getRuleHubOverview,
   pruneExpiredDepartmentPostTaskLogs,
   recordPostTaskCompliance,
+  syncKnowledgeDocsToMySql,
+  updateRuleDocument,
   validateCompliantFileName,
 } from "@/lib/rules-service";
 
@@ -91,6 +94,32 @@ export async function POST(req: Request) {
         department_id: String(body.department_id),
         delete_all: true,
       });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "UPDATE_RULE_DOC") {
+      if (!body.doc_key) {
+        return NextResponse.json({ ok: false, error: "Thiếu doc_key." }, { status: 400 });
+      }
+      const res = await updateRuleDocument({
+        doc_key: String(body.doc_key),
+        content: String(body.content ?? ""),
+        updated_by: body.updated_by ? String(body.updated_by) : "Chủ tịch (Web Portal)",
+        note: body.note ? String(body.note) : "Chỉnh sửa trực tiếp trên Web Portal",
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "GET_REVISIONS") {
+      const revisions = await getRuleDocumentRevisions(
+        String(body.doc_key || ""),
+        body.limit ? Number(body.limit) : 15
+      );
+      return NextResponse.json({ ok: true, revisions });
+    }
+
+    if (action === "SYNC_DOCS_MYSQL") {
+      const res = await syncKnowledgeDocsToMySql();
       return NextResponse.json({ ok: true, ...res });
     }
 

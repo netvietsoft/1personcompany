@@ -63,6 +63,7 @@ import VirtualOffice3D from "./VirtualOffice3D";
 import WorkDelegationPanel from "./WorkDelegationPanel";
 import SmartAutonomyPanel from "./SmartAutonomyPanel";
 import RuleHubPanel from "./RuleHubPanel";
+import { DistilledErrorsEditor, ProvenPlaybooksEditor, VisionEditorCard } from "./KnowledgeEditorsPanel";
 import ResourcesPanel from "./ResourcesPanel";
 import DeliverablesPanel from "./DeliverablesPanel";
 import BusinessDataPanel from "./BusinessDataPanel";
@@ -263,8 +264,6 @@ export default function ChairmanPortalApp({
   const [ivMessage, setIvMessage] = useState("");
   const [dispatchResult, setDispatchResult] = useState("");
 
-  const [errForm, setErrForm] = useState({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" });
-  const [pbForm, setPbForm] = useState({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" });
   const [bpName, setBpName] = useState("NextAI Studio 02");
   const [bpChairman, setBpChairman] = useState("Tony Phạm");
   const [bpPreset, setBpPreset] = useState("tech_media_ai");
@@ -2509,66 +2508,41 @@ export default function ChairmanPortalApp({
             )}
 
             {knowSubtab === "vision" && (
-              <div className="card"><pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>{knowledgeData?.vision_markdown}</pre></div>
+              <VisionEditorCard
+                visionMarkdown={knowledgeData?.vision_markdown || ""}
+                relPath={knowledgeData?.vision_rel_path}
+                dbConnected={knowledgeData?.db_connected}
+                onNotify={notify}
+                onSaved={async () => {
+                  await loadKnowledge();
+                  await loadAll();
+                }}
+              />
             )}
 
             {knowSubtab === "errors" && (
-              <div className="grid-2">
-                <div className="card">
-                  <div className="card-head"><h2>Kho lỗi chưng cất (Kế thừa cho công ty mới)</h2></div>
-                  <div className="list-stack">
-                    {(knowledgeData?.errors_registry?.errors || []).map((e: any) => (
-                      <div className="list-row" key={e.id}>
-                        <div className="row-head"><b><code>{e.id}</code> {e.title}</b><span className="pill pill-danger">{e.severity}</span></div>
-                        <div className="muted">{e.guardrail}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="card-head"><h2>Chưng cất lỗi mới</h2></div>
-                  <form className="form-stack" onSubmit={async (ev) => {
-                    ev.preventDefault();
-                    const r = await fetch("/api/knowledge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "error", ...errForm }) }).then((x) => x.json());
-                    if (r.ok) { notify(`Đã lưu ${r.item.id}.`); setErrForm({ title: "", department: "orch-ceo", severity: "HIGH", symptom: "", root_cause: "", guardrail: "" }); loadKnowledge(); loadAll(); }
-                  }}>
-                    <label>Tên lỗi <input required value={errForm.title} onChange={(e) => setErrForm({ ...errForm, title: e.target.value })} /></label>
-                    <label>Triệu chứng <textarea rows={2} required value={errForm.symptom} onChange={(e) => setErrForm({ ...errForm, symptom: e.target.value })} /></label>
-                    <label>Nguyên nhân gốc <textarea rows={2} required value={errForm.root_cause} onChange={(e) => setErrForm({ ...errForm, root_cause: e.target.value })} /></label>
-                    <label>Rào chắn phòng ngừa <textarea rows={2} required value={errForm.guardrail} onChange={(e) => setErrForm({ ...errForm, guardrail: e.target.value })} /></label>
-                    <button className="btn btn-primary" type="submit">Lưu vào kho lỗi</button>
-                  </form>
-                </div>
-              </div>
+              <DistilledErrorsEditor
+                errors={knowledgeData?.errors_registry?.errors || []}
+                departments={departments}
+                onNotify={notify}
+                onSaved={async () => {
+                  await loadKnowledge();
+                  await loadAll();
+                }}
+              />
             )}
 
             {knowSubtab === "playbooks" && (
-              <div className="grid-2">
-                <div className="card">
-                  <div className="card-head"><h2>Quy trình hiệu quả đã chuẩn hóa</h2></div>
-                  <div className="list-stack">
-                    {(knowledgeData?.playbooks_registry?.playbooks || []).map((p: any) => (
-                      <div className="list-row" key={p.id}>
-                        <div className="row-head"><b><code>{p.id}</code> {p.name}</b><span className="pill pill-ok">{p.category}</span></div>
-                        <div className="muted">{p.summary}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="card-head"><h2>Lưu quy trình mẫu mới</h2></div>
-                  <form className="form-stack" onSubmit={async (ev) => {
-                    ev.preventDefault();
-                    const r = await fetch("/api/knowledge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "playbook", ...pbForm }) }).then((x) => x.json());
-                    if (r.ok) { notify(`Đã lưu ${r.item.id}.`); setPbForm({ name: "", owner_department: "orch-van-hanh-ho-tro", category: "OPERATIONS", summary: "", expected_impact: "" }); loadKnowledge(); loadAll(); }
-                  }}>
-                    <label>Tên quy trình <input required value={pbForm.name} onChange={(e) => setPbForm({ ...pbForm, name: e.target.value })} /></label>
-                    <label>Tóm tắt cốt lõi <textarea rows={3} required value={pbForm.summary} onChange={(e) => setPbForm({ ...pbForm, summary: e.target.value })} /></label>
-                    <label>Hiệu quả kỳ vọng <textarea rows={2} required value={pbForm.expected_impact} onChange={(e) => setPbForm({ ...pbForm, expected_impact: e.target.value })} /></label>
-                    <button className="btn btn-primary" type="submit">Lưu quy trình mẫu</button>
-                  </form>
-                </div>
-              </div>
+              <ProvenPlaybooksEditor
+                playbooks={knowledgeData?.playbooks_registry?.playbooks || []}
+                departments={departments}
+                defaultOwnerDept="orch-van-hanh-ho-tro"
+                onNotify={notify}
+                onSaved={async () => {
+                  await loadKnowledge();
+                  await loadAll();
+                }}
+              />
             )}
 
             {knowSubtab === "blueprint" && (
