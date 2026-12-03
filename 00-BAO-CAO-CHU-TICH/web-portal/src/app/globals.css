@@ -422,9 +422,9 @@ a:focus-visible {
 
 .topbar h1 {
   margin: 0;
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-size: 1.24rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -1783,31 +1783,36 @@ textarea:focus {
   background: #ffffff;
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
-  padding: 22px 24px;
+  padding: 18px 22px;
   color: #09090b;
-  font-size: 0.92rem;
-  line-height: 1.7;
+  font-size: 0.88rem;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 
 .office-docs-paper h1 {
-  font-size: 1.32rem;
-  margin: 0 0 12px;
-  color: #09090b;
+  font-size: 1.02rem;
+  font-weight: 650;
+  line-height: 1.38;
+  margin: 0 0 10px;
+  color: #0f172a;
 }
 
 .office-docs-paper h2 {
-  font-size: 1.08rem;
-  margin: 20px 0 8px;
+  font-size: 0.94rem;
+  font-weight: 650;
+  line-height: 1.38;
+  margin: 16px 0 7px;
   padding-bottom: 5px;
   border-bottom: 1px solid var(--border-hairline);
   color: var(--accent-blue);
 }
 
 .office-docs-paper h3 {
-  font-size: 0.96rem;
-  margin: 14px 0 6px;
-  color: #09090b;
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin: 12px 0 5px;
+  color: #1e293b;
 }
 
 .office-docs-paper p {

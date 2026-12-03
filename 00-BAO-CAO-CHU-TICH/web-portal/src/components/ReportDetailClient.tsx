@@ -177,7 +177,7 @@ export default function ReportDetailClient({ initialFile, departments }: Props) 
           <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--accent-blue)", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
             Tập đoàn NextAI · {file.department_name} (PHONG-{file.department_code})
           </div>
-          <h1 style={{ margin: "0 0 10px", fontSize: "1.45rem", lineHeight: 1.3, color: "var(--text-primary)", overflowWrap: "anywhere" }}>
+          <h1 style={{ margin: "0 0 10px", fontSize: "1.05rem", fontWeight: 650, lineHeight: 1.38, color: "var(--text-primary)", overflowWrap: "anywhere" }}>
             {file.filename.replace(/\.[^.]+$/, "")}
           </h1>
 

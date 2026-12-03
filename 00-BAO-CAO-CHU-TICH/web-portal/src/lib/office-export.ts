@@ -864,26 +864,30 @@ export function buildStandaloneOfficeDocsHtml(input: OfficeExportInput): string 
       background: #ffffff;
       border: 1px solid #dde3ec;
       border-radius: 14px;
-      padding: 36px 44px;
+      padding: 26px 32px;
       box-shadow: 0 4px 22px rgba(15, 23, 42, 0.05);
       overflow-wrap: break-word;
+      font-size: 14px;
+      line-height: 1.62;
     }
-    .brand { color: #135638; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 6px; }
-    h1.doc-title { margin: 0 0 18px; font-size: 26px; line-height: 1.28; color: #09090b; word-break: break-word; }
-    .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 13.5px; }
-    .meta-table th, .meta-table td { border: 1px solid #e2e8f0; padding: 8px 12px; text-align: left; }
-    .meta-table th { background: #f8fafc; width: 200px; color: #334155; font-weight: 600; }
-    h1, h2, h3 { color: #09090b; margin-top: 26px; margin-bottom: 10px; line-height: 1.35; }
-    h2 { font-size: 19px; color: #135638; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
-    h3 { font-size: 16px; color: #0f172a; }
-    p { margin: 10px 0; }
-    ul { margin: 8px 0 14px 22px; padding: 0; }
-    li { margin: 5px 0; }
-    .table-scroll { width: 100%; overflow-x: auto; margin: 16px 0; border-radius: 10px; border: 1px solid #e2e8f0; }
+    .brand { color: #64748b; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; margin-bottom: 4px; }
+    h1.doc-title { margin: 0 0 14px; font-size: 15px; font-weight: 600; line-height: 1.4; color: #0f172a; overflow-wrap: anywhere; }
+    .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 13px; }
+    .meta-table th, .meta-table td { border: 1px solid #e2e8f0; padding: 7px 10px; text-align: left; }
+    .meta-table th { background: #f8fafc; width: 180px; color: #475569; font-weight: 600; }
+    h1, h2, h3, h4 { color: #0f172a; line-height: 1.38; font-weight: 600; }
+    .sheet h1:not(.doc-title) { font-size: 16px; margin-top: 18px; margin-bottom: 8px; }
+    .sheet h2 { font-size: 14.5px; color: #135638; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; margin-top: 18px; margin-bottom: 8px; }
+    .sheet h3 { font-size: 13.5px; color: #1e293b; margin-top: 14px; margin-bottom: 6px; }
+    .sheet h4 { font-size: 13px; color: #334155; margin-top: 10px; margin-bottom: 4px; }
+    p { margin: 8px 0; }
+    ul { margin: 6px 0 12px 20px; padding: 0; }
+    li { margin: 4px 0; }
+    .table-scroll { width: 100%; overflow-x: auto; margin: 12px 0; border-radius: 10px; border: 1px solid #e2e8f0; }
     .table-scroll table { margin: 0; border: none; }
-    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
-    th, td { border: 1px solid #e2e8f0; padding: 9px 12px; text-align: left; vertical-align: top; }
-    th { background: #f8fafc; font-weight: 700; color: #0f172a; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; font-weight: 600; font-size: 12.5px; color: #334155; }
     tr:hover td { background: #fafcff; }
     pre { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
     figure.office-img-fig {

@@ -1035,9 +1035,6 @@ export default function CeoChatCommandBox({
       <div className="ceo-chat-thread" ref={threadRef} style={isDept ? { maxHeight: 300 } : undefined}>
         {messages.map((m) => {
           const isChairman = m.role === "chairman";
-          const speakerDisplay = isChairman
-            ? "Chủ tịch Tony Phạm"
-            : m.speaker_label || meta?.speaker_label || meta?.ceo_name || (isDept ? `Giám đốc ${departmentName || "Phòng"}` : "CEO");
           return (
             <div key={m.id} className={`ceo-msg-row ${isChairman ? "is-chairman" : "is-ceo"}`}>
               {!isChairman && (
@@ -1047,17 +1044,6 @@ export default function CeoChatCommandBox({
               )}
 
               <div className={`ceo-msg-bubble ${isChairman ? "is-chairman" : "is-ceo"}`}>
-                <div className="ceo-msg-meta">
-                  <b>{speakerDisplay}</b>
-                  <span>{m.created_at}</span>
-                  {!isChairman && m.ceo_brain_used && (
-                    <span className="pill" style={{ fontSize: "0.68rem", padding: "0 6px" }}>
-                      <Cpu size={10} style={{ marginRight: 3 }} />
-                      {m.ceo_brain_used}
-                    </span>
-                  )}
-                </div>
-
                 {/* Attachments (Images & Files) */}
                 {(m.attachments || []).length > 0 && (() => {
                   const msgImgGallery = (m.attachments || [])

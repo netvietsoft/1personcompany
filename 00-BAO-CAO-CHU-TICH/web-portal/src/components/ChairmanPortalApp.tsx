@@ -2165,15 +2165,15 @@ export default function ChairmanPortalApp({
                           className={`dept-item ${selectedDeptId === d.department_id ? "selected" : ""}`}
                           onClick={() => loadDepartmentDetail(d.department_id)}
                         >
-                          <div className="row-head">
-                            <b style={{ fontSize: "0.86rem" }}>{d.department_name}</b>
+                          <div className="row-head" style={{ flexWrap: "nowrap", alignItems: "flex-start", gap: 6 }}>
+                            <b style={{ fontSize: "0.78rem", fontWeight: 600, lineHeight: 1.35, flex: 1, minWidth: 0 }}>{d.department_name}</b>
                             {deptIssues > 0 ? (
                               <span className="nav-badge nav-badge-danger">{deptIssues} lỗi</span>
                             ) : (
-                              <span className="muted">{d.agents_summary.total}</span>
+                              <span className="muted" style={{ fontSize: "0.74rem", flexShrink: 0 }}>{d.agents_summary.total}</span>
                             )}
                           </div>
-                          <div className="muted" style={{ fontSize: "0.76rem" }}>
+                          <div className="muted" style={{ fontSize: "0.73rem" }}>
                             KPI {d.kpi_summary.avg_progress_pct}% · {d.agents_summary.working ?? 0} đang làm
                           </div>
                         </button>
@@ -2185,10 +2185,10 @@ export default function ChairmanPortalApp({
                     {deptDetail && (
                       <>
                         <div className="card">
-                          <div className="card-head">
+                          <div className="card-head" style={{ marginBottom: (deptDetail.tools?.plugged_connectors || []).length > 0 ? 10 : 0 }}>
                             <div>
-                              <h2>{deptDetail.manifest?.name}</h2>
-                              <div className="muted">{deptDetail.manifest?.orchestrator?.name} · Báo cáo lên {deptDetail.manifest?.reports_to}</div>
+                              <h2 style={{ fontSize: "0.94rem", fontWeight: 650 }}>{deptDetail.manifest?.name}</h2>
+                              <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>{deptDetail.manifest?.orchestrator?.name} · Báo cáo lên {deptDetail.manifest?.reports_to}</div>
                             </div>
                             <div className="btn-row">
                               <button className="btn btn-secondary btn-sm" onClick={() => jumpToWork("dept", deptDetail.manifest.id)}>
@@ -2211,7 +2211,6 @@ export default function ChairmanPortalApp({
                               </button>
                             </div>
                           </div>
-                          <p className="muted" style={{ margin: 0 }}>{deptDetail.manifest?.mission}</p>
                           {(deptDetail.tools?.plugged_connectors || []).length > 0 && (
                             <div className="btn-row" style={{ marginTop: 10 }}>
                               <span className="muted" style={{ fontSize: "0.78rem", fontWeight: 600 }}>Kết nối MCP / API đang cắm:</span>
