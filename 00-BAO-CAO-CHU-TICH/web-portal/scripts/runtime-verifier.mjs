@@ -50,11 +50,18 @@ function isManualCheckName(name) {
   return /^(manual_review|manual:|human:|director_review|chairman_review)/i.test(String(name || "").trim());
 }
 
+function realpathNative(p) {
+  const resolved = path.resolve(p);
+  return fs.realpathSync.native ? fs.realpathSync.native(resolved) : fs.realpathSync(resolved);
+}
+
 function isPathContainedReal(baseDir, candidatePath) {
   try {
-    const baseReal = fs.realpathSync(path.resolve(baseDir));
-    const candReal = fs.realpathSync(path.resolve(candidatePath));
-    const rel = path.relative(baseReal, candReal);
+    const baseReal = realpathNative(baseDir);
+    const candReal = realpathNative(candidatePath);
+    const bNorm = process.platform === "win32" ? baseReal.toLowerCase() : baseReal;
+    const cNorm = process.platform === "win32" ? candReal.toLowerCase() : candReal;
+    const rel = path.relative(bNorm, cNorm);
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
   } catch {
     return false;
@@ -347,7 +354,9 @@ const JS_OR_TS_FILE_RE = /\.(m|c)?[jt]sx?$/i;
 // V26-HIGH-01: NEVER trust untrusted package.json `name` — ONLY canonical realpath equality against trusted PORTAL_ROOT_DEFAULT!
 function isPortalSelfCwd(verifyCwd) {
   try {
-    return fs.realpathSync(verifyCwd) === fs.realpathSync(PORTAL_ROOT_DEFAULT);
+    const a = realpathNative(verifyCwd);
+    const b = realpathNative(PORTAL_ROOT_DEFAULT);
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   } catch {
     return false;
   }
@@ -574,7 +583,7 @@ function findTrustedTscBinary() {
 
 function buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realScratchTmp) {
   const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
-  const realPortalRoot = fs.realpathSync(PORTAL_ROOT_DEFAULT);
+  const realPortalRoot = realpathNative(PORTAL_ROOT_DEFAULT);
   if (nodeMajor >= 22) {
     return [
       "--permission",
@@ -771,12 +780,15 @@ function resolveVerifyCwd(db, groupRoot, run, explicitCwd, policySnap = {}) {
     throw new Error(`Locked verification_target.cwd '${targetCwd}' does not exist or escapes allowed workspace boundaries.`);
   }
   if (run.workspace_id) {
-    try {
-      const ws = db.prepare("SELECT canonical_path FROM runtime_workspaces WHERE id = ?").get(run.workspace_id);
-      if (ws?.canonical_path && isAllowedCwd(ws.canonical_path)) {
-        return path.resolve(ws.canonical_path);
+    const ws = db.prepare("SELECT canonical_path FROM runtime_workspaces WHERE id = ?").get(run.workspace_id);
+    if (ws?.canonical_path) {
+      if (isAllowedCwd(ws.canonical_path)) {
+        return realpathNative(ws.canonical_path);
       }
-    } catch {}
+      throw new Error(
+        `Bound workspace '${ws.canonical_path}' for run '${run.id}' does not exist or escapes allowed boundaries; fail-closed.`
+      );
+    }
   }
   const envDir = String(process.env.NEXTAI_VERIFIER_TARGET_DIR || "").trim();
   if (envDir && isAllowedCwd(envDir)) return path.resolve(envDir);
@@ -795,7 +807,7 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
   if (normalized === "typecheck_pass") {
     const tsconfigPath = path.join(verifyCwd, "tsconfig.json");
     const tscBin = findTrustedTscBinary();
-    const realVerifyCwd = fs.realpathSync(verifyCwd);
+    const realVerifyCwd = realpathNative(verifyCwd);
     const tsFiles = [];
     collectTsFilesRecursive(realVerifyCwd, "", tsFiles);
     const jsFiles = [];
@@ -832,7 +844,7 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
         };
       }
       const tcScratch = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-typecheck-"));
-      const realTcScratch = fs.realpathSync(tcScratch);
+      const realTcScratch = realpathNative(tcScratch);
       const tcEnv = buildSanitizedChildEnv(realTcScratch);
       try {
         let tscArgs;
@@ -1106,8 +1118,8 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
     // - Capture bound OS-level `fs.writeSync(1, ...)`, `process.exit`, and `JSON.stringify` BEFORE loading untrusted test code
     //   so neither `process.execArgv` scraping nor `process.stdout.write`/`process.exitCode` monkey-patching can forge PASS!
     const scratchTmp = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-verify-sandbox-"));
-    const realVerifyCwd = fs.realpathSync(verifyCwd);
-    const realScratchTmp = fs.realpathSync(scratchTmp);
+    const realVerifyCwd = realpathNative(verifyCwd);
+    const realScratchTmp = realpathNative(scratchTmp);
     const sandboxEnv = buildSanitizedChildEnv(realScratchTmp);
     const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
     const wsNodeModules = path.join(realVerifyCwd, "node_modules");

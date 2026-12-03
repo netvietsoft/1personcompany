@@ -64,7 +64,8 @@ function assertNoSymlinkEscape(rootDir, targetAbs) {
     throw new Error(`Path '${targetAbs}' escapes root '${canonicalRoot}'.`);
   }
   if (!fs.existsSync(canonicalRoot)) return;
-  const rootReal = fs.realpathSync(canonicalRoot);
+  const realpathNative = (p) => (fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p));
+  const rootReal = realpathNative(canonicalRoot);
   const parts = rel.split(path.sep).filter(Boolean);
   let cur = canonicalRoot;
   let deepestExisting = canonicalRoot;
@@ -83,8 +84,10 @@ function assertNoSymlinkEscape(rootDir, targetAbs) {
     }
     deepestExisting = cur;
   }
-  const deepestReal = fs.realpathSync(deepestExisting);
-  const relReal = path.relative(rootReal, deepestReal);
+  const deepestReal = realpathNative(deepestExisting);
+  const rNorm = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+  const dNorm = process.platform === "win32" ? deepestReal.toLowerCase() : deepestReal;
+  const relReal = path.relative(rNorm, dNorm);
   if (relReal.startsWith("..") || path.isAbsolute(relReal)) {
     throw new Error(`Realpath '${deepestReal}' escapes canonical root '${rootReal}'.`);
   }
