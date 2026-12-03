@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { checkChairmanPin } from "@/lib/corp-service";
 import {
   buildCompliantFileName,
+  deleteDepartmentPostTaskLog,
   getRuleHubOverview,
+  pruneExpiredDepartmentPostTaskLogs,
   recordPostTaskCompliance,
   validateCompliantFileName,
 } from "@/lib/rules-service";
@@ -64,6 +66,39 @@ export async function POST(req: Request) {
         distill_root_cause: body.distill_root_cause ? String(body.distill_root_cause) : undefined,
         distill_guardrail: body.distill_guardrail ? String(body.distill_guardrail) : undefined,
       });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "DELETE_POST_TASK_LOG") {
+      if (!body.department_id) {
+        return NextResponse.json({ ok: false, error: "Thiếu department_id." }, { status: 400 });
+      }
+      const res = deleteDepartmentPostTaskLog({
+        department_id: String(body.department_id),
+        record_id: body.record_id ? String(body.record_id) : undefined,
+        task_id: body.task_id ? String(body.task_id) : undefined,
+        timestamp: body.timestamp ? String(body.timestamp) : undefined,
+        delete_all: false,
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "CLEAR_POST_TASK_LOGS") {
+      if (!body.department_id) {
+        return NextResponse.json({ ok: false, error: "Thiếu department_id." }, { status: 400 });
+      }
+      const res = deleteDepartmentPostTaskLog({
+        department_id: String(body.department_id),
+        delete_all: true,
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "PRUNE_POST_TASK_LOGS") {
+      const res = pruneExpiredDepartmentPostTaskLogs(
+        body.department_id ? String(body.department_id) : undefined,
+        body.ttl_hours ? Number(body.ttl_hours) : 48
+      );
       return NextResponse.json({ ok: true, ...res });
     }
 

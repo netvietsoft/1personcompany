@@ -241,6 +241,12 @@ export function getDepartmentEmployeeReports(departmentId: string): DepartmentEm
     })
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
+  // Auto-prune department POST_TASK_LOGS.jsonl entries older than 48 hours before reading
+  try {
+    const { pruneExpiredDepartmentPostTaskLogs } = require("./rules-service");
+    pruneExpiredDepartmentPostTaskLogs(departmentId, 48);
+  } catch {}
+
   // Read department-specific POST_TASK_LOGS.jsonl if present
   const deptLogsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
   const deptPostLogs: any[] = [];

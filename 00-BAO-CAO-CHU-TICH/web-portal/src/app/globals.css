@@ -3454,6 +3454,17 @@ textarea:focus {
   margin: 0 auto;
 }
 
+.office-docs-paper .office-img-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.office-docs-paper .office-img-grid figure.office-img-fig {
+  margin: 0;
+}
+
 .office-docs-paper img,
 .office-docs-paper figure.office-img-fig img {
   display: block;
@@ -3464,6 +3475,11 @@ textarea:focus {
   height: auto;
   object-fit: contain;
   border-radius: 10px;
+}
+
+.office-docs-paper .office-img-grid figure.office-img-fig img {
+  margin: 0 auto;
+  max-height: 520px;
 }
 
 .office-docs-paper .table-scroll {

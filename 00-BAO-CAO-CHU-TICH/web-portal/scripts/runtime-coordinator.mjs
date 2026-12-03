@@ -1521,6 +1521,55 @@ function runMaintenance(db) {
        AND (owner_id = 'legacy-runner' OR run_id LIKE 'LEGACY-%')
        AND NOT EXISTS (SELECT 1 FROM runtime_runs r WHERE r.id = runtime_claims.run_id)`
   ).run(nowIso);
+
+  // Auto-prune per-department POST_TASK_LOGS.jsonl entries older than 48 hours (runs at most once every 10 minutes)
+  pruneExpiredDeptPostTaskLogsBestEffort();
+}
+
+let lastPostLogPruneMs = 0;
+function pruneExpiredDeptPostTaskLogsBestEffort() {
+  const nowMs = Date.now();
+  if (nowMs - lastPostLogPruneMs < 10 * 60 * 1000) return;
+  lastPostLogPruneMs = nowMs;
+  try {
+    const cfgPath = path.join(GROUP_ROOT, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json");
+    if (!fs.existsSync(cfgPath)) return;
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    const depts = Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : [];
+    const cutoffMs = nowMs - 48 * 60 * 60 * 1000;
+    for (const d of depts) {
+      if (!d?.path) continue;
+      const logsPath = path.join(GROUP_ROOT, d.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+      if (!fs.existsSync(logsPath)) continue;
+      const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+      const kept = [];
+      let removed = 0;
+      for (const line of lines) {
+        try {
+          const obj = JSON.parse(line);
+          const rawTs = String(obj?.timestamp || "").trim();
+          let tsMs = NaN;
+          if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(rawTs)) {
+            tsMs = Date.parse(rawTs.replace(" ", "T") + "+07:00");
+          } else if (rawTs) {
+            tsMs = Date.parse(rawTs);
+          }
+          if (Number.isFinite(tsMs) && tsMs < cutoffMs) {
+            removed++;
+            continue;
+          }
+          kept.push(obj);
+        } catch {
+          removed++;
+        }
+      }
+      if (removed > 0) {
+        const tmp = `${logsPath}.tmp.${process.pid}.${Date.now()}`;
+        fs.writeFileSync(tmp, kept.length > 0 ? kept.map((r) => JSON.stringify(r)).join("\n") + "\n" : "", "utf-8");
+        fs.renameSync(tmp, logsPath);
+      }
+    }
+  } catch {}
 }
 
 const verifyingRunIds = new Set();

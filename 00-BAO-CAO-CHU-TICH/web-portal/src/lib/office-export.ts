@@ -165,6 +165,24 @@ function isMdTableDivider(line: string): boolean {
   return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(t);
 }
 
+function normalizeReportImageSrc(rawSrc: string): string | null {
+  const s = String(rawSrc || "").trim().replace(/^<|>$/g, "");
+  if (!s) return null;
+  if (s.startsWith("/api/") || s.startsWith("https://") || s.startsWith("http://") || s.startsWith("data:image/")) {
+    return s;
+  }
+  const clean = s.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  if (!/\.(png|jpe?g|webp|gif|svg)$/i.test(clean)) return null;
+  if (/^BUSINESS DATA\/(OUT|IN)\//i.test(clean)) {
+    const exp = clean.replace(/^BUSINESS DATA\//i, "");
+    return `/api/business-data/raw?path=${encodeURIComponent(exp)}`;
+  }
+  if (/^(OUT|IN)\//i.test(clean)) {
+    return `/api/business-data/raw?path=${encodeURIComponent(clean)}`;
+  }
+  return null;
+}
+
 function splitMdTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   return trimmed.split("|").map((c) => stripMdInline(c.trim()));
@@ -316,19 +334,32 @@ function parseReportBlocks(ext: string, content: string): ParsedBlock[] {
       continue;
     }
 
-    // Standalone Markdown image: ![alt](url)
-    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    // Standalone or bulleted Markdown image: ![alt](url) or - ![alt](url)
+    const imgMatch = trimmed.match(/^(?:[-*+]\s+)?!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgMatch) {
-      const src = imgMatch[2].trim();
-      if (src.startsWith("/api/") || src.startsWith("https://") || src.startsWith("http://")) {
-        blocks.push({ type: "image", alt: imgMatch[1].trim() || "Hình ảnh báo cáo", src });
+      const src = normalizeReportImageSrc(imgMatch[2]);
+      if (src) {
+        blocks.push({ type: "image", alt: stripMdInline(imgMatch[1]) || "Hình ảnh báo cáo", src });
         i++;
         continue;
       }
     }
 
-    // Headings
-    const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    // Inline Markdown image embedded inside a line/bullet: extract image block cleanly!
+    const inlineImgMatch = trimmed.match(/!\[([^\]]*)\]\(([^)]+)\)/);
+    if (inlineImgMatch) {
+      const src = normalizeReportImageSrc(inlineImgMatch[2]);
+      if (src) {
+        const textOnly = stripMdInline(trimmed.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/^(?:[-*+]\s+|>\s*)/, ""));
+        if (textOnly) blocks.push({ type: "paragraph", text: textOnly });
+        blocks.push({ type: "image", alt: stripMdInline(inlineImgMatch[1]) || "Hình ảnh báo cáo", src });
+        i++;
+        continue;
+      }
+    }
+
+    // Headings (H1 to H4)
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
       const level = Math.min(3, hMatch[1].length) as 1 | 2 | 3;
       blocks.push({ type: "heading", level, text: stripMdInline(hMatch[2]) });
@@ -752,7 +783,8 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
     }
   };
 
-  for (const b of blocks) {
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const b = blocks[idx];
     if (b.type === "bullet") {
       if (!inList) {
         parts.push("<ul>");
@@ -769,13 +801,27 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
     } else if (b.type === "code") {
       parts.push(`<pre><code>${escapeHtml(b.text)}</code></pre>`);
     } else if (b.type === "image") {
-      parts.push(
-        `<figure class="office-img-fig"><img src="${escapeHtml(b.src)}" alt="${escapeHtml(b.alt)}" loading="lazy" /><figcaption>${escapeHtml(b.alt)}</figcaption></figure>`
-      );
+      const imgBatch: Array<{ alt: string; src: string }> = [{ alt: b.alt, src: b.src }];
+      while (idx + 1 < blocks.length && blocks[idx + 1].type === "image") {
+        idx++;
+        const nextImg = blocks[idx] as Extract<ParsedBlock, { type: "image" }>;
+        imgBatch.push({ alt: nextImg.alt, src: nextImg.src });
+      }
+      const figs = imgBatch
+        .map(
+          (im) =>
+            `<figure class="office-img-fig"><img src="${escapeHtml(im.src)}" alt="${escapeHtml(im.alt)}" loading="lazy" /><figcaption>${escapeHtml(im.alt)}</figcaption></figure>`
+        )
+        .join("\n");
+      if (imgBatch.length >= 2) {
+        parts.push(`<div class="office-img-grid">${figs}</div>`);
+      } else {
+        parts.push(figs);
+      }
     } else if (b.type === "table") {
       const ths = b.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
       const trs = b.rows
-        .map((r) => `<tr>${b.headers.map((_, idx) => `<td>${escapeHtml(r[idx] ?? "")}</td>`).join("")}</tr>`)
+        .map((r) => `<tr>${b.headers.map((_, ci) => `<td>${escapeHtml(r[ci] ?? "")}</td>`).join("")}</tr>`)
         .join("");
       parts.push(`<div class="table-scroll"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
     }
@@ -890,9 +936,25 @@ export function buildStandaloneOfficeDocsHtml(input: OfficeExportInput): string 
     th { background: #f8fafc; font-weight: 600; font-size: 12.5px; color: #334155; }
     tr:hover td { background: #fafcff; }
     pre { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+    .office-img-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 14px 0 18px;
+    }
+    .office-img-grid figure.office-img-fig {
+      margin: 0;
+      padding: 10px;
+    }
+    .office-img-grid figure.office-img-fig img {
+      max-height: 540px;
+    }
+    @media (max-width: 680px) {
+      .office-img-grid { grid-template-columns: 1fr; }
+    }
     figure.office-img-fig {
-      margin: 22px auto;
-      padding: 14px;
+      margin: 16px auto;
+      padding: 12px;
       background: #fafafa;
       border: 1px solid #e2e8f0;
       border-radius: 12px;

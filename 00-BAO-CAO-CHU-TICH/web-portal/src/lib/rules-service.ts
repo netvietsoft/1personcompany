@@ -278,3 +278,140 @@ export function recordPostTaskCompliance(payload: {
 
   return { record, filename_check: fileCheck, distilled_error_id: distilledErrorId };
 }
+
+export const POST_TASK_LOG_TTL_HOURS = 48;
+export const POST_TASK_LOG_TTL_MS = POST_TASK_LOG_TTL_HOURS * 60 * 60 * 1000;
+
+export function parsePostTaskTimestampMs(ts: unknown): number | null {
+  const raw = String(ts || "").trim();
+  if (!raw) return null;
+  // Format "YYYY-MM-DD HH:MM:SS" is stored in Vietnam time (+07:00)
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(raw)) {
+    const parsed = Date.parse(raw.replace(" ", "T") + "+07:00");
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function writeJsonlAtomic(filePath: string, records: any[]): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const content = records.length > 0 ? records.map((r) => JSON.stringify(r)).join("\n") + "\n" : "";
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, content, "utf-8");
+  fs.renameSync(tmp, filePath);
+}
+
+export function pruneExpiredDepartmentPostTaskLogs(
+  departmentId?: string,
+  ttlHours = POST_TASK_LOG_TTL_HOURS
+): { pruned_count: number; remaining_count: number; departments_checked: number } {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const depts = (cfg.departments_registry || []).filter(
+    (d: any) => !departmentId || d.id === departmentId || d.code === departmentId
+  );
+  const cutoffMs = Date.now() - Math.max(1, ttlHours) * 60 * 60 * 1000;
+  let prunedCount = 0;
+  let remainingCount = 0;
+
+  for (const dept of depts) {
+    if (!dept?.path) continue;
+    const logsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+    if (!fs.existsSync(logsPath)) continue;
+
+    const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+    const kept: any[] = [];
+    let removedHere = 0;
+
+    for (const line of lines) {
+      try {
+        const obj = JSON.parse(line);
+        const tsMs = parsePostTaskTimestampMs(obj?.timestamp);
+        if (tsMs !== null && tsMs < cutoffMs) {
+          removedHere++;
+          continue;
+        }
+        kept.push(obj);
+      } catch {
+        // Drop malformed blank/broken lines safely
+        removedHere++;
+      }
+    }
+
+    if (removedHere > 0) {
+      writeJsonlAtomic(logsPath, kept);
+      prunedCount += removedHere;
+    }
+    remainingCount += kept.length;
+  }
+
+  return {
+    pruned_count: prunedCount,
+    remaining_count: remainingCount,
+    departments_checked: depts.length,
+  };
+}
+
+export function deleteDepartmentPostTaskLog(params: {
+  department_id: string;
+  record_id?: string;
+  task_id?: string;
+  timestamp?: string;
+  delete_all?: boolean;
+}): { removed_count: number; remaining_count: number } {
+  const root = getGroupRoot();
+  const cfg = getCompanyConfig();
+  const dept = (cfg.departments_registry || []).find(
+    (d: any) => d.id === params.department_id || d.code === params.department_id
+  );
+  if (!dept?.path) {
+    throw new Error(`Không tìm thấy phòng ban '${params.department_id}'.`);
+  }
+
+  const logsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+  if (!fs.existsSync(logsPath)) {
+    return { removed_count: 0, remaining_count: 0 };
+  }
+
+  const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+  const all: any[] = [];
+  for (const line of lines) {
+    try {
+      all.push(JSON.parse(line));
+    } catch {}
+  }
+
+  if (params.delete_all) {
+    writeJsonlAtomic(logsPath, []);
+    return { removed_count: all.length, remaining_count: 0 };
+  }
+
+  const targetRecId = String(params.record_id || "").trim();
+  const targetTaskId = String(params.task_id || "").trim();
+  const targetTs = String(params.timestamp || "").trim();
+  if (!targetRecId && !targetTaskId) {
+    throw new Error("Thiếu record_id hoặc task_id để xóa bản ghi hậu kiểm.");
+  }
+
+  let removed = 0;
+  const kept: any[] = [];
+  for (const item of all) {
+    const matchByRecordId = targetRecId && String(item?.record_id || "").trim() === targetRecId;
+    const matchByTaskAndTs =
+      !targetRecId &&
+      targetTaskId &&
+      String(item?.task_id || "").trim() === targetTaskId &&
+      (!targetTs || String(item?.timestamp || "").trim() === targetTs);
+    if ((matchByRecordId || matchByTaskAndTs) && removed === 0) {
+      removed++;
+      continue;
+    }
+    kept.push(item);
+  }
+
+  if (removed > 0) {
+    writeJsonlAtomic(logsPath, kept);
+  }
+  return { removed_count: removed, remaining_count: kept.length };
+}

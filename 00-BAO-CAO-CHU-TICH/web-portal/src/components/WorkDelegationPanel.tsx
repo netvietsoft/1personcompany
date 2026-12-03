@@ -294,6 +294,55 @@ export default function WorkDelegationPanel({
     [loadDeptBoard, onDataChanged, onNotify, selectedDeptId, viewingArtifact]
   );
 
+  const handleDeletePostTaskLog = useCallback(
+    async (lg: any) => {
+      if (!selectedDeptId) return;
+      const label = lg?.task_id || lg?.record_id || "mục hậu kiểm này";
+      if (!window.confirm(`Xác nhận xóa mục hậu kiểm "${label}"?`)) return;
+      try {
+        const res = await fetch("/api/rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "DELETE_POST_TASK_LOG",
+            department_id: selectedDeptId,
+            record_id: lg?.record_id || "",
+            task_id: lg?.task_id || "",
+            timestamp: lg?.timestamp || "",
+          }),
+        }).then((r) => r.json());
+        if (!res.ok) throw new Error(res.error || "Không xóa được mục hậu kiểm.");
+        onNotify(`Đã xóa mục hậu kiểm "${label}".`);
+        await loadDeptBoard(selectedDeptId);
+        await onDataChanged();
+      } catch (err: any) {
+        onNotify(err?.message || "Lỗi xóa mục hậu kiểm", true);
+      }
+    },
+    [loadDeptBoard, onDataChanged, onNotify, selectedDeptId]
+  );
+
+  const handleClearAllPostTaskLogs = useCallback(async () => {
+    if (!selectedDeptId) return;
+    if (!window.confirm("Xác nhận xóa toàn bộ danh sách Hậu kiểm 6 mục của phòng này?")) return;
+    try {
+      const res = await fetch("/api/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CLEAR_POST_TASK_LOGS",
+          department_id: selectedDeptId,
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) throw new Error(res.error || "Không xóa được danh sách hậu kiểm.");
+      onNotify(`Đã xóa ${res.removed_count ?? 0} mục hậu kiểm.`);
+      await loadDeptBoard(selectedDeptId);
+      await onDataChanged();
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi xóa danh sách hậu kiểm", true);
+    }
+  }, [loadDeptBoard, onDataChanged, onNotify, selectedDeptId]);
+
   useEffect(() => {
     loadCeoBoard();
   }, [loadCeoBoard]);
@@ -2283,18 +2332,44 @@ export default function WorkDelegationPanel({
               {(deptEmployeeReports?.post_task_logs || []).length > 0 && (
                 <div className="card">
                   <div className="card-head">
-                    <h2>Hậu kiểm 6 mục ({deptEmployeeReports.post_task_logs.length})</h2>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h2>Hậu kiểm 6 mục ({deptEmployeeReports.post_task_logs.length})</h2>
+                      <span className="pill" style={{ fontSize: "0.72rem" }}>Tự động xóa sau 48 giờ</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={handleClearAllPostTaskLogs}
+                      title="Xóa toàn bộ danh sách Hậu kiểm 6 mục của phòng này"
+                    >
+                      <Trash2 size={12} /> Xóa tất cả
+                    </button>
                   </div>
                   <div className="list-stack">
-                    {deptEmployeeReports.post_task_logs.slice(0, 12).map((lg: any, idx: number) => (
-                      <div className="list-row" key={idx}>
+                    {deptEmployeeReports.post_task_logs.slice(0, 30).map((lg: any, idx: number) => (
+                      <div className="list-row" key={lg.record_id || `${lg.task_id}-${lg.timestamp}-${idx}`}>
                         <div className="row-head">
-                          <div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
                             <code>{lg.task_id || "LOG"}</code> <b>{lg.agent || "Agent"}</b> — {lg.summary}
+                            {lg.timestamp && (
+                              <span className="muted" style={{ fontSize: "0.74rem", marginLeft: 8 }}>
+                                {lg.timestamp}
+                              </span>
+                            )}
                           </div>
-                          <span className={`pill ${lg.error && lg.error !== "NONE" ? "pill-danger" : "pill-ok"}`}>
-                            {lg.status || "OK"}
-                          </span>
+                          <div className="btn-row" style={{ flexWrap: "nowrap", gap: 6 }}>
+                            <span className={`pill ${lg.error && lg.error !== "NONE" ? "pill-danger" : "pill-ok"}`}>
+                              {lg.status || "OK"}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeletePostTaskLog(lg)}
+                              title="Xóa mục hậu kiểm này"
+                            >
+                              <Trash2 size={12} /> Xóa
+                            </button>
+                          </div>
                         </div>
                         {lg.memory && <div className="muted" style={{ fontSize: "0.8rem" }}>Ký ức: {lg.memory}</div>}
                         {lg.lesson_learned && <div className="muted" style={{ fontSize: "0.78rem" }}>Kinh nghiệm: {lg.lesson_learned}</div>}

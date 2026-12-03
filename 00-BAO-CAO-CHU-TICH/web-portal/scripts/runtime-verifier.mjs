@@ -900,8 +900,34 @@ export async function verifyCompletedRun(opts) {
       const reportFile = `BaoCao-${taskSlug}_${agentToken}_PHONG-${deptCode}_${dmy}.md`;
       const reportAbs = path.join(outDir, reportFile);
       const reportRel = `BUSINESS DATA/OUT/${reportFile}`;
-      const fullBodyText = resolvedFullOutput.trim() || "(Đã hoàn tất phiên chạy native runtime)";
-      const fullBodySha = resolvedOutputSha || sha256Hex(Buffer.from(fullBodyText, "utf-8"));
+      const rawBodyText = resolvedFullOutput.trim() || "(Đã hoàn tất phiên chạy native runtime)";
+      // Auto-embed existing image files referenced by name inside the report (e.g., PHONG-TK lookbook PNGs) so Docs HTML always shows real photos, not bare links!
+      const autoEmbedExistingImages = (mdText) => {
+        const searchDirs = [
+          path.join(groupRoot, "BUSINESS DATA", "OUT", "phong-thiet-ke", "designs"),
+          path.join(groupRoot, "BUSINESS DATA", "OUT"),
+        ];
+        const outLines = [];
+        for (const line of String(mdText || "").split(/\r?\n/)) {
+          outLines.push(line);
+          if (/!\[[^\]]*\]\([^)]+\)/.test(line)) continue;
+          const m = line.match(/`([A-Za-z0-9._-]+\.(?:png|jpe?g|webp))`/i);
+          if (!m) continue;
+          const fname = m[1];
+          if (mdText.includes(`designs%2F${encodeURIComponent(fname)}`) || mdText.includes(`OUT%2F${encodeURIComponent(fname)}`)) continue;
+          for (const dir of searchDirs) {
+            const candidate = path.join(dir, fname);
+            if (fs.existsSync(candidate)) {
+              const relFromBiz = path.relative(path.join(groupRoot, "BUSINESS DATA"), candidate).replace(/\\/g, "/");
+              outLines.push(`![${fname.replace(/\.[^.]+$/, "")}](/api/business-data/raw?path=${encodeURIComponent(relFromBiz)})`);
+              break;
+            }
+          }
+        }
+        return outLines.join("\n");
+      };
+      const fullBodyText = autoEmbedExistingImages(rawBodyText);
+      const fullBodySha = resolvedOutputSha || sha256Hex(Buffer.from(rawBodyText, "utf-8"));
       const checksTable =
         checkResults.length > 0
           ? [
