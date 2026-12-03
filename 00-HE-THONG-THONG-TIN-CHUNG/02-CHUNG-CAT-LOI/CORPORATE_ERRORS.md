@@ -151,3 +151,13 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-03 10:25:25)
 - **Nguyên nhân gốc:** Khi Verifier chạy node --test trong tiến trình test cha, NODE_TEST_CONTEXT khiến test con bỏ qua toàn bộ tệp mà vẫn trả exit 0; đồng thời Test-Path không có -LiteralPath bỏ qua tệp route động [id].
 - **Rào chắn phòng ngừa:** Luôn xóa NODE_TEST_CONTEXT/TEST_CONTEXT khỏi env tiến trình con và fail-closed khi 0 test thực thi; luôn dùng -LiteralPath kèm đối chiếu SHA-256 khi đồng bộ mã nguồn giữa 1COMPANY và MINHCHAU.
+
+### ERR-029 — Lần backup lỗi làm mất bản sao lưu tốt trước đó và gói báo đầy đủ có thể không phục hồi được
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-03 11:02:10)
+- **Nguyên nhân gốc:** Tiến trình ghi trực tiếp vào đích dùng lại rồi xóa cả thư mục khi kiểm tệp thất bại. Khả năng xác minh biên nhận bằng khóa trong gói chỉ được kiểm khi restore.
+- **Rào chắn phòng ngừa:** Xuất vào staging riêng, kiểm gói phục hồi được trước khi công bố. Khi retry thất bại, kiểm hash và khả năng khôi phục của bản cũ. Kiểm khóa bắt buộc với biên nhận máy ngay lúc backup.
+
+### ERR-030 — Lo hong sao luu ghi de, bo sot kiem thu TS/nonce va xung dot POS/Watchdog/HR o che do JSON_FALLBACK
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-03 15:09:02)
+- **Nguyên nhân gốc:** Backup ghi truc tiep vao outDir truoc khi kiem tra toan ven; Verifier chi quet *.test.mjs va truyen tham so qua argv; Watchdog dung e.roas > 0 va fallback Meta Pixel khi POS huy/hoan hoac ad-503; HR cap nhat cuc bo thieu dong bo team_id/lead/Office/HR master.
+- **Rào chắn phòng ngừa:** Moi backup phai dung sibling staging + atomic swap + bao ve thu muc phong ban cap goc; Verifier dung tsc tin cay + stdin-nonce + bound fs.writeSync/process.exit; Watchdog chan SCALE_UP khi POS conflict/ad-503 va khoa baseline spend bat bien; HR JSON_FALLBACK dong bo nguyen tu 5 nguon va chan stale Office save.

@@ -330,6 +330,30 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-03 10:25:25"
+    },
+    {
+      "id": "ERR-029",
+      "title": "Lần backup lỗi làm mất bản sao lưu tốt trước đó và gói báo đầy đủ có thể không phục hồi được",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Ghi backup lỗi vào thư mục đã có xóa bản tốt. Thiếu khóa vẫn báo backup complete. Verifier bỏ sót test TS. Ads vẫn đề xuất scale khi POS hủy và bỏ lọt ROAS 0, quyết định cũ biến mất khỏi mục đang hiển thị. HR transfer fallback có thể trùng ID.",
+      "root_cause": "Tiến trình ghi trực tiếp vào đích dùng lại rồi xóa cả thư mục khi kiểm tệp thất bại. Khả năng xác minh biên nhận bằng khóa trong gói chỉ được kiểm khi restore.",
+      "guardrail": "Xuất vào staging riêng, kiểm gói phục hồi được trước khi công bố. Khi retry thất bại, kiểm hash và khả năng khôi phục của bản cũ. Kiểm khóa bắt buộc với biên nhận máy ngay lúc backup.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-03 11:02:10"
+    },
+    {
+      "id": "ERR-030",
+      "title": "Lo hong sao luu ghi de, bo sot kiem thu TS/nonce va xung dot POS/Watchdog/HR o che do JSON_FALLBACK",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Phat hien 7 lo hong trong bao cao tai kiem v2.5 va 22 tinh huong tan cong Red-Team (staging xoa backup cu, verifier bo sot *.test.ts/glob & ro ri nonce qua execArgv, POS don hoan/ad-503 van de xuat SCALE_UP, roas=0 bi bo qua, HR JSON_FALLBACK lech manifest/Office).",
+      "root_cause": "Backup ghi truc tiep vao outDir truoc khi kiem tra toan ven; Verifier chi quet *.test.mjs va truyen tham so qua argv; Watchdog dung e.roas > 0 va fallback Meta Pixel khi POS huy/hoan hoac ad-503; HR cap nhat cuc bo thieu dong bo team_id/lead/Office/HR master.",
+      "guardrail": "Moi backup phai dung sibling staging + atomic swap + bao ve thu muc phong ban cap goc; Verifier dung tsc tin cay + stdin-nonce + bound fs.writeSync/process.exit; Watchdog chan SCALE_UP khi POS conflict/ad-503 va khoa baseline spend bat bien; HR JSON_FALLBACK dong bo nguyen tu 5 nguon va chan stale Office save.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-03 15:09:02"
     }
   ]
 }

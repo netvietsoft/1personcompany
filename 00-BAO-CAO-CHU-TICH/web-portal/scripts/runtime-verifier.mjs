@@ -340,7 +340,20 @@ function collectJsFilesRecursive(baseDir, relDir, out) {
   }
 }
 
-function collectTestFilesRecursive(baseDir, relDir, out) {
+const TEST_FILE_RE = /\.(test|spec)\.(m|c)?[jt]sx?$/i;
+const TS_SOURCE_RE = /\.(m|c)?tsx?$/i;
+const JS_OR_TS_FILE_RE = /\.(m|c)?[jt]sx?$/i;
+
+// V26-HIGH-01: NEVER trust untrusted package.json `name` — ONLY canonical realpath equality against trusted PORTAL_ROOT_DEFAULT!
+function isPortalSelfCwd(verifyCwd) {
+  try {
+    return fs.realpathSync(verifyCwd) === fs.realpathSync(PORTAL_ROOT_DEFAULT);
+  } catch {
+    return false;
+  }
+}
+
+function collectTsFilesRecursive(baseDir, relDir, out) {
   const absDir = relDir ? path.join(baseDir, relDir) : baseDir;
   if (!fs.existsSync(absDir)) return;
   let entries = [];
@@ -353,13 +366,395 @@ function collectTestFilesRecursive(baseDir, relDir, out) {
     if (VERIFIER_IGNORED_DIRS.has(ent.name)) continue;
     const rel = relDir ? path.join(relDir, ent.name) : ent.name;
     if (ent.isDirectory()) {
-      collectTestFilesRecursive(baseDir, rel, out);
-    } else if (ent.isFile()) {
-      if (/\.test\.(m|c)?js$/i.test(ent.name) && ent.name !== "runtime-v2.test.mjs") {
-        out.push(rel);
-      }
+      collectTsFilesRecursive(baseDir, rel, out);
+    } else if (ent.isFile() && TS_SOURCE_RE.test(ent.name) && !/\.d\.(m|c)?ts$/i.test(ent.name)) {
+      out.push(path.join(baseDir, rel));
     }
   }
+}
+
+function collectTestFilesRecursive(baseDir, relDir, out, excludePortalMetaSuite = false) {
+  const absDir = relDir ? path.join(baseDir, relDir) : baseDir;
+  if (!fs.existsSync(absDir)) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name)) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    if (ent.isDirectory()) {
+      collectTestFilesRecursive(baseDir, rel, out, excludePortalMetaSuite);
+    } else if (ent.isFile() && TEST_FILE_RE.test(ent.name) && !/\.d\.(m|c)?ts$/i.test(ent.name)) {
+      if (excludePortalMetaSuite && /^runtime-v2\.test\.(m|c)?[jt]s$/i.test(ent.name)) continue;
+      out.push(rel);
+    }
+  }
+}
+
+function collectAllRunnableFilesInDir(baseDir, relDir, out, excludePortalMetaSuite = false) {
+  const absDir = relDir ? path.join(baseDir, relDir) : baseDir;
+  if (!fs.existsSync(absDir)) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name)) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    if (ent.isDirectory()) {
+      collectAllRunnableFilesInDir(baseDir, rel, out, excludePortalMetaSuite);
+    } else if (ent.isFile() && JS_OR_TS_FILE_RE.test(ent.name) && !/\.d\.(m|c)?ts$/i.test(ent.name)) {
+      if (excludePortalMetaSuite && /^runtime-v2\.test\.(m|c)?[jt]s$/i.test(ent.name)) continue;
+      out.push(rel);
+    }
+  }
+}
+
+function splitShellArgsSimple(segment) {
+  const tokens = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(segment)) !== null) {
+    tokens.push(m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]);
+  }
+  return tokens;
+}
+
+/**
+ * v2.6 + Red-Team Fix (P1 #2, V26-HIGH-03):
+ * Strictly validates EVERY shell segment in `package.json` `scripts.test`!
+ * Rejects unsupported runners (vitest/jest/mocha/etc.), shell substitution/pipes/OR, AND compound unverified
+ * commands (`node --test && node custom.mjs`), AND extracts ALL positional JS/TS targets (including non-`.test.` names!).
+ */
+function inspectDeclaredTestSuite(verifyCwd, excludePortalMetaSuite) {
+  const result = {
+    unsupported_reason: "",
+    declared_test_targets: [],
+    declared_test_globs: [],
+    script_text: "",
+  };
+  if (excludePortalMetaSuite) return result;
+  const pkgPath = path.join(verifyCwd, "package.json");
+  if (!fs.existsSync(pkgPath)) return result;
+  let pkg = null;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+  } catch (err) {
+    result.unsupported_reason = `Invalid package.json in '${verifyCwd}': ${err?.message || err}`;
+    return result;
+  }
+  const rawScript = String(pkg?.scripts?.test || "").trim();
+  if (!rawScript) return result;
+  result.script_text = rawScript;
+
+  if (/no test specified/i.test(rawScript)) {
+    result.unsupported_reason = `Workspace package.json scripts.test is unconfigured placeholder ('${rawScript}').`;
+    return result;
+  }
+
+  const unsupportedRunnerMatch = rawScript.match(
+    /\b(vitest|jest|mocha|ava|tap|pytest|playwright|cypress|karma|jasmine|bun\s+test|deno\s+test|cargo\s+test|go\s+test|rspec|phpunit|uvu|tape|qunit)\b/i
+  );
+  if (unsupportedRunnerMatch) {
+    result.unsupported_reason = `Workspace package.json scripts.test declares unsupported runner '${unsupportedRunnerMatch[1]}' ('${rawScript}'); isolated node:test verifier fails closed instead of skipping declared tests.`;
+    return result;
+  }
+
+  // Block command substitution, pipes, redirections, OR-fallback, or backgrounding
+  if (/`|\$\(|\|\||(?<![|])\|(?![|])|[<>]|\r|\n/.test(rawScript)) {
+    result.unsupported_reason = `Workspace package.json scripts.test ('${rawScript}') contains unsupported shell operators/pipes/substitutions; fail-closed.`;
+    return result;
+  }
+
+  const segments = rawScript
+    .split(/\s*(?:&&|;)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return result;
+
+  let sawAllowlistedTestSegment = false;
+  const flagsTakingValue = new Set([
+    "--test-name-pattern",
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--test-concurrency",
+    "--test-shard",
+    "--test-timeout",
+    "--test-isolation",
+    "--conditions",
+    "-C",
+  ]);
+  const forbiddenNodeFlags = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader"]);
+
+  for (const seg of segments) {
+    const tokens = splitShellArgsSimple(seg);
+    if (tokens.length === 0) continue;
+    let idx = 0;
+    if (tokens[0] === "npx") idx = 1;
+    const cmd = String(tokens[idx] || "").toLowerCase();
+    const rest = tokens.slice(idx + 1);
+
+    // Allow harmless `tsc` compile/typecheck segment ahead of `node --test`
+    if (cmd === "tsc") {
+      continue;
+    }
+
+    // Allow ONLY `node ... --test ...` or `tsx ... --test ...` with NO eval/preload flags!
+    if ((cmd === "node" || cmd === "tsx") && rest.includes("--test")) {
+      sawAllowlistedTestSegment = true;
+      for (let i = 0; i < rest.length; i++) {
+        const tok = rest[i];
+        if (forbiddenNodeFlags.has(tok) || /^(--eval|--print|--require|--import|--loader)=/i.test(tok)) {
+          result.unsupported_reason = `Workspace package.json scripts.test uses disallowed node flag '${tok}' in '${seg}'; fail-closed.`;
+          return result;
+        }
+        if (flagsTakingValue.has(tok)) {
+          i += 1;
+          continue;
+        }
+        if (tok.startsWith("-")) continue;
+        // V26-R2-MED-01: Capture BOTH concrete targets AND workspace-relative glob patterns (e.g. `tests/*.mjs`)!
+        if (/[*?]/.test(tok)) {
+          result.declared_test_globs.push(tok);
+        } else {
+          result.declared_test_targets.push(tok);
+        }
+      }
+      continue;
+    }
+
+    // ANY other segment (e.g. `node scripts/custom.mjs`, `npm run test:e2e`, `python ...`) FAILS CLOSED!
+    result.unsupported_reason = `Workspace package.json scripts.test segment '${seg}' is not an allowlisted node:test command; isolated verifier fails closed.`;
+    return result;
+  }
+
+  if (!sawAllowlistedTestSegment) {
+    result.unsupported_reason = `Workspace package.json scripts.test ('${rawScript}') has no allowlisted node --test segment; fail-closed.`;
+  }
+  return result;
+}
+
+function globPatternToRegex(globStr) {
+  const clean = String(globStr || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  let reStr = "^";
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === "*" && clean[i + 1] === "*") {
+      if (clean[i + 2] === "/") {
+        reStr += "(?:.+/)?";
+        i += 2;
+      } else {
+        reStr += ".*";
+        i += 1;
+      }
+    } else if (ch === "*") {
+      reStr += "[^/]*";
+    } else if (ch === "?") {
+      reStr += "[^/]";
+    } else {
+      reStr += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  reStr += "$";
+  return new RegExp(reStr, "i");
+}
+
+/**
+ * V26-CRIT-01: Resolve `tsc` STRICTLY from trusted `PORTAL_ROOT_DEFAULT` (NEVER execute untrusted `verifyCwd/node_modules/typescript/bin/tsc`!).
+ */
+function findTrustedTscBinary() {
+  const trusted = path.join(PORTAL_ROOT_DEFAULT, "node_modules", "typescript", "bin", "tsc");
+  return fs.existsSync(trusted) ? trusted : "";
+}
+
+function buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realScratchTmp) {
+  const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
+  const realPortalRoot = fs.realpathSync(PORTAL_ROOT_DEFAULT);
+  if (nodeMajor >= 22) {
+    return [
+      "--permission",
+      `--allow-fs-read=${realPortalRoot}`,
+      `--allow-fs-read=${realVerifyCwd}`,
+      `--allow-fs-read=${realScratchTmp}`,
+      `--allow-fs-write=${realScratchTmp}`,
+      tscBin,
+      ...tscArgs,
+    ];
+  }
+  return [tscBin, ...tscArgs];
+}
+
+/**
+ * Compiles discovered/locked TypeScript test files into `scratchTmp/_ts_compiled` using TRUSTED sandboxed `tsc`
+ * without mutating `verifyCwd`, enforcing `noCheck: false` & `composite: false` (V26-CRIT-01, V26-HIGH-02, V26-MED-01).
+ */
+function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, excludePortalMetaSuite, sandboxEnv) {
+  const tscBin = findTrustedTscBinary();
+  if (!tscBin) {
+    return {
+      ok: false,
+      compiled_files: [],
+      stdout: "",
+      stderr: `Trusted TypeScript compiler 'tsc' not found in PORTAL_ROOT_DEFAULT; cannot verify TS test file(s): ${tsTestFiles.join(", ")}`,
+    };
+  }
+
+  const tsOutDir = path.join(realScratchTmp, "_ts_compiled");
+  fs.mkdirSync(tsOutDir, { recursive: true });
+
+  // Detect whether any TS test file uses ESM-only `import.meta`, `.mts`, or top-level `await`
+  let usesEsmSyntax = false;
+  for (const rel of tsTestFiles) {
+    if (/\.mts$/i.test(rel)) {
+      usesEsmSyntax = true;
+      break;
+    }
+    try {
+      const src = fs.readFileSync(path.join(realVerifyCwd, rel), "utf-8");
+      if (/\bimport\.meta\b/.test(src) || /^\s*(?:export\s+)?(?:const|let|var)\s+[^=\n]+=\s*await\b|^\s*await\s+/m.test(src)) {
+        usesEsmSyntax = true;
+        break;
+      }
+    } catch {}
+  }
+
+  const moduleMode = usesEsmSyntax ? "NodeNext" : "CommonJS";
+  const moduleResMode = usesEsmSyntax ? "NodeNext" : "Node";
+  fs.writeFileSync(
+    path.join(tsOutDir, "package.json"),
+    JSON.stringify({ type: usesEsmSyntax ? "module" : "commonjs" }),
+    "utf-8"
+  );
+
+  const toPosix = (p) => String(p || "").replace(/\\/g, "/");
+  const realVerifyPosix = toPosix(realVerifyCwd);
+  const tsOutPosix = toPosix(tsOutDir);
+  const typeRoots = [];
+  const wsTypes = path.join(realVerifyCwd, "node_modules", "@types");
+  const portalTypes = path.join(PORTAL_ROOT_DEFAULT, "node_modules", "@types");
+  if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(wsTypes));
+  if (fs.existsSync(portalTypes) && !typeRoots.includes(toPosix(portalTypes))) typeRoots.push(toPosix(portalTypes));
+
+  const wsTsconfigPath = path.join(realVerifyCwd, "tsconfig.json");
+  const hasWsTsconfig = fs.existsSync(wsTsconfigPath);
+  const excludeList = [
+    `${realVerifyPosix}/node_modules`,
+    `${realVerifyPosix}/.next`,
+    `${realVerifyPosix}/dist`,
+    `${realVerifyPosix}/backups`,
+    `${realVerifyPosix}/coverage`,
+    `${realVerifyPosix}/.tmp-runtime-test`,
+  ];
+  if (excludePortalMetaSuite) {
+    excludeList.push(`${realVerifyPosix}/tests/runtime-v2.test.ts`);
+  }
+
+  // V26-HIGH-02 & V26-MED-01: Explicitly force `noCheck: false` and `composite: false` so tsconfig.json cannot disable typechecking or break emit!
+  const compilerOptions = {
+    noCheck: false,
+    composite: false,
+    noEmit: false,
+    emitDeclarationOnly: false,
+    declaration: false,
+    declarationMap: false,
+    sourceMap: false,
+    incremental: false,
+    verbatimModuleSyntax: false,
+    isolatedModules: false,
+    allowImportingTsExtensions: true,
+    rewriteRelativeImportExtensions: true,
+    module: moduleMode,
+    moduleResolution: moduleResMode,
+    target: "ES2022",
+    esModuleInterop: true,
+    allowSyntheticDefaultImports: true,
+    resolveJsonModule: true,
+    skipLibCheck: true,
+    rootDir: realVerifyPosix,
+    outDir: tsOutPosix,
+    ...(typeRoots.length > 0 ? { typeRoots } : {}),
+  };
+
+  const verifierTsconfig = {
+    ...(hasWsTsconfig ? { extends: toPosix(wsTsconfigPath) } : {}),
+    compilerOptions,
+    include: [
+      `${realVerifyPosix}/**/*.ts`,
+      `${realVerifyPosix}/**/*.tsx`,
+      `${realVerifyPosix}/**/*.mts`,
+      `${realVerifyPosix}/**/*.cts`,
+    ],
+    exclude: excludeList,
+  };
+  const verifierTsconfigPath = path.join(realScratchTmp, "tsconfig.verifier.json");
+  fs.writeFileSync(verifierTsconfigPath, JSON.stringify(verifierTsconfig, null, 2), "utf-8");
+
+  const compileRes = spawnSync(
+    process.execPath,
+    buildTscSpawnArgs(tscBin, ["-p", verifierTsconfigPath], realVerifyCwd, realScratchTmp),
+    {
+      cwd: realVerifyCwd,
+      env: sandboxEnv,
+      encoding: "utf-8",
+      timeout: 120_000,
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+    }
+  );
+
+  const compileExit = compileRes.status === null ? 1 : Number(compileRes.status);
+  const compileStdout = String(compileRes.stdout || "");
+  const compileStderr = String(compileRes.stderr || "") + (compileRes.error ? `\n${compileRes.error.message}` : "");
+  if (compileExit !== 0) {
+    return {
+      ok: false,
+      compiled_files: [],
+      stdout: compileStdout,
+      stderr: `[FAIL-CLOSED] TypeScript test compilation failed (exit ${compileExit}):\n${compileStdout}\n${compileStderr}`.trim(),
+    };
+  }
+
+  const compiledFiles = [];
+  const missingCompiled = [];
+  for (const relTs of tsTestFiles) {
+    const baseNoExt = relTs.replace(/\.(m|c)?tsx?$/i, "");
+    const extLower = path.extname(relTs).toLowerCase();
+    const candidates =
+      extLower === ".mts"
+        ? [`${baseNoExt}.mjs`, `${baseNoExt}.js`]
+        : extLower === ".cts"
+        ? [`${baseNoExt}.cjs`, `${baseNoExt}.js`]
+        : [`${baseNoExt}.js`, `${baseNoExt}.cjs`, `${baseNoExt}.mjs`];
+    const found = candidates
+      .map((c) => path.join(tsOutDir, c))
+      .find((abs) => fs.existsSync(abs));
+    if (found) {
+      compiledFiles.push({ label: relTs, absPath: found });
+    } else {
+      missingCompiled.push(relTs);
+    }
+  }
+
+  if (missingCompiled.length > 0) {
+    return {
+      ok: false,
+      compiled_files: [],
+      stdout: compileStdout,
+      stderr: `[FAIL-CLOSED] TypeScript compiler succeeded but failed to emit compiled test file(s) for: ${missingCompiled.join(", ")}`,
+    };
+  }
+
+  return {
+    ok: true,
+    compiled_files: compiledFiles,
+    stdout: compileStdout,
+    stderr: compileStderr,
+  };
 }
 
 function resolveVerifyCwd(db, groupRoot, run, explicitCwd, policySnap = {}) {
@@ -391,90 +786,171 @@ function resolveVerifyCwd(db, groupRoot, run, explicitCwd, policySnap = {}) {
   return PORTAL_ROOT_DEFAULT;
 }
 
-function findTscBinary(verifyCwd) {
-  const candidates = [
-    path.join(verifyCwd, "node_modules", "typescript", "bin", "tsc"),
-    path.join(PORTAL_ROOT_DEFAULT, "node_modules", "typescript", "bin", "tsc"),
-  ];
-  return candidates.find((p) => fs.existsSync(p)) || "";
-}
-
 function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
   const startedMs = Date.now();
   const normalized = String(checkName || "").trim().toLowerCase();
   const childEnv = buildSanitizedChildEnv();
+  const excludePortalMetaSuite = isPortalSelfCwd(verifyCwd);
 
   if (normalized === "typecheck_pass") {
     const tsconfigPath = path.join(verifyCwd, "tsconfig.json");
-    const tscBin = findTscBinary(verifyCwd);
-    if (fs.existsSync(tsconfigPath) && tscBin) {
-      const cmdLabel = "tsc --noEmit --incremental false";
-      const res = spawnSync(process.execPath, [tscBin, "--noEmit", "--incremental", "false"], {
-        cwd: verifyCwd,
-        env: childEnv,
-        encoding: "utf-8",
-        timeout: 120_000,
-        windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      const exitCode = res.status === null ? 1 : Number(res.status);
-      const stdout = String(res.stdout || "");
-      const stderr = String(res.stderr || "") + (res.error ? `\n${res.error.message}` : "");
-      return {
-        check_name: checkName,
-        command: cmdLabel,
-        exit_code: exitCode,
-        passed: exitCode === 0,
-        duration_ms: Date.now() - startedMs,
-        stdout,
-        stderr,
-      };
-    }
-    // V25-HIGH-01: Fallback for pure JS workspace without tsconfig.json: RECURSIVELY syntax-check ALL .js/.mjs/.cjs files!
+    const tscBin = findTrustedTscBinary();
+    const realVerifyCwd = fs.realpathSync(verifyCwd);
+    const tsFiles = [];
+    collectTsFilesRecursive(realVerifyCwd, "", tsFiles);
     const jsFiles = [];
-    collectJsFilesRecursive(verifyCwd, "", jsFiles);
-    if (jsFiles.length === 0) {
+    collectJsFilesRecursive(realVerifyCwd, "", jsFiles);
+
+    if (tsFiles.length === 0 && jsFiles.length === 0 && !fs.existsSync(tsconfigPath)) {
       return {
         check_name: checkName,
-        command: "tsc --noEmit (no tsconfig.json or JS files found)",
+        command: "tsc --noEmit (no tsconfig.json or JS/TS files found)",
         exit_code: 1,
         passed: false,
         duration_ms: Date.now() - startedMs,
         stdout: "",
-        stderr: `No tsconfig.json or JS files found in '${verifyCwd}'`,
+        stderr: `No tsconfig.json or JS/TS files found in '${verifyCwd}'`,
       };
     }
+
     let worstExit = 0;
-    const outLines = [];
-    const errLines = [];
-    for (const jf of jsFiles) {
-      const r = spawnSync(process.execPath, ["--check", jf], {
-        cwd: verifyCwd,
-        env: childEnv,
-        encoding: "utf-8",
-        timeout: 20_000,
-        windowsHide: true,
-      });
-      if (r.status !== 0) worstExit = r.status || 1;
-      if (r.stdout) outLines.push(r.stdout);
-      if (r.stderr) errLines.push(r.stderr);
+    const outParts = [];
+    const errParts = [];
+    const cmdParts = [];
+
+    // 1. Run trusted, sandboxed `tsc` whenever tsconfig.json or *.ts files exist (V26-CRIT-01, V26-HIGH-02)
+    if (fs.existsSync(tsconfigPath) || tsFiles.length > 0) {
+      if (!tscBin) {
+        return {
+          check_name: checkName,
+          command: "tsc --noEmit (trusted tsc missing)",
+          exit_code: 1,
+          passed: false,
+          duration_ms: Date.now() - startedMs,
+          stdout: "",
+          stderr: "Trusted TypeScript compiler not found in PORTAL_ROOT_DEFAULT.",
+        };
+      }
+      const tcScratch = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-typecheck-"));
+      const realTcScratch = fs.realpathSync(tcScratch);
+      const tcEnv = buildSanitizedChildEnv(realTcScratch);
+      try {
+        let tscArgs;
+        if (excludePortalMetaSuite && fs.existsSync(tsconfigPath)) {
+          tscArgs = ["--noEmit", "--incremental", "false", "--noCheck", "false"];
+          cmdParts.push("tsc --noEmit --incremental false --noCheck false");
+        } else {
+          // Always generate an isolated tsconfig overriding `noCheck: false`, `composite: false`, and explicit `include`
+          // covering ALL workspace TS files so `tsconfig.json` cannot disable typechecking via noCheck/files:[]/exclude!
+          const toPosix = (p) => String(p || "").replace(/\\/g, "/");
+          const realVerifyPosix = toPosix(realVerifyCwd);
+          const typeRoots = [];
+          const wsTypes = path.join(realVerifyCwd, "node_modules", "@types");
+          const portalTypes = path.join(PORTAL_ROOT_DEFAULT, "node_modules", "@types");
+          if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(wsTypes));
+          if (fs.existsSync(portalTypes) && !typeRoots.includes(toPosix(portalTypes))) typeRoots.push(toPosix(portalTypes));
+
+          const tcCfgPath = path.join(realTcScratch, "tsconfig.typecheck.json");
+          const tcCfg = {
+            ...(fs.existsSync(tsconfigPath) ? { extends: toPosix(path.join(realVerifyCwd, "tsconfig.json")) } : {}),
+            compilerOptions: {
+              noCheck: false,
+              composite: false,
+              noEmit: true,
+              incremental: false,
+              ...(!fs.existsSync(tsconfigPath)
+                ? {
+                    target: "ES2022",
+                    module: "CommonJS",
+                    moduleResolution: "Node",
+                    esModuleInterop: true,
+                    skipLibCheck: true,
+                  }
+                : {}),
+              ...(typeRoots.length > 0 ? { typeRoots } : {}),
+            },
+            include: [
+              `${realVerifyPosix}/**/*.ts`,
+              `${realVerifyPosix}/**/*.tsx`,
+              `${realVerifyPosix}/**/*.mts`,
+              `${realVerifyPosix}/**/*.cts`,
+            ],
+            exclude: [
+              `${realVerifyPosix}/node_modules`,
+              `${realVerifyPosix}/.next`,
+              `${realVerifyPosix}/dist`,
+              `${realVerifyPosix}/backups`,
+              `${realVerifyPosix}/coverage`,
+              `${realVerifyPosix}/.tmp-runtime-test`,
+            ],
+          };
+          fs.writeFileSync(tcCfgPath, JSON.stringify(tcCfg, null, 2), "utf-8");
+          tscArgs = ["-p", tcCfgPath, "--noEmit", "--incremental", "false", "--noCheck", "false"];
+          cmdParts.push(`tsc --noEmit --noCheck false (${tsFiles.length} ts files)`);
+        }
+
+        const res = spawnSync(
+          process.execPath,
+          buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realTcScratch),
+          {
+            cwd: realVerifyCwd,
+            env: tcEnv,
+            encoding: "utf-8",
+            timeout: 120_000,
+            windowsHide: true,
+            maxBuffer: 8 * 1024 * 1024,
+          }
+        );
+        const exitCode = res.status === null ? 1 : Number(res.status);
+        if (exitCode !== 0) worstExit = exitCode;
+        if (res.stdout) outParts.push(String(res.stdout));
+        if (res.stderr || res.error) {
+          errParts.push(String(res.stderr || "") + (res.error ? `\n${res.error.message}` : ""));
+        }
+      } finally {
+        try {
+          fs.rmSync(tcScratch, { recursive: true, force: true });
+        } catch {}
+      }
     }
+
+    // 2. V26-HIGH-02: ALSO syntax-check ALL .js/.mjs/.cjs files (never let 1 valid .ts file hide syntax-broken JS!)
+    if (jsFiles.length > 0) {
+      cmdParts.push(`node --check (${jsFiles.length} js files)`);
+      for (const jf of jsFiles) {
+        const r = spawnSync(process.execPath, ["--check", jf], {
+          cwd: realVerifyCwd,
+          env: childEnv,
+          encoding: "utf-8",
+          timeout: 20_000,
+          windowsHide: true,
+        });
+        if (r.status !== 0 && worstExit === 0) worstExit = r.status || 1;
+        if (r.stdout) outParts.push(String(r.stdout));
+        if (r.stderr) errParts.push(String(r.stderr));
+      }
+    }
+
     return {
       check_name: checkName,
-      command: `node --check (${jsFiles.length} files)`,
+      command: cmdParts.join(" && "),
       exit_code: worstExit,
       passed: worstExit === 0,
       duration_ms: Date.now() - startedMs,
-      stdout: outLines.join("\n") || `Checked ${jsFiles.length} JS file(s): OK`,
-      stderr: errLines.join("\n"),
+      stdout: outParts.join("\n").trim() || `Checked ${tsFiles.length} TS + ${jsFiles.length} JS file(s): OK`,
+      stderr: errParts.join("\n").trim(),
     };
   }
 
   if (normalized === "unit_tests_pass") {
-    // v2.5 Fix (P1 Verifier + V25-LOW-02 + V25-MED-03): NEVER short-circuit to runtime-unit.test.mjs!
+    // v2.5 + v2.6 + Red-Team Fix (P1 #2, V26-CRIT-01, V26-HIGH-01..04):
     // 1. Honor explicit locked `verification_target.test_files` from policy_snapshot (fail closed if missing/escaping).
     // 2. Otherwise honor NEXTAI_VERIFIER_UNIT_TEST_FILE (supports comma-separated list, fail closed if invalid).
-    // 3. Otherwise discover ALL *.test.{mjs,js,cjs} under tests/, test/, src/, and workspace root (excluding ONLY runtime-v2.test.mjs)!
+    // 3. Otherwise strictly audit package.json `scripts.test` (FAIL CLOSED on unsupported/custom/compound runners!),
+    //    include ALL positional file/dir targets declared in `scripts.test`, AND recursively discover ALL
+    //    `*.{test,spec}.{ts,tsx,mts,cts,mjs,js,cjs}` across the ENTIRE `verifyCwd`!
+    // 4. Compile ALL TypeScript test files using trusted sandboxed `tsc` into scratchTmp AND execute EVERY SINGLE
+    //    JS & compiled TS test file in its OWN isolated `--permission` child process with a private random nonce sentinel!
     let testFiles = [];
     const lockedTestFiles = Array.isArray(policySnap?.verification_target?.test_files)
       ? policySnap.verification_target.test_files.map((s) => String(s || "").trim()).filter(Boolean)
@@ -529,19 +1005,86 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
     }
 
     if (testFiles.length === 0) {
+      const declaredAudit = inspectDeclaredTestSuite(verifyCwd, excludePortalMetaSuite);
+      if (declaredAudit.unsupported_reason) {
+        return {
+          check_name: checkName,
+          command: `node --test (unsupported scripts.test runner)`,
+          exit_code: 1,
+          passed: false,
+          duration_ms: Date.now() - startedMs,
+          stdout: "",
+          stderr: `[FAIL-CLOSED] ${declaredAudit.unsupported_reason}`,
+        };
+      }
+
       const discovered = [];
-      for (const sub of ["tests", "test", "src"]) {
-        if (fs.existsSync(path.join(verifyCwd, sub))) {
-          collectTestFilesRecursive(verifyCwd, sub, discovered);
+      const missingDeclared = [];
+      for (const targetTok of declaredAudit.declared_test_targets) {
+        const resolved = path.resolve(verifyCwd, targetTok);
+        if (!fs.existsSync(resolved) || !isPathContainedReal(verifyCwd, resolved)) {
+          missingDeclared.push(targetTok);
+          continue;
+        }
+        const st = fs.lstatSync(resolved);
+        if (st.isDirectory()) {
+          const relDir = path.relative(verifyCwd, resolved);
+          collectAllRunnableFilesInDir(verifyCwd, relDir, discovered, excludePortalMetaSuite);
+        } else if (st.isFile() && JS_OR_TS_FILE_RE.test(resolved)) {
+          discovered.push(path.relative(verifyCwd, resolved));
+        } else {
+          missingDeclared.push(targetTok);
         }
       }
-      try {
-        for (const f of fs.readdirSync(verifyCwd)) {
-          if (/\.test\.(m|c)?js$/i.test(f) && f !== "runtime-v2.test.mjs") {
-            discovered.push(f);
+      if (missingDeclared.length > 0) {
+        return {
+          check_name: checkName,
+          command: `node --test (missing declared scripts.test files)`,
+          exit_code: 1,
+          passed: false,
+          duration_ms: Date.now() - startedMs,
+          stdout: "",
+          stderr: `[FAIL-CLOSED] package.json scripts.test references missing or out-of-workspace target(s): ${missingDeclared.join(", ")}`,
+        };
+      }
+
+      // V26-R2-MED-01: Expand workspace-contained glob targets in scripts.test (e.g. `node --test tests/*.mjs`)
+      // so non-`.test.` files matched by declared globs are NEVER silently skipped!
+      if (declaredAudit.declared_test_globs.length > 0) {
+        const allWorkspaceRunnable = [];
+        collectAllRunnableFilesInDir(verifyCwd, "", allWorkspaceRunnable, excludePortalMetaSuite);
+        for (const globTok of declaredAudit.declared_test_globs) {
+          const normGlob = String(globTok || "").replace(/\\/g, "/");
+          if (normGlob.includes("..") || normGlob.startsWith("/") || /^[A-Za-z]:/.test(normGlob)) {
+            return {
+              check_name: checkName,
+              command: `node --test (unsafe declared glob)`,
+              exit_code: 1,
+              passed: false,
+              duration_ms: Date.now() - startedMs,
+              stdout: "",
+              stderr: `[FAIL-CLOSED] package.json scripts.test contains unsafe or out-of-workspace glob '${globTok}'.`,
+            };
           }
+          const rx = globPatternToRegex(normGlob);
+          const matched = allWorkspaceRunnable.filter((rel) => rx.test(rel.replace(/\\/g, "/")));
+          if (matched.length === 0) {
+            return {
+              check_name: checkName,
+              command: `node --test (empty declared glob)`,
+              exit_code: 1,
+              passed: false,
+              duration_ms: Date.now() - startedMs,
+              stdout: "",
+              stderr: `[FAIL-CLOSED] package.json scripts.test glob '${globTok}' matched 0 runnable JS/TS files inside '${verifyCwd}'.`,
+            };
+          }
+          discovered.push(...matched);
         }
-      } catch {}
+      }
+
+      // V26-HIGH-03: Recursively discover ALL *.{test,spec}.* across the ENTIRE workspace (not just 4 hardcoded dirs!)
+      collectTestFilesRecursive(verifyCwd, "", discovered, excludePortalMetaSuite);
       testFiles = Array.from(new Set(discovered)).sort((a, b) => a.localeCompare(b));
     }
 
@@ -553,68 +1096,167 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
         passed: false,
         duration_ms: Date.now() - startedMs,
         stdout: "",
-        stderr: `No *.test.mjs/*.test.js/*.test.cjs files found in '${verifyCwd}'`,
+        stderr: `No *.test.{ts,tsx,mts,cts,mjs,js,cjs} or *.spec.* files found in '${verifyCwd}'`,
       };
     }
 
-    // V25-MED-03: Sandbox untrusted workspace tests using Node's native `--permission` model (Node >=22)
-    // with a dedicated scratch temp dir so child tests PHYSICALLY CANNOT read RUNTIME_ATTESTATION.key,
-    // runtime_v2.sqlite, .env.local, or spawn arbitrary child processes!
+    // V25-MED-03 + v2.6 + Red-Team Fix (V26-CRIT-01, V26-HIGH-04, V26-R2-HIGH-01):
+    // Sandbox ALL untrusted workspace tests (JS + compiled TS), executing EACH file in its own isolated `--permission` child:
+    // - Pass the per-file cryptographic random nonce strictly via stdin (NEVER in execArgv/argv/env/disk!)
+    // - Capture bound OS-level `fs.writeSync(1, ...)`, `process.exit`, and `JSON.stringify` BEFORE loading untrusted test code
+    //   so neither `process.execArgv` scraping nor `process.stdout.write`/`process.exitCode` monkey-patching can forge PASS!
     const scratchTmp = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-verify-sandbox-"));
-    const sandboxEnv = buildSanitizedChildEnv(scratchTmp);
-    const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
     const realVerifyCwd = fs.realpathSync(verifyCwd);
     const realScratchTmp = fs.realpathSync(scratchTmp);
-    const nodeArgs =
-      nodeMajor >= 22
-        ? [
-            "--permission",
-            `--allow-fs-read=${realVerifyCwd}`,
-            `--allow-fs-read=${realScratchTmp}`,
-            `--allow-fs-write=${realScratchTmp}`,
-            "--test",
-            "--test-isolation=none",
-            ...testFiles,
-          ]
-        : ["--test", ...testFiles];
+    const sandboxEnv = buildSanitizedChildEnv(realScratchTmp);
+    const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
+    const wsNodeModules = path.join(realVerifyCwd, "node_modules");
+    if (fs.existsSync(wsNodeModules)) {
+      sandboxEnv.NODE_PATH = wsNodeModules;
+    }
 
-    const cmdLabel = `node --test ${testFiles.join(" ")}`;
-    let res;
+    const jsTestFiles = testFiles.filter((f) => !TS_SOURCE_RE.test(f));
+    const tsTestFiles = testFiles.filter((f) => TS_SOURCE_RE.test(f));
+    const cmdLabel =
+      tsTestFiles.length > 0
+        ? `tsc + node --test ${testFiles.join(" ")}`
+        : `node --test ${testFiles.join(" ")}`;
+
+    const allStdout = [];
+    const allStderr = [];
+    let overallFailed = false;
+    let totalPassedTests = 0;
+    let totalFailedTests = 0;
+
     try {
-      res = spawnSync(process.execPath, nodeArgs, {
-        cwd: verifyCwd,
-        env: sandboxEnv,
-        encoding: "utf-8",
-        timeout: 120_000,
-        windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024,
-      });
+      let compiledEntries = [];
+      if (tsTestFiles.length > 0) {
+        const comp = compileTsTestsToScratch(
+          realVerifyCwd,
+          realScratchTmp,
+          tsTestFiles,
+          excludePortalMetaSuite,
+          sandboxEnv
+        );
+        if (!comp.ok) {
+          return {
+            check_name: checkName,
+            command: cmdLabel,
+            exit_code: 1,
+            passed: false,
+            duration_ms: Date.now() - startedMs,
+            stdout: comp.stdout,
+            stderr: comp.stderr,
+          };
+        }
+        compiledEntries = comp.compiled_files;
+      }
+
+      const targetsToRun = [
+        ...jsTestFiles.map((rel) => ({ label: rel, absPath: path.resolve(realVerifyCwd, rel) })),
+        ...compiledEntries,
+      ];
+
+      for (const target of targetsToRun) {
+        const nonce = crypto.randomBytes(16).toString("hex");
+        const inlineRunner = [
+          "(() => {",
+          '  const fsMod = require("node:fs");',
+          '  const { run } = require("node:test");',
+          '  const { spec } = require("node:test/reporters");',
+          "  const rawWriteSync = fsMod.writeSync.bind(fsMod);",
+          "  const rawExit = process.exit.bind(process);",
+          "  const rawStringify = JSON.stringify;",
+          '  const NONCE = fsMod.readFileSync(0, "utf-8").trim();',
+          "  if (!NONCE) rawExit(1);",
+          "  let passed = 0, failed = 0, hadError = false;",
+          `  const stream = run({ files: [${JSON.stringify(target.absPath)}], isolation: "none" });`,
+          '  stream.on("test:pass", (ev) => { if (!ev?.skip && !ev?.todo) passed += 1; });',
+          '  stream.on("test:fail", () => { failed += 1; });',
+          '  stream.on("error", (err) => { hadError = true; try { rawWriteSync(2, String(err) + "\\n"); } catch {} });',
+          "  const out = stream.compose(spec);",
+          "  out.pipe(process.stdout);",
+          '  out.on("end", () => {',
+          '    rawWriteSync(1, "\\n__NEXTAI_VERIFIER_DONE__:" + NONCE + ":" + rawStringify({ passed, failed, hadError }) + "\\n");',
+          "    rawExit(hadError || failed > 0 || passed === 0 ? 1 : 0);",
+          "  });",
+          "})();",
+        ].join("\n");
+
+        const nodeArgs =
+          nodeMajor >= 22
+            ? [
+                "--permission",
+                `--allow-fs-read=${realVerifyCwd}`,
+                `--allow-fs-read=${realScratchTmp}`,
+                `--allow-fs-write=${realScratchTmp}`,
+                "-e",
+                inlineRunner,
+              ]
+            : ["-e", inlineRunner];
+
+        const res = spawnSync(process.execPath, nodeArgs, {
+          cwd: realVerifyCwd,
+          env: sandboxEnv,
+          input: nonce,
+          encoding: "utf-8",
+          timeout: 120_000,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024,
+        });
+
+        const rawExit = res.status === null ? 1 : Number(res.status);
+        const rawOut = String(res.stdout || "");
+        const rawErr = String(res.stderr || "") + (res.error ? `\n${res.error.message}` : "");
+        const sentinelRe = new RegExp(`__NEXTAI_VERIFIER_DONE__:${nonce}:(\\{[^\\n]+\\})`);
+        const sm = rawOut.match(sentinelRe);
+        const cleanOut = rawOut.replace(sentinelRe, "").trim();
+        allStdout.push(`--- [${target.label}] ---\n${cleanOut}`);
+        if (rawErr.trim()) allStderr.push(`[${target.label}] ${rawErr.trim()}`);
+
+        if (!sm) {
+          overallFailed = true;
+          allStderr.push(
+            `[FAIL-CLOSED] Test file '${target.label}' exited without completing runner sentinel (possible premature process.exit(0) or crash; exit=${rawExit}).`
+          );
+          continue;
+        }
+        let parsed = null;
+        try {
+          parsed = JSON.parse(sm[1]);
+        } catch {
+          overallFailed = true;
+          allStderr.push(`[FAIL-CLOSED] Test file '${target.label}' emitted malformed sentinel payload.`);
+          continue;
+        }
+        const fPassed = Number(parsed?.passed || 0);
+        const fFailed = Number(parsed?.failed || 0);
+        const fErr = Boolean(parsed?.hadError);
+        totalPassedTests += fPassed;
+        totalFailedTests += fFailed;
+        if (rawExit !== 0 || fErr || fFailed > 0 || fPassed === 0 || /skipping running files/i.test(`${rawOut}\n${rawErr}`)) {
+          overallFailed = true;
+          if (fPassed === 0 && fFailed === 0) {
+            allStderr.push(`[FAIL-CLOSED] Test file '${target.label}' executed 0 passing tests.`);
+          }
+        }
+      }
     } finally {
       try {
         fs.rmSync(scratchTmp, { recursive: true, force: true });
       } catch {}
     }
-    const rawExit = res.status === null ? 1 : Number(res.status);
-    const stdoutText = String(res.stdout || "");
-    const stderrText = String(res.stderr || "") + (res.error ? `\n${res.error.message}` : "");
-    const combinedOut = `${stdoutText}\n${stderrText}`;
-    const skippedRecursive = /skipping running files/i.test(combinedOut);
-    const zeroTestsMatch = combinedOut.match(/(?:ℹ|#)\s*tests\s+(\d+)/i);
-    const ranZeroTests = zeroTestsMatch ? Number(zeroTestsMatch[1]) === 0 : false;
-    const effectiveExit = rawExit !== 0 ? rawExit : skippedRecursive || ranZeroTests ? 1 : 0;
-    const extraErr = skippedRecursive
-      ? "\n[FAIL-CLOSED] node:test skipped running test files due to nested test context."
-      : ranZeroTests
-      ? "\n[FAIL-CLOSED] node:test executed 0 tests."
-      : "";
+
+    const effectiveExit = overallFailed || totalPassedTests === 0 || totalFailedTests > 0 ? 1 : 0;
+    allStdout.push(`\nℹ tests ${totalPassedTests + totalFailedTests}\nℹ pass ${totalPassedTests}\nℹ fail ${totalFailedTests}`);
     return {
       check_name: checkName,
       command: cmdLabel,
       exit_code: effectiveExit,
       passed: effectiveExit === 0,
       duration_ms: Date.now() - startedMs,
-      stdout: stdoutText,
-      stderr: stderrText + extraErr,
+      stdout: allStdout.join("\n"),
+      stderr: allStderr.join("\n"),
     };
   }
 

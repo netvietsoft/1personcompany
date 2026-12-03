@@ -2,6 +2,83 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-060",
+      "timestamp": "2026-12-03 15:09:02",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "NEXTAI-V26-AUDIT-CLOSURE",
+      "lesson": "Luon kiem chung doc lap da vong Red-Team bang probe thuc te (execArgv/stdout hijack, glob scripts.test, sibling staging swap, boiling-frog spend, stale Office save) de loai bo bypass tinh vi truoc khi publish.",
+      "related_error": "Phat hien 7 lo hong trong bao cao tai kiem v2.5 va 22 tinh huong tan cong Red-Team (staging xoa backup cu, verifier bo sot *.test.ts/glob & ro ri nonce qua execArgv, POS don hoan/ad-503 van de xuat SCALE_UP, roas=0 bi bo qua, HR JSON_FALLBACK lech manifest/Office).",
+      "distilled_error_id": "ERR-030"
+    },
+    {
+      "lesson_id": "LSN-059",
+      "timestamp": "2026-12-03 14:32:06",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-14H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-058",
+      "timestamp": "2026-12-03 13:32:05",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-13H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-057",
+      "timestamp": "2026-12-03 12:31:08",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-12H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-056",
+      "timestamp": "2026-12-03 12:00:26",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-028-Mai Phương",
+      "task_id": "WD-ADS_1200-2026-12-03",
+      "lesson": "Luôn kéo trực tiếp Meta Graph API LIVE (tất cả TK) × Pancake POS LIVE đúng kỳ báo cáo 2026-12-03 cho mọi khung giờ 07:30/12:00/20:00.",
+      "related_error": "Không kéo được Meta Graph API LIVE cho ngày 2026-12-03: Thiếu META_ADS_ACCESS_TOKEN hoặc META_AD_ACCOUNT_ID trong .env.local. | Không kéo được Pancake POS LIVE cho ngày 2026-12-03: Thiếu PANCAKE_SHOP_ID hoặc PANCAKE_API_TOKEN trong .env.local.",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-055",
+      "timestamp": "2026-12-03 11:22:35",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-11H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-054",
+      "timestamp": "2026-12-03 11:02:10",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-ADHOC-RECHECK-V25-BC6B744-20261203",
+      "lesson": "Kiểm cả vòng đời lần thao tác kế tiếp: backup tốt rồi retry lỗi, test nghiệp vụ bằng suite thật, POS hủy so với conversion nền tảng, chuyển HR rồi lưu lại Office.",
+      "related_error": "Ghi backup lỗi vào thư mục đã có xóa bản tốt. Thiếu khóa vẫn báo backup complete. Verifier bỏ sót test TS. Ads vẫn đề xuất scale khi POS hủy và bỏ lọt ROAS 0, quyết định cũ biến mất khỏi mục đang hiển thị. HR transfer fallback có thể trùng ID.",
+      "distilled_error_id": "ERR-029"
+    },
+    {
       "lesson_id": "LSN-053",
       "timestamp": "2026-12-03 10:25:25",
       "department_id": "orch-san-pham-cong-nghe",

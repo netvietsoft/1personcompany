@@ -937,13 +937,22 @@ export function listOfficeDepartmentsWithStaff(): {
     const deptAbs = path.join(root, d.path || "");
     const manifestPath = path.join(deptAbs, "department.manifest.json");
     const manifest = readJsonSafe<any>(manifestPath, {});
+    const hrById = new Map<string, any>(allAgents.map((a: any) => [String(a.id || ""), a]));
     const hrDeptAgents = allAgents.filter((a) => a.department_id === d.id);
-    const deptAgents: any[] =
-      hrDeptAgents.length > 0
-        ? hrDeptAgents
-        : Array.isArray(manifest.agents)
-        ? manifest.agents.map((a: any) => ({ ...a, department_id: a.department_id || d.id }))
-        : [];
+    // v2.6 Fix (P2 #7): Department manifest.agents is the live authoritative membership written by HR;
+    // enrich missing metadata from HR master without allowing stale HR master rows to resurrect transferred-out staff!
+    const deptAgents: any[] = Array.isArray(manifest.agents)
+      ? manifest.agents.map((ma: any) => {
+          const hrMeta = hrById.get(String(ma.id || "")) || {};
+          return {
+            ...hrMeta,
+            ...ma,
+            department_id: d.id,
+            department_name: d.name,
+            department_code: d.code || ma.department_code || "",
+          };
+        })
+      : hrDeptAgents;
     const policy = policyById.get(d.id);
     const folderSlug = policy?.folder_slug || slugifyVietnamese(d.name);
 
@@ -1054,7 +1063,7 @@ export function listOfficeDepartmentsWithStaff(): {
   return {
     company_name: cfg.company_name || "NextAI",
     total_departments: departments.length,
-    total_agents: allAgents.length,
+    total_agents: departments.reduce((sum, d) => sum + d.total_staff, 0),
     departments,
   };
 }
@@ -1493,27 +1502,86 @@ export async function updateOfficeDepartment(
   foldersSynced.push(relPath);
 
   // Sync HR Roster (preserve existing NV-AI codes where possible, assign new for added staff, remove deleted staff)
+  // v2.6 Fix (P2 #7): Cross-check ALL other departments' live manifests so saving a stale Office DTO
+  // can NEVER resurrect a transferred-out agent or create duplicate agent IDs across departments!
+  const manifestAbs = path.join(deptAbs, "department.manifest.json");
+  const prevManifest = readJsonSafe<any>(manifestAbs, {});
+
+  const otherManifestAgentIds = new Set<string>();
+  const otherManifestEmpCodes = new Set<string>();
+  const otherManifestAgents: any[] = [];
+  const otherDeptsWithManifest = new Set<string>();
+  for (const otherDept of cfg.departments_registry || []) {
+    if (!otherDept?.id || otherDept.id === deptId || !otherDept.path) continue;
+    const otherMp = path.join(root, otherDept.path, "department.manifest.json");
+    const otherM = readJsonSafe<any>(otherMp, null);
+    if (otherM && Array.isArray(otherM.agents)) {
+      otherDeptsWithManifest.add(String(otherDept.id));
+      for (const oa of otherM.agents) {
+        if (oa?.id) otherManifestAgentIds.add(String(oa.id));
+        if (oa?.employee_code) otherManifestEmpCodes.add(String(oa.employee_code));
+        otherManifestAgents.push({
+          ...oa,
+          department_id: otherDept.id,
+          department_name: otherDept.name,
+          department_code: otherDept.code || oa?.department_code || "",
+        });
+      }
+    }
+  }
+
+  // V26-HIGH-09: Reject stale Office save whose `director` was already transferred by HR to another department
+  // (prevents clobbering an innocent remaining Specialist into the transferred director's identity!).
+  if (
+    (input.director.agent_id && otherManifestAgentIds.has(String(input.director.agent_id))) ||
+    (input.director.employee_code && otherManifestEmpCodes.has(String(input.director.employee_code)))
+  ) {
+    throw new Error(
+      `Giám đốc '${input.director.display_name}' (${input.director.agent_id || input.director.employee_code}) đã được Phòng Nhân sự điều chuyển sang phòng ban khác. Vui lòng tải lại dữ liệu phòng ban trước khi lưu.`
+    );
+  }
+
   const hrPath = getHrRosterPath();
   const hrRoster = readJsonSafe<any>(hrPath, { updated_at: ts, total_agents: 0, agents: [] });
   if (!Array.isArray(hrRoster.agents)) hrRoster.agents = [];
 
-  const existingDeptAgents = hrRoster.agents.filter((a: any) => a.department_id === deptId);
-  const otherAgents = hrRoster.agents.filter((a: any) => a.department_id !== deptId);
+  const prevManifestAgents: any[] = Array.isArray(prevManifest.agents)
+    ? prevManifest.agents.map((a: any) => ({ ...a, department_id: deptId }))
+    : [];
+  const existingDeptAgents =
+    prevManifestAgents.length > 0
+      ? prevManifestAgents
+      : hrRoster.agents.filter((a: any) => a.department_id === deptId && !otherManifestAgentIds.has(String(a.id || "")));
+  // V26-HIGH-09: Build `otherAgents` from authoritative other-department manifests so stale department_id NEVER persists!
+  const fallbackOtherHrAgents = hrRoster.agents.filter(
+    (a: any) =>
+      a.department_id !== deptId &&
+      !otherDeptsWithManifest.has(String(a.department_id || "")) &&
+      !otherManifestAgentIds.has(String(a.id || ""))
+  );
+  const otherAgents = [...otherManifestAgents, ...fallbackOtherHrAgents];
   const existingById = new Map<string, any>(existingDeptAgents.map((a: any) => [a.id, a]));
-  const reservedCodes = new Set<string>(otherAgents.map((a: any) => String(a.employee_code || "")).filter(Boolean));
+  const reservedCodes = new Set<string>([
+    ...otherAgents.map((a: any) => String(a.employee_code || "")).filter(Boolean),
+    ...Array.from(otherManifestEmpCodes),
+  ]);
 
   const zone = computeZoneCoord(idx);
   const zoneColor = input.zone_color || current.zone_color || zone.color;
 
   const prevDir =
-    (input.director.agent_id && existingById.get(input.director.agent_id)) ||
+    (input.director.agent_id && !otherManifestAgentIds.has(input.director.agent_id) && existingById.get(input.director.agent_id)) ||
     existingDeptAgents.find((a: any) => /director|giám đốc|ceo|chủ tịch|trưởng/i.test(`${a.level || ""} ${a.job_title || ""}`)) ||
     existingDeptAgents[0] ||
     null;
 
-  const dirCode = input.director.employee_code || prevDir?.employee_code || nextEmployeeCode(hrRoster.agents, reservedCodes);
+  const safeInputDirId =
+    input.director.agent_id && !otherManifestAgentIds.has(input.director.agent_id) ? input.director.agent_id : undefined;
+  const safeInputDirCode =
+    input.director.employee_code && !reservedCodes.has(input.director.employee_code) ? input.director.employee_code : undefined;
+  const dirCode = safeInputDirCode || prevDir?.employee_code || nextEmployeeCode(hrRoster.agents, reservedCodes);
   reservedCodes.add(dirCode);
-  const dirId = input.director.agent_id || prevDir?.id || `agent-${deptCode.toLowerCase()}-director-${Date.now().toString(36).slice(-4)}`;
+  const dirId = safeInputDirId || prevDir?.id || `agent-${deptCode.toLowerCase()}-director-${Date.now().toString(36).slice(-4)}`;
   const dirSkills = normalizeSkills(input.director.skills);
 
   const normalizedDirector: OrgDirectorInput = {
@@ -1528,8 +1596,17 @@ export async function updateOfficeDepartment(
     ai_model: input.director.ai_model || prevDir?.ai_model || "gpt-5.4",
   };
 
+  const seenIncomingIds = new Set<string>([dirId]);
   const normalizedEmployees: OrgEmployeeInput[] = (input.employees || [])
-    .filter((e) => e && e.display_name && e.display_name.trim())
+    .filter((e) => {
+      if (!e || !e.display_name || !e.display_name.trim()) return false;
+      // Guard against resurrecting an agent that was already transferred by HR to another department!
+      if (e.agent_id && otherManifestAgentIds.has(String(e.agent_id))) return false;
+      if (e.employee_code && otherManifestEmpCodes.has(String(e.employee_code))) return false;
+      if (e.agent_id && seenIncomingIds.has(String(e.agent_id))) return false;
+      if (e.agent_id) seenIncomingIds.add(String(e.agent_id));
+      return true;
+    })
     .map((e, i) => {
       const prevEmp = e.agent_id ? existingById.get(e.agent_id) : null;
       const empCode =
@@ -1631,32 +1708,38 @@ export async function updateOfficeDepartment(
   writeJsonSafe(hrPath, hrRoster);
 
   // Update AGENTS.md, department.manifest.json, Rule file (PRESERVING canonical rule path & custom AGENTS.md governance!)
-  const manifestAbs = path.join(deptAbs, "department.manifest.json");
-  const prevManifest = readJsonSafe<any>(manifestAbs, {});
   const prevTeamsStruct: any[] = Array.isArray(prevManifest?.teams_structure) ? prevManifest.teams_structure : [];
 
-  // V25-MED-04: Recompute `team_id` from `teams_structure` on every agent (prevents stale `team_id` when staff move teams!)
-  // AND clear any stale `lead_agent_id` in `teams_structure` if the former lead left that team or department!
+  // V25-MED-04 + V26-MED-03: Recompute `team_id` & canonical team `name` from `teams_structure` on every agent!
   if (prevTeamsStruct.length > 0) {
-    const teamIdByName = new Map<string, string>();
+    const teamDefByKey = new Map<string, { id: string; name: string }>();
     for (const t of prevTeamsStruct) {
-      const k = String(t?.name || "").trim().toLowerCase();
-      if (k && t?.id) teamIdByName.set(k, String(t.id));
+      const tName = String(t?.name || "").trim();
+      const tId = String(t?.id || "").trim();
+      if (tName && tId) {
+        teamDefByKey.set(tName.toLowerCase(), { id: tId, name: tName });
+        teamDefByKey.set(tId.toLowerCase(), { id: tId, name: tName });
+      }
     }
     for (const a of updatedDeptAgents) {
       const tKey = String(a.team || "").trim().toLowerCase();
-      const resolvedTeamId = teamIdByName.get(tKey);
-      if (resolvedTeamId) {
-        a.team_id = resolvedTeamId;
+      const matchedTeam = teamDefByKey.get(tKey);
+      if (matchedTeam) {
+        a.team = matchedTeam.name;
+        a.team_id = matchedTeam.id;
       } else {
         delete a.team_id;
       }
     }
     for (const ep of normalizedEmployees as any[]) {
       const tKey = String(ep.team || "").trim().toLowerCase();
-      const resolvedTeamId = teamIdByName.get(tKey);
-      if (resolvedTeamId) ep.team_id = resolvedTeamId;
-      else delete ep.team_id;
+      const matchedTeam = teamDefByKey.get(tKey);
+      if (matchedTeam) {
+        ep.team = matchedTeam.name;
+        ep.team_id = matchedTeam.id;
+      } else {
+        delete ep.team_id;
+      }
     }
     // Re-sync hrRoster with refreshed team_id values
     hrRoster.agents = [...otherAgents, ...updatedDeptAgents];

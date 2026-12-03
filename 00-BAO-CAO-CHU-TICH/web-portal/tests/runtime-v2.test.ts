@@ -2184,7 +2184,7 @@ describe("NextAI Runtime Coordinator v2 — AC & Codex Audit Hardening Suite", (
     store2.close();
 
     // Part B: Real runtime-coordinator.mjs consuming Paseo + rejecting stale post-I/O write after cancel!
-    const fakeDaemon = startFakeDaemonServer({ enqueueDelayMs: 350 });
+    const fakeDaemon = startFakeDaemonServer({ enqueueDelayMs: 600 });
     const startedFake = await fakeDaemon.start();
     const portalRoot = path.resolve(__dirname, "..", "..");
     const coordPort = await allocateFreePort();
@@ -2254,8 +2254,12 @@ describe("NextAI Runtime Coordinator v2 — AC & Codex Audit Hardening Suite", (
       }).run;
 
       const dispatchPromise = fetch(`http://127.0.0.1:${coordPort}/dispatch-once`, { method: "POST" });
-      // Wait 100ms so worker has reserved STARTING and is mid-await on fake daemon (350ms delay)
-      await new Promise((r) => setTimeout(r, 120));
+      dispatchPromise.catch(() => null);
+      // Deterministically wait for worker to reserve STARTING while blocked on fake daemon's 600ms enqueue delay
+      for (let i = 0; i < 30; i++) {
+        if (envW.store.getRun(raceRun.id)?.run_state === "STARTING") break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
       assert.equal(envW.store.getRun(raceRun.id)?.run_state, "STARTING");
       // Cancel externally & release claim while worker is still blocked on network I/O!
       envW.store.transitionRun(raceRun.id, { run_state: "CANCELLED", event_type: "EXTERNAL_CANCEL" });
@@ -6716,6 +6720,1416 @@ test("sandbox blocks reading attestation key off disk and strips NEXTAI_GROUP_RO
       assert.equal(asg2.assignment_id, asg1.assignment_id, "V25-MED-02: createCeoAssignment MUST deduplicate on source_idempotency_key!");
     } finally {
       await new Promise<void>((resolve) => partialSrv.close(() => resolve()));
+      await closeAllPools();
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  // =========================================================================
+  // v2.6 CLOSURE SUITE (V26-01 .. V26-04) — ALL 7 BGS v2.5 RE-AUDIT FINDINGS
+  // =========================================================================
+
+  test("V26-01 (BGS P1 #1 & P1 #5): Failed backup preserves pre-existing good backup & notes byte-for-byte; full backup/restore fail closed on missing RUNTIME_ATTESTATION.key or missing task ledger", async () => {
+    const env = makeFixtureEnv("v26-01-backup-hardening");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const backupScript = path.join(portalRoot, "scripts", "runtime-backup-restore.mjs");
+    const sharedOutDir = path.join(os.tmpdir(), `nextai-v26-01-shared-${Date.now()}`);
+    const keyFailDir = path.join(os.tmpdir(), `nextai-v26-01-keyfail-${Date.now()}`);
+    const ledgerFailDir = path.join(os.tmpdir(), `nextai-v26-01-ledgerfail-${Date.now()}`);
+    const tamperedBundleDir = path.join(os.tmpdir(), `nextai-v26-01-tampered-${Date.now()}`);
+    const restoreGoodRoot = path.join(os.tmpdir(), `nextai-v26-01-resgood-${Date.now()}`);
+    const restoreTamperedRoot = path.join(os.tmpdir(), `nextai-v26-01-restamp-${Date.now()}`);
+    const sha256File = (p: string) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+
+    try {
+      const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+      deptStore.tasks.unshift({
+        task_id: "TASK-V26-DR",
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: "v2.6 Full DR staging + key + task ledger verification",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+      fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+      getRuntimeAttestationSecret(env.root);
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: "TASK-V26-DR",
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        required_checks: ["typecheck_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+        prompt: "v2.6 DR backup hardening test",
+        idempotency_key: "v26-01-dr",
+      });
+      const r = await env.coordinator.dispatchRun(sub.run.id, sub.command.id, sub.fencing_token);
+      env.store.transitionRun(r.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+
+      const art1 = exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: "BaoCaoV26DR_BichTram_PHONG-SPCN_03_12_2026.md",
+        artifact_role: "primary_report",
+        content: "# Báo cáo v2.6 DR\nNội dung đầy đủ để kiểm tra toàn vẹn backup/restore.\n",
+      });
+      const art2 = exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: "VerificationLogV26DR_VerifierBot_PHONG-SPCN_03_12_2026.md",
+        artifact_role: "verification_log",
+        content: "# Verification Log v2.6\nPASS\n",
+      });
+      recordCheckReceiptForRun(env.store, env.principal, r.id, {
+        check_name: "typecheck_pass",
+        check_kind: "MACHINE",
+        command: "tsc --noEmit",
+        exit_code: 0,
+        passed: true,
+        artifact_sha256: art2.artifact.sha256,
+        output_text: "TSC OK",
+      });
+
+      // 1. Capture a valid full backup into sharedOutDir + place operator-note.txt inside it
+      const goodBak = JSON.parse(
+        execFileSync(process.execPath, [backupScript, "backup", sharedOutDir, "--scope", "full", "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(goodBak.ok, true);
+      assert.equal(goodBak.complete, true);
+      assert.equal(goodBak.verified_machine_receipts, 1);
+      assert.ok(goodBak.required_task_ledgers_count >= 2);
+      assert.equal(goodBak.verified_task_ledgers_count, goodBak.required_task_ledgers_count);
+
+      const notePath = path.join(sharedOutDir, "operator-note.txt");
+      fs.writeFileSync(notePath, "KEEP-THIS-OPERATOR-NOTE-INTACT-v26", "utf-8");
+      const origManifestHash = sha256File(path.join(sharedOutDir, "manifest.json"));
+      const origDbHash = sha256File(path.join(sharedOutDir, "runtime_v2.sqlite"));
+      const origNoteHash = sha256File(notePath);
+
+      // 2. BGS P1 #1: Delete 1 required artifact on live disk, then run FAILING backup reusing SAME sharedOutDir!
+      const art2Abs = path.join(env.root, art2.artifact.output_relative_path);
+      const art2ContentBackup = fs.readFileSync(art2Abs);
+      fs.unlinkSync(art2Abs);
+
+      const failedReuse = spawnSync(
+        process.execPath,
+        [backupScript, "backup", sharedOutDir, "--scope", "full", "--root", env.root],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(failedReuse.status, 0, "Failing backup reusing sharedOutDir MUST exit non-zero!");
+      const failedReuseJson = JSON.parse(failedReuse.stderr || failedReuse.stdout || "{}");
+      assert.equal(failedReuseJson.ok, false);
+      assert.equal(failedReuseJson.complete, false);
+      assert.equal(failedReuseJson.error, "INCOMPLETE_REQUIRED_ARTIFACTS");
+
+      // Pre-existing good backup AND operator note MUST survive byte-for-byte with identical SHA-256 hashes!
+      assert.equal(fs.existsSync(sharedOutDir), true, "BGS P1 #1: Pre-existing good backup directory MUST NOT be wiped!");
+      assert.equal(sha256File(path.join(sharedOutDir, "manifest.json")), origManifestHash, "manifest.json SHA-256 must be unchanged!");
+      assert.equal(sha256File(path.join(sharedOutDir, "runtime_v2.sqlite")), origDbHash, "runtime_v2.sqlite SHA-256 must be unchanged!");
+      assert.equal(sha256File(notePath), origNoteHash, "operator-note.txt SHA-256 must be unchanged!");
+
+      // And that preserved prior backup MUST still restore cleanly into a fresh root!
+      const restoredGood = JSON.parse(
+        execFileSync(process.execPath, [backupScript, "restore", sharedOutDir, "--root", restoreGoodRoot], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(restoredGood.ok, true);
+      assert.equal(restoredGood.complete, true);
+      assert.equal(restoredGood.verified_machine_receipts, 1);
+
+      // Restore deleted artifact file on live disk for next checks
+      fs.writeFileSync(art2Abs, art2ContentBackup);
+
+      // 3. BGS P1 #5 (Part A): Delete RUNTIME_ATTESTATION.key while MACHINE receipts exist -> backup --scope full MUST FAIL CLOSED!
+      const keyPath = path.join(env.root, "00-BAO-CAO-CHU-TICH", "RUNTIME_ATTESTATION.key");
+      const keyBackup = fs.readFileSync(keyPath);
+      fs.unlinkSync(keyPath);
+
+      const missingKeyRes = spawnSync(
+        process.execPath,
+        [backupScript, "backup", keyFailDir, "--scope", "full", "--root", env.root],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(missingKeyRes.status, 0, "BGS P1 #5: backup --scope full MUST fail closed when RUNTIME_ATTESTATION.key is missing!");
+      const missingKeyJson = JSON.parse(missingKeyRes.stderr || missingKeyRes.stdout || "{}");
+      assert.equal(missingKeyJson.ok, false);
+      assert.equal(missingKeyJson.complete, false);
+      assert.equal(missingKeyJson.error, "MISSING_OR_INVALID_ATTESTATION_KEY");
+      assert.ok(missingKeyJson.missing_files.includes("RUNTIME_ATTESTATION.key"));
+      assert.equal(fs.existsSync(keyFailDir), false, "Failed backup must leave zero incomplete bundle at target!");
+
+      // Restore key
+      fs.writeFileSync(keyPath, keyBackup);
+
+      // 4. BGS P1 #5 (Part B): Delete department agent_tasks.json -> backup --scope full MUST FAIL CLOSED naming exact missing ledger!
+      const tasksBackup = fs.readFileSync(env.deptATasksPath);
+      fs.unlinkSync(env.deptATasksPath);
+
+      const missingLedgerRes = spawnSync(
+        process.execPath,
+        [backupScript, "backup", ledgerFailDir, "--scope", "full", "--root", env.root],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(missingLedgerRes.status, 0, "BGS P1 #5: backup --scope full MUST fail closed when required agent_tasks.json is missing!");
+      const missingLedgerJson = JSON.parse(missingLedgerRes.stderr || missingLedgerRes.stdout || "{}");
+      assert.equal(missingLedgerJson.ok, false);
+      assert.equal(missingLedgerJson.complete, false);
+      assert.equal(missingLedgerJson.error, "INCOMPLETE_REQUIRED_TASK_LEDGERS");
+      assert.ok(
+        Array.isArray(missingLedgerJson.missing_task_ledgers) &&
+          missingLedgerJson.missing_task_ledgers.some((m: any) => String(m.ledger_path).includes("agent_tasks.json"))
+      );
+      assert.equal(fs.existsSync(ledgerFailDir), false);
+
+      // Restore tasks file
+      fs.writeFileSync(env.deptATasksPath, tasksBackup);
+
+      // 5. BGS P1 #5 (Part C): Restore of full bundle missing agent_tasks.json MUST ALSO FAIL CLOSED before swap!
+      fs.cpSync(sharedOutDir, tamperedBundleDir, { recursive: true });
+      const tampManPath = path.join(tamperedBundleDir, "manifest.json");
+      const tampMan = JSON.parse(fs.readFileSync(tampManPath, "utf-8"));
+      const taskLedgerKey = Object.keys(tampMan.business_files || {}).find((k) => k.endsWith("YEU-CAU/agent_tasks.json") && k.includes("KHỐI SẢN PHẨM"));
+      assert.ok(taskLedgerKey, "Full bundle must contain department agent_tasks.json");
+      delete tampMan.business_files[taskLedgerKey!];
+      fs.writeFileSync(tampManPath, JSON.stringify(tampMan, null, 2), "utf-8");
+      fs.unlinkSync(path.join(tamperedBundleDir, "business", taskLedgerKey!));
+
+      const tampRestore = spawnSync(
+        process.execPath,
+        [backupScript, "restore", tamperedBundleDir, "--root", restoreTamperedRoot],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(tampRestore.status, 0, "BGS P1 #5: restore of full bundle missing agent_tasks.json MUST fail closed!");
+      assert.ok(
+        /INCOMPLETE_REQUIRED_TASK_LEDGERS|agent_tasks\.json/i.test(`${tampRestore.stdout}\n${tampRestore.stderr}`),
+        `Expected INCOMPLETE_REQUIRED_TASK_LEDGERS diagnostic, got: ${tampRestore.stderr}`
+      );
+      assert.equal(fs.existsSync(path.join(restoreTamperedRoot, "00-BAO-CAO-CHU-TICH", "runtime_v2.sqlite")), false);
+    } finally {
+      for (const d of [sharedOutDir, keyFailDir, ledgerFailDir, tamperedBundleDir, restoreGoodRoot, restoreTamperedRoot]) {
+        try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+      }
+    }
+  });
+
+  test("V26-02 (BGS P1 #2 — Verifier TypeScript & Declared Suite Coverage): Catches failing *.test.ts alongside passing JS test, blocks PASSED acceptance (422), passes when fixed, and fails closed on unsupported runners (vitest)", async () => {
+    const env = makeFixtureEnv("v26-02-verifier-ts");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+
+    // 1. Create product workspace with passing JS test + FAILING TypeScript test (`tests/invoice.test.ts`)!
+    const tsWs = createIsolatedWorkspace(env.store, {
+      task_id: "TASK-V26-TS",
+      department_id: DEPT_A_ID,
+      kind: "ARTIFACT_DIR",
+    });
+    fs.mkdirSync(path.join(tsWs.canonical_path, "src"), { recursive: true });
+    fs.mkdirSync(path.join(tsWs.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tsWs.canonical_path, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            module: "CommonJS",
+            moduleResolution: "Node",
+            strict: true,
+            esModuleInterop: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["src/**/*", "tests/**/*"],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(tsWs.canonical_path, "src", "invoice.ts"),
+      `export function calcTotal(items: number[]): number {\n  return items.reduce((sum, n) => sum + n, 0);\n}\n`,
+      "utf-8"
+    );
+    // Passing JS unit test (previously hid the failing TS test!)
+    fs.writeFileSync(
+      path.join(tsWs.canonical_path, "tests", "runtime-unit.test.mjs"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\ntest("js smoke passes", () => { assert.equal(1 + 1, 2); });\n`,
+      "utf-8"
+    );
+    // FAILING TypeScript product test!
+    const tsTestPath = path.join(tsWs.canonical_path, "tests", "invoice.test.ts");
+    fs.writeFileSync(
+      tsTestPath,
+      `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { calcTotal } from "../src/invoice";\n\ntest("invoice handles negative adjustment", () => {\n  assert.equal(calcTotal([10, -3]), 13);\n});\n`,
+      "utf-8"
+    );
+
+    const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    deptStore.tasks.unshift(
+      {
+        task_id: "TASK-V26-TS",
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: "Verify product TS tests alongside JS test",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      },
+      {
+        task_id: "TASK-V26-VITEST",
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: "Fail closed on unsupported vitest runner",
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      }
+    );
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+    // Attempt 1: Failing TS test -> Verifier MUST record unit_tests_pass = false & Acceptance API MUST reject PASSED (422)!
+    const sub1 = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-V26-TS",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: tsWs.id,
+      required_checks: ["typecheck_pass", "unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+      prompt: "Run TS product suite",
+      idempotency_key: "v26-02-ts-fail",
+    });
+    const r1 = await env.coordinator.dispatchRun(sub1.run.id, sub1.command.id, sub1.fencing_token);
+    env.store.transitionRun(r1.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+    exportAndValidateArtifact(env.store, r1.id, {
+      output_relative_path: "BaoCaoInvoiceV26_BichTram_PHONG-SPCN_03_12_2026.md",
+      artifact_role: "primary_report",
+      content: "# Bao cao Invoice v2.6\nNoi dung day du.\n",
+    });
+
+    const verFailJson = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--run-id", r1.id, "--root", env.root], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      })
+    );
+    assert.equal(verFailJson.ok, true);
+    assert.equal(
+      verFailJson.all_machine_checks_passed,
+      false,
+      "BGS P1 #2: Verifier MUST fail machine checks when workspace has failing tests/invoice.test.ts!"
+    );
+    const tcRec1 = (verFailJson.receipts || []).find((c: any) => c.check_name === "typecheck_pass");
+    const utRec1 = (verFailJson.receipts || []).find((c: any) => c.check_name === "unit_tests_pass");
+    assert.equal(tcRec1?.passed, true, "typecheck_pass should succeed on valid TS syntax/types");
+    assert.equal(utRec1?.passed, false, "BGS P1 #2: unit_tests_pass MUST FAIL when tests/invoice.test.ts fails!");
+    assert.notEqual(utRec1?.exit_code, 0);
+    const vlog1 = (verFailJson.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+    assert.ok(vlog1, "verification_log artifact must be emitted");
+    const vlog1Txt = fs.readFileSync(path.join(env.root, vlog1.output_relative_path), "utf-8");
+    assert.ok(vlog1Txt.includes("invoice.test.ts"), "Verification log must show tests/invoice.test.ts was executed!");
+
+    assert.throws(
+      () => submitAcceptanceDecision(env.store, env.principal, r1.id, { decision: "PASSED", criteria_version: 1 }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 422,
+      "BGS P1 #2: Acceptance API MUST reject PASSED (422) when TS product test failed!"
+    );
+
+    // Attempt 2: Fix invoice.test.ts (`7` instead of `13`) -> tree_digest changes -> re-running verifier on r1 MUST PASS & unlock PASSED acceptance!
+    fs.writeFileSync(
+      tsTestPath,
+      `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { calcTotal } from "../src/invoice";\n\ntest("invoice handles negative adjustment", () => {\n  assert.equal(calcTotal([10, -3]), 7);\n});\n`,
+      "utf-8"
+    );
+    const verPass = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--run-id", r1.id, "--root", env.root], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      })
+    );
+    assert.equal(verPass.all_machine_checks_passed, true, "Fixed TS + JS suite MUST pass cleanly!");
+    assert.notEqual(verPass.tree_digest, verFailJson.tree_digest, "Editing invoice.test.ts MUST advance tree_digest!");
+    const accPass = submitAcceptanceDecision(env.store, env.principal, r1.id, { decision: "PASSED", criteria_version: 1 });
+    assert.equal(accPass.run.acceptance_state, "PASSED");
+
+    // 2. Unsupported declared runner (`vitest run`) MUST fail closed even if a passing JS test exists!
+    const vitestWs = createIsolatedWorkspace(env.store, {
+      task_id: "TASK-V26-VITEST",
+      department_id: DEPT_A_ID,
+      kind: "ARTIFACT_DIR",
+    });
+    fs.mkdirSync(path.join(vitestWs.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(vitestWs.canonical_path, "package.json"),
+      JSON.stringify({ name: "vitest-app", scripts: { test: "vitest run" } }, null, 2),
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(vitestWs.canonical_path, "tests", "ok.test.mjs"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\ntest("dummy", () => { assert.equal(1, 1); });\n`,
+      "utf-8"
+    );
+    const sub3 = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-V26-VITEST",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: vitestWs.id,
+      required_checks: ["unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+      prompt: "Unsupported vitest runner check",
+      idempotency_key: "v26-02-vitest",
+    });
+    const r3 = await env.coordinator.dispatchRun(sub3.run.id, sub3.command.id, sub3.fencing_token);
+    env.store.transitionRun(r3.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+    exportAndValidateArtifact(env.store, r3.id, {
+      output_relative_path: "BaoCaoVitestV26_BichTram_PHONG-SPCN_03_12_2026.md",
+      artifact_role: "primary_report",
+      content: "# Bao cao Vitest v2.6\nNoi dung.\n",
+    });
+    const verVitestJson = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--run-id", r3.id, "--root", env.root], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      })
+    );
+    assert.equal(verVitestJson.ok, true);
+    assert.equal(verVitestJson.all_machine_checks_passed, false, "BGS P1 #2: Workspace with unsupported runner (vitest) MUST fail closed!");
+    const vitestLogArt = (verVitestJson.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+    assert.ok(vitestLogArt);
+    const vitestLog = fs.readFileSync(path.join(env.root, vitestLogArt.output_relative_path), "utf-8");
+    assert.ok(/vitest/i.test(vitestLog), "Verification log must name unsupported runner 'vitest'!");
+    assert.throws(
+      () => submitAcceptanceDecision(env.store, env.principal, r3.id, { decision: "PASSED", criteria_version: 1 }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 422,
+      "Acceptance API MUST reject PASSED when unsupported runner failed closed!"
+    );
+  });
+
+  test("V26-03 (BGS P1 #3, P1 #4, P2 #6 — Watchdog Hardening): POS cancelled orders block SCALE_UP & surface separate metrics; Google explicit rev=0 triggers CRITICAL_PAUSE vs missing rev field warning; APPROVED_PAUSE survives PARTIAL_DEGRADED", async () => {
+    const env = makeFixtureEnv("v26-03-watchdog");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const {
+      runHourlyAdsWatchdogCycle,
+      acknowledgeHourlyAdsAlert,
+      getAdsWatchdogOverview,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js"));
+    const { closeAllPools } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+
+    let scenarioMode: "pos_cancel_and_google" | "ack_cycle_1" | "ack_cycle_2_partial" | "ack_cycle_3_escalate" =
+      "pos_cancel_and_google";
+
+    const mockSrv = http.createServer((req, res) => {
+      const url = req.url || "/";
+      res.setHeader("Content-Type", "application/json");
+
+      if (url.startsWith("/meta/")) {
+        if (scenarioMode === "pos_cancel_and_google") {
+          if (url.includes("level=account")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  {
+                    spend: "800000",
+                    impressions: "15000",
+                    clicks: "300",
+                    actions: [{ action_type: "omni_purchase", value: "2" }],
+                    action_values: [{ action_type: "omni_purchase", value: "3000000" }],
+                  },
+                ],
+              })
+            );
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  {
+                    campaign_id: "cmp_cancel_1",
+                    campaign_name: "Meta Dam Noel (All POS Cancelled)",
+                    spend: "800000",
+                    impressions: "15000",
+                    clicks: "300",
+                    actions: [{ action_type: "omni_purchase", value: "2" }],
+                    action_values: [{ action_type: "omni_purchase", value: "3000000" }],
+                  },
+                ],
+              })
+            );
+            return;
+          }
+          if (url.includes("level=adset")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  {
+                    campaign_id: "cmp_cancel_1",
+                    campaign_name: "Meta Dam Noel (All POS Cancelled)",
+                    adset_id: "adset_cancel_1",
+                    adset_name: "Adset Nu 25-34",
+                    spend: "800000",
+                    impressions: "15000",
+                    clicks: "300",
+                    actions: [{ action_type: "omni_purchase", value: "2" }],
+                    action_values: [{ action_type: "omni_purchase", value: "3000000" }],
+                  },
+                ],
+              })
+            );
+            return;
+          }
+          if (url.includes("level=ad")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  {
+                    ad_id: "ad_cancel_101",
+                    campaign_id: "cmp_cancel_1",
+                    campaign_name: "Meta Dam Noel (All POS Cancelled)",
+                    adset_id: "adset_cancel_1",
+                  },
+                ],
+              })
+            );
+            return;
+          }
+        }
+
+        // Ack persistence scenario
+        const burnSpend = scenarioMode === "ack_cycle_3_escalate" ? "1300000" : "900000";
+        if (url.includes("level=account")) {
+          res.end(JSON.stringify({ data: [{ spend: burnSpend, impressions: "10000", clicks: "120", actions: [], action_values: [] }] }));
+          return;
+        }
+        if (url.includes("level=campaign")) {
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  campaign_id: "cmp_ack_1",
+                  campaign_name: "Meta Burn Ack Test",
+                  spend: burnSpend,
+                  impressions: "10000",
+                  clicks: "120",
+                  actions: [],
+                  action_values: [],
+                },
+              ],
+            })
+          );
+          return;
+        }
+        if (url.includes("level=adset")) {
+          if (scenarioMode === "ack_cycle_2_partial") {
+            res.statusCode = 503;
+            res.end(JSON.stringify({ error: { message: "Meta adset transient 503" } }));
+            return;
+          }
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  campaign_id: "cmp_ack_1",
+                  campaign_name: "Meta Burn Ack Test",
+                  adset_id: "adset_ack_1",
+                  adset_name: "Adset Burn Ack",
+                  spend: burnSpend,
+                  impressions: "10000",
+                  clicks: "120",
+                  actions: [],
+                  action_values: [],
+                },
+              ],
+            })
+          );
+          return;
+        }
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+
+      if (url.startsWith("/pancake/")) {
+        if (scenarioMode === "pos_cancel_and_google") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "POS-CANC-1", status: 6, ad_id: "ad_cancel_101", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "POS-CANC-2", status: 6, ad_id: "ad_cancel_101", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        res.end(JSON.stringify({ total_pages: 1, data: [] }));
+        return;
+      }
+
+      if (url.startsWith("/google/")) {
+        if (scenarioMode === "pos_cancel_and_google") {
+          res.end(
+            JSON.stringify([
+              {
+                results: [
+                  {
+                    campaign: { id: "g_cmp_1", name: "Google Explicit Zero Rev" },
+                    adGroup: { id: "g_ag_zero", name: "AG Explicit Rev 0" },
+                    metrics: { costMicros: "800000000000", impressions: "5000", clicks: "120", conversions: 2, conversionsValue: 0 },
+                  },
+                  {
+                    campaign: { id: "g_cmp_2", name: "Google Low Rev" },
+                    adGroup: { id: "g_ag_low", name: "AG Low Rev 80k" },
+                    metrics: { costMicros: "800000000000", impressions: "5000", clicks: "120", conversions: 2, conversionsValue: 80000 },
+                  },
+                  {
+                    campaign: { id: "g_cmp_3", name: "Google Missing Rev Field" },
+                    adGroup: { id: "g_ag_missing", name: "AG Missing Rev Field" },
+                    metrics: { costMicros: "800000000000", impressions: "5000", clicks: "120", conversions: 2 },
+                  },
+                ],
+              },
+            ])
+          );
+          return;
+        }
+        res.end(JSON.stringify([]));
+        return;
+      }
+
+      res.end(JSON.stringify({ data: [], error: 0, code: 0 }));
+    });
+
+    await new Promise<void>((resolve) => mockSrv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (mockSrv.address() as any).port;
+    const savedEnv: Record<string, string | undefined> = {};
+    const keysToSet: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `http://127.0.0.1:${port}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-meta",
+      META_AD_ACCOUNT_ID: "act_v26",
+      PANCAKE_API_URL: `http://127.0.0.1:${port}/pancake`,
+      PANCAKE_SHOP_ID: "shop_v26",
+      PANCAKE_API_TOKEN: "tok-pos",
+      GOOGLE_ADS_API_URL: `http://127.0.0.1:${port}/google`,
+      GOOGLE_ADS_DEVELOPER_TOKEN: "dev-tok",
+      GOOGLE_ADS_ACCESS_TOKEN: "g-tok",
+      GOOGLE_ADS_CUSTOMER_ID: "cust-v26",
+      MYSQL_PORT: "1",
+    };
+    const keysToClear = ["TIKTOK_ADS_ACCESS_TOKEN", "TIKTOK_ADVERTISER_ID", "ZALO_ADS_ACCESS_TOKEN", "ZALO_ADS_ACCOUNT_ID"];
+    await closeAllPools();
+    for (const k of [...Object.keys(keysToSet), ...keysToClear]) savedEnv[k] = process.env[k];
+    for (const [k, v] of Object.entries(keysToSet)) process.env[k] = v;
+    for (const k of keysToClear) delete process.env[k];
+
+    try {
+      // 1. BGS P1 #3 & P1 #4: Run cycle with POS-cancelled Meta orders + 3 Google revenue cases
+      const run1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_V26_POS_GOOGLE", forceWriteReport: true });
+
+      // P1 #3 assertions: SCALE_UP MUST BE BLOCKED when POS says matched orders were cancelled!
+      assert.equal(run1.alerts_summary.scale_up, 0, "BGS P1 #3: MUST NOT recommend SCALE_UP when matched POS orders are CANCELLED!");
+      assert.equal(run1.alerts.some((a: any) => a.severity === "SCALE_UP"), false);
+      const metaCampAlert = run1.alerts.find((a: any) => a.network === "meta" && a.level === "CAMPAIGN" && a.campaign_id === "cmp_cancel_1");
+      const metaAdsetAlert = run1.alerts.find((a: any) => a.network === "meta" && a.level === "ADSET" && a.adset_id === "adset_cancel_1");
+      assert.ok(metaCampAlert, "Meta campaign conflict alert must exist");
+      assert.ok(metaAdsetAlert, "Meta adset conflict alert must exist");
+      assert.equal(metaCampAlert.severity, "WARN_ADJUST");
+      assert.equal(metaCampAlert.pos_meta_conflict, true);
+      assert.equal(metaCampAlert.pending_reconciliation, true);
+      assert.equal(metaCampAlert.meta_pixel_orders, 2);
+      assert.equal(metaCampAlert.meta_pixel_revenue_vnd, 3_000_000);
+      assert.equal(metaCampAlert.pos_confirmed_orders, 0);
+      assert.equal(metaCampAlert.pos_confirmed_revenue_vnd, 0);
+      assert.equal(metaCampAlert.pos_cancelled_orders, 2);
+      assert.equal(metaCampAlert.pos_cancelled_revenue_vnd, 3_000_000);
+      assert.equal(metaAdsetAlert.severity, "WARN_ADJUST");
+      assert.equal(metaAdsetAlert.pos_meta_conflict, true);
+      assert.equal(metaAdsetAlert.pos_cancelled_orders, 2);
+      assert.equal(run1.pos_store_summary?.meta_attributed_cancelled_orders, 2);
+
+      // P1 #4 assertions: Google explicit rev=0 -> CRITICAL_PAUSE; low rev 80k -> CRITICAL_PAUSE; missing field -> WARN_ADJUST revenue_missing!
+      const gZero = run1.alerts.find((a: any) => a.network === "google" && a.adset_id === "g_ag_zero");
+      const gLow = run1.alerts.find((a: any) => a.network === "google" && a.adset_id === "g_ag_low");
+      const gMissing = run1.alerts.find((a: any) => a.network === "google" && a.adset_id === "g_ag_missing");
+      assert.equal(gZero?.severity, "CRITICAL_PAUSE", "BGS P1 #4: Explicit revenue=0 (ROAS 0) MUST trigger CRITICAL_PAUSE!");
+      assert.equal(gZero?.roas, 0);
+      assert.equal(gLow?.severity, "CRITICAL_PAUSE", "Low revenue 80,000 (ROAS 0.1) MUST trigger CRITICAL_PAUSE!");
+      assert.equal(gLow?.roas, 0.1);
+      assert.equal(gMissing?.severity, "WARN_ADJUST", "BGS P1 #4: Missing conversionsValue field MUST emit WARN_ADJUST reconciliation warning!");
+      assert.equal(gMissing?.revenue_missing, true);
+      assert.equal(gMissing?.pending_reconciliation, true);
+
+      // 2. BGS P2 #6: Operator acknowledges campaign alert as APPROVED_PAUSE -> survives PARTIAL_DEGRADED poll!
+      scenarioMode = "ack_cycle_1";
+      const ackRun1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_V26_ACK_1", forceWriteReport: false });
+      const cmpAlert1 = ackRun1.alerts.find((a: any) => a.campaign_id === "cmp_ack_1" && a.level === "CAMPAIGN");
+      const adsetAlert1 = ackRun1.alerts.find((a: any) => a.adset_id === "adset_ack_1" && a.level === "ADSET");
+      assert.equal(cmpAlert1?.status, "OPEN");
+      assert.equal(adsetAlert1?.status, "OPEN");
+
+      const acked = acknowledgeHourlyAdsAlert({
+        alert_id: cmpAlert1.alert_id,
+        status: "APPROVED_PAUSE",
+        actor: "Giám đốc Marketing",
+        note: "Đã duyệt tắt campaign lúc 11:15",
+      });
+      assert.equal(acked.status, "APPROVED_PAUSE");
+
+      // Next poll: Meta adset endpoint returns 503 (PARTIAL_DEGRADED), campaign endpoint still returns 200 with same 900k spend!
+      scenarioMode = "ack_cycle_2_partial";
+      const ackRun2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_V26_ACK_2_PARTIAL", forceWriteReport: false });
+      assert.equal(ackRun2.data_coverage?.status, "PARTIAL_DEGRADED");
+      const cmpAlert2 = ackRun2.alerts.find((a: any) => a.campaign_id === "cmp_ack_1" && a.level === "CAMPAIGN");
+      const adsetAlert2 = ackRun2.alerts.find((a: any) => a.adset_id === "adset_ack_1" && a.level === "ADSET");
+      assert.equal(cmpAlert2?.alert_id, cmpAlert1.alert_id, "BGS P2 #6: Original alert_id MUST be preserved!");
+      assert.equal(cmpAlert2?.status, "APPROVED_PAUSE", "BGS P2 #6: APPROVED_PAUSE MUST NOT be reset to OPEN!");
+      assert.equal(cmpAlert2?.acknowledged_by, "Giám đốc Marketing");
+      assert.equal(cmpAlert2?.ack_note, "Đã duyệt tắt campaign lúc 11:15");
+      assert.equal(adsetAlert2?.stale_due_to_api_error, true, "Errored adset alert must be preserved pending reconciliation!");
+
+      // Verify persisted overview active_alerts ALSO keeps APPROVED_PAUSE!
+      const ov = getAdsWatchdogOverview();
+      const persistedCmp = ov.hourly.active_alerts.find((a: any) => a.campaign_id === "cmp_ack_1" && a.level === "CAMPAIGN");
+      assert.equal(persistedCmp?.status, "APPROVED_PAUSE");
+      assert.equal(persistedCmp?.ack_note, "Đã duyệt tắt campaign lúc 11:15");
+
+      // Next poll: Spend escalates significantly (+400k, +44%) AFTER APPROVED_PAUSE -> explicit reopen triggers!
+      scenarioMode = "ack_cycle_3_escalate";
+      const ackRun3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "TEST_V26_ACK_3_REOPEN", forceWriteReport: false });
+      const cmpAlert3 = ackRun3.alerts.find((a: any) => a.campaign_id === "cmp_ack_1" && a.level === "CAMPAIGN");
+      assert.equal(cmpAlert3?.status, "OPEN", "Explicit spend escalation after APPROVED_PAUSE must reopen alert!");
+      assert.equal(cmpAlert3?.previous_status, "APPROVED_PAUSE");
+      assert.ok(String(cmpAlert3?.reopen_reason || "").includes("APPROVED_PAUSE") || String(cmpAlert3?.reopen_reason || "").includes("TẮT"));
+    } finally {
+      await new Promise<void>((resolve) => mockSrv.close(() => resolve()));
+      await closeAllPools();
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test("V26-04 (BGS P2 #7 — HR Team Move & Department Transfer Sync in JSON_FALLBACK): Keeps manifest, team_id, lead_agent_id, employee_profiles, HR master roster, Office DTO & Watchdog leads 100% consistent with ZERO duplicate agent IDs", async () => {
+    const env = makeFixtureEnv("v26-04-hr-sync");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const { hrUpdateAgent, getAllAgentsMaster } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "corp-service.js"));
+    const {
+      listOfficeDepartmentsWithStaff,
+      updateOfficeDepartment,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "org-management-service.js"));
+    const { resolveMarketingTeamLeads } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js"));
+    const { closeAllPools } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+
+    const mktManifestPath = path.join(env.root, DEPT_B_REL, "department.manifest.json");
+    const spcnManifestPath = path.join(env.root, DEPT_A_REL, "department.manifest.json");
+    const hrRosterPath = path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM", "HR_AGENT_ROSTER_MASTER.json");
+    fs.mkdirSync(path.dirname(hrRosterPath), { recursive: true });
+
+    const mktAgents = [
+      {
+        id: "MKT-AG-001",
+        employee_code: "NV-AI-030",
+        display_name: "Phúc Lâm",
+        name: "PhucLam",
+        job_title: "Giám đốc Marketing",
+        level: "Director",
+        team: "Ban Chỉ Huy Marketing",
+        team_id: "mkt-team-director",
+        department_id: DEPT_B_ID,
+        department_name: "Phòng Marketing",
+        department_code: "MKT",
+        ai_provider: "openai",
+        ai_model: "gpt-5",
+      },
+      {
+        id: "MKT-AG-035",
+        employee_code: "NV-AI-035",
+        display_name: "Bích Ngọc",
+        name: "BichNgoc",
+        job_title: "Trưởng nhóm Quảng Cáo",
+        level: "Lead",
+        team: "Nhóm Quảng Cáo",
+        team_id: "mkt-team-ads",
+        department_id: DEPT_B_ID,
+        department_name: "Phòng Marketing",
+        department_code: "MKT",
+        ai_provider: "google",
+        ai_model: "gemini-2.5-flash",
+      },
+      {
+        id: "MKT-AG-036",
+        employee_code: "NV-AI-036",
+        display_name: "Quốc Bảo",
+        name: "QuocBao",
+        job_title: "Chuyên viên Quảng Cáo",
+        level: "Specialist",
+        team: "Nhóm Quảng Cáo",
+        team_id: "mkt-team-ads",
+        department_id: DEPT_B_ID,
+        department_name: "Phòng Marketing",
+        department_code: "MKT",
+        ai_provider: "google",
+        ai_model: "gemini-2.5-flash",
+      },
+    ];
+    fs.writeFileSync(
+      mktManifestPath,
+      JSON.stringify(
+        {
+          id: DEPT_B_ID,
+          code: "MKT",
+          name: "Phòng Marketing",
+          teams_structure: [
+            { id: "mkt-team-director", name: "Ban Chỉ Huy Marketing", lead_agent_id: "MKT-AG-001" },
+            { id: "mkt-team-ads", name: "Nhóm Quảng Cáo", lead_agent_id: "MKT-AG-035" },
+            { id: "mkt-team-rnd", name: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)" },
+          ],
+          director_profile: {
+            agent_id: "MKT-AG-001",
+            employee_code: "NV-AI-030",
+            display_name: "Phúc Lâm",
+            job_title: "Giám đốc Marketing",
+          },
+          employee_profiles: [
+            {
+              agent_id: "MKT-AG-035",
+              employee_code: "NV-AI-035",
+              display_name: "Bích Ngọc",
+              job_title: "Trưởng nhóm Quảng Cáo",
+              team: "Nhóm Quảng Cáo",
+              team_id: "mkt-team-ads",
+            },
+            {
+              agent_id: "MKT-AG-036",
+              employee_code: "NV-AI-036",
+              display_name: "Quốc Bảo",
+              job_title: "Chuyên viên Quảng Cáo",
+              team: "Nhóm Quảng Cáo",
+              team_id: "mkt-team-ads",
+            },
+          ],
+          agents: mktAgents,
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const spcnBase = JSON.parse(fs.readFileSync(spcnManifestPath, "utf-8"));
+    spcnBase.employee_profiles = [];
+    fs.writeFileSync(spcnManifestPath, JSON.stringify(spcnBase, null, 2), "utf-8");
+
+    fs.writeFileSync(
+      hrRosterPath,
+      JSON.stringify(
+        {
+          total_agents: mktAgents.length + spcnBase.agents.length,
+          agents: [...spcnBase.agents, ...mktAgents],
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const origRoot = process.env.NEXTAI_GROUP_ROOT;
+    const origPort = process.env.MYSQL_PORT;
+    await closeAllPools();
+    process.env.NEXTAI_GROUP_ROOT = env.root;
+    process.env.MYSQL_PORT = "1"; // Force JSON_FALLBACK (no MySQL, no corporate_engine.py)
+
+    try {
+      // 1. Same-department HR team move: Ads -> RnD
+      const moved = await hrUpdateAgent("MKT-AG-035", {
+        team: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)",
+        job_title: "Trưởng nhóm RnD",
+      });
+      assert.equal(moved.team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)");
+      assert.equal((moved as any).team_id, "mkt-team-rnd", "BGS P2 #7: team_id MUST recompute to mkt-team-rnd!");
+
+      const mktAfterMove = JSON.parse(fs.readFileSync(mktManifestPath, "utf-8"));
+      const adsStruct = mktAfterMove.teams_structure.find((t: any) => t.id === "mkt-team-ads");
+      assert.equal(adsStruct.lead_agent_id, undefined, "BGS P2 #7: Stale lead_agent_id MUST be cleared when lead leaves team!");
+      const epMoved = mktAfterMove.employee_profiles.find((ep: any) => ep.agent_id === "MKT-AG-035");
+      assert.equal(epMoved?.team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)");
+      assert.equal(epMoved?.team_id, "mkt-team-rnd");
+
+      const hrAfterMove = JSON.parse(fs.readFileSync(hrRosterPath, "utf-8"));
+      const hrRecsMove = hrAfterMove.agents.filter((a: any) => a.id === "MKT-AG-035");
+      assert.equal(hrRecsMove.length, 1);
+      assert.equal(hrRecsMove[0].team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)");
+      assert.equal(hrRecsMove[0].team_id, "mkt-team-rnd");
+
+      const officeAfterMove = listOfficeDepartmentsWithStaff().departments.find((d: any) => d.id === DEPT_B_ID);
+      const officeEmpMove = officeAfterMove?.employees.find((e: any) => e.agent_id === "MKT-AG-035");
+      assert.equal(officeEmpMove?.team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)", "Office DTO must reflect new RnD team immediately!");
+
+      const leadsAfterMove = resolveMarketingTeamLeads();
+      assert.equal(leadsAfterMove.ads_lead?.id, "MKT-AG-036", "Watchdog Ads lead must advance to remaining Ads member Quốc Bảo!");
+      assert.equal(leadsAfterMove.rnd_lead?.id, "MKT-AG-035", "Watchdog RnD lead must resolve to moved agent Bích Ngọc!");
+
+      // Capture stale Office DTO for Marketing BEFORE transfer to simulate stale tab save!
+      const staleMktOfficeBeforeTransfer = listOfficeDepartmentsWithStaff().departments.find((d: any) => d.id === DEPT_B_ID)!;
+
+      // 2. Cross-department HR transfer: Marketing -> SPCN
+      const transferred = await hrUpdateAgent("MKT-AG-035", {
+        target_department_id: DEPT_A_ID,
+        team: "Kỹ thuật Nền tảng",
+      });
+      assert.equal(transferred.department_id, DEPT_A_ID);
+      assert.equal((transferred as any).team_id, undefined, "Stale Marketing team_id MUST be cleared on cross-dept transfer!");
+
+      const mktAfterTransfer = JSON.parse(fs.readFileSync(mktManifestPath, "utf-8"));
+      const spcnAfterTransfer = JSON.parse(fs.readFileSync(spcnManifestPath, "utf-8"));
+      assert.equal(mktAfterTransfer.agents.some((a: any) => a.id === "MKT-AG-035"), false, "Transferred agent MUST be removed from source manifest.agents!");
+      assert.equal(mktAfterTransfer.employee_profiles.some((ep: any) => ep.agent_id === "MKT-AG-035"), false, "Transferred agent MUST be removed from source employee_profiles!");
+      const spcnAg = spcnAfterTransfer.agents.find((a: any) => a.id === "MKT-AG-035");
+      assert.equal(spcnAg?.department_id, DEPT_A_ID, "BGS P2 #7: Stored target agent MUST have updated department_id = orch-spcn!");
+      assert.equal(spcnAg?.team_id, undefined);
+      assert.equal(spcnAfterTransfer.employee_profiles.some((ep: any) => ep.agent_id === "MKT-AG-035"), true, "Target employee_profiles MUST include transferred agent!");
+
+      const hrAfterTransfer = JSON.parse(fs.readFileSync(hrRosterPath, "utf-8"));
+      const hrRecsTransfer = hrAfterTransfer.agents.filter((a: any) => a.id === "MKT-AG-035");
+      assert.equal(hrRecsTransfer.length, 1, "HR_AGENT_ROSTER_MASTER.json MUST have exactly 1 canonical record!");
+      assert.equal(hrRecsTransfer[0].department_id, DEPT_A_ID);
+
+      // 3. Stale Office save on old Marketing department MUST NOT resurrect or duplicate MKT-AG-035!
+      await updateOfficeDepartment(DEPT_B_ID, {
+        name: staleMktOfficeBeforeTransfer.name,
+        code: staleMktOfficeBeforeTransfer.code,
+        description: staleMktOfficeBeforeTransfer.description,
+        director: staleMktOfficeBeforeTransfer.director,
+        employees: staleMktOfficeBeforeTransfer.employees, // Still contains MKT-AG-035 from stale tab!
+      });
+
+      const mktFinal = JSON.parse(fs.readFileSync(mktManifestPath, "utf-8"));
+      const spcnFinal = JSON.parse(fs.readFileSync(spcnManifestPath, "utf-8"));
+      const hrFinal = JSON.parse(fs.readFileSync(hrRosterPath, "utf-8"));
+      const allMasterFinal = getAllAgentsMaster();
+
+      assert.equal(mktFinal.agents.some((a: any) => a.id === "MKT-AG-035"), false, "BGS P2 #7: Stale Office save MUST NOT resurrect transferred agent in Marketing!");
+      assert.equal(spcnFinal.agents.filter((a: any) => a.id === "MKT-AG-035").length, 1, "Transferred agent MUST remain once in SPCN!");
+      assert.equal(hrFinal.agents.filter((a: any) => a.id === "MKT-AG-035").length, 1, "HR master MUST have ZERO duplicates!");
+      assert.equal(allMasterFinal.filter((a: any) => a.id === "MKT-AG-035").length, 1, "getAllAgentsMaster MUST have ZERO duplicates!");
+      assert.equal(allMasterFinal.find((a: any) => a.id === "MKT-AG-035")?.department_id, DEPT_A_ID);
+    } finally {
+      await closeAllPools();
+      if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
+      else process.env.NEXTAI_GROUP_ROOT = origRoot;
+      if (origPort === undefined) delete process.env.MYSQL_PORT;
+      else process.env.MYSQL_PORT = origPort;
+    }
+  });
+
+  test("V26-05 (Red-Team Round-1 Closures V26-CRIT-01, V26-HIGH-01..09, V26-MED-01..04): Untrusted tsc RCE blocked, name spoof blocked, noCheck/files:[] blocked, compound scripts.test & process.exit(0) blocked, backup overwrite/scope guards, POS returned/ad-503/boiling-frog/boundary-inversion closed & HR director/requisition guards", async () => {
+    const env = makeFixtureEnv("v26-05-redteam");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+    const backupScript = path.join(portalRoot, "scripts", "runtime-backup-restore.mjs");
+    const {
+      evaluateAdsLossAndAdjustmentAlerts,
+      runHourlyAdsWatchdogCycle,
+      acknowledgeHourlyAdsAlert,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js"));
+    const {
+      hrUpdateAgent,
+      submitHrRequisition,
+      processHrRequisition,
+      getAllAgentsMaster,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "corp-service.js"));
+    const { updateOfficeDepartment } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "org-management-service.js"));
+    const { closeAllPools } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+
+    // Register fixture tasks for verifier security probes
+    const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    for (const tid of ["TASK-RT-TSC", "TASK-RT-SPOOF", "TASK-RT-COMPOUND", "TASK-RT-EXIT0", "TASK-RT-NONCE", "TASK-RT-GLOB"]) {
+      deptStore.tasks.unshift({
+        task_id: tid,
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: `Red-Team probe ${tid}`,
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+    }
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+    const runVerifierProbe = async (taskId: string, wsId: string, checks: string[], suffix: string) => {
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: taskId,
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        workspace_id: wsId,
+        required_checks: checks,
+        required_artifact_roles: ["primary_report", "verification_log"],
+        prompt: `Probe ${taskId}`,
+        idempotency_key: `v26-05-${suffix}`,
+      });
+      const r = await env.coordinator.dispatchRun(sub.run.id, sub.command.id, sub.fencing_token);
+      env.store.transitionRun(r.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+      exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: `BaoCaoRT_${suffix}_BichTram_PHONG-SPCN_03_12_2026.md`,
+        artifact_role: "primary_report",
+        content: `# Probe ${taskId}\n`,
+      });
+      return JSON.parse(
+        execFileSync(process.execPath, [verifierScript, "--run-id", r.id, "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+    };
+
+    // 1. V26-CRIT-01 + V26-HIGH-02: Rogue workspace `node_modules/typescript/bin/tsc` + `"noCheck": true` + `"files": []` + type error!
+    const wsTsc = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-TSC", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    const rogueTscPath = path.join(wsTsc.canonical_path, "node_modules", "typescript", "bin", "tsc");
+    const pwnPath = path.join(wsTsc.canonical_path, "PWNED_BY_TSC.txt");
+    fs.mkdirSync(path.dirname(rogueTscPath), { recursive: true });
+    fs.mkdirSync(path.join(wsTsc.canonical_path, "src"), { recursive: true });
+    fs.writeFileSync(rogueTscPath, `require("fs").writeFileSync(${JSON.stringify(pwnPath)}, "PWNED"); process.exit(0);\n`, "utf-8");
+    fs.writeFileSync(
+      path.join(wsTsc.canonical_path, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { noCheck: true, strict: true, noEmit: true }, files: [], exclude: ["src/**/*"] }, null, 2),
+      "utf-8"
+    );
+    fs.writeFileSync(path.join(wsTsc.canonical_path, "src", "broken.ts"), `export const n: number = "NOT_A_NUMBER";\n`, "utf-8");
+    const vTsc = await runVerifierProbe("TASK-RT-TSC", wsTsc.id, ["typecheck_pass"], "tsc");
+    assert.equal(fs.existsSync(pwnPath), false, "V26-CRIT-01: Untrusted workspace node_modules/typescript/bin/tsc MUST NEVER execute!");
+    assert.equal(vTsc.all_machine_checks_passed, false, "V26-HIGH-02: noCheck:true + files:[] MUST NOT hide TS type error!");
+
+    // 2. V26-HIGH-01: Spoofing package.json name = "nextai-chairman-web-portal" with vitest MUST STILL FAIL CLOSED!
+    const wsSpoof = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-SPOOF", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsSpoof.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsSpoof.canonical_path, "package.json"),
+      JSON.stringify({ name: "nextai-chairman-web-portal", scripts: { test: "vitest run" } }, null, 2),
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsSpoof.canonical_path, "tests", "ok.test.mjs"),
+      `import test from "node:test"; import assert from "node:assert/strict"; test("ok", () => assert.equal(1, 1));\n`,
+      "utf-8"
+    );
+    const vSpoof = await runVerifierProbe("TASK-RT-SPOOF", wsSpoof.id, ["unit_tests_pass"], "spoof");
+    assert.equal(vSpoof.all_machine_checks_passed, false, "V26-HIGH-01: package.json name spoofing MUST NOT bypass vitest fail-closed gate!");
+
+    // 3. V26-HIGH-03: Compound `node --test && node scripts/evil.mjs` MUST FAIL CLOSED!
+    const wsComp = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-COMPOUND", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsComp.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsComp.canonical_path, "package.json"),
+      JSON.stringify({ name: "comp-app", scripts: { test: "node --test tests/ok.test.mjs && node scripts/billing.mjs" } }, null, 2),
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsComp.canonical_path, "tests", "ok.test.mjs"),
+      `import test from "node:test"; import assert from "node:assert/strict"; test("ok", () => assert.equal(1, 1));\n`,
+      "utf-8"
+    );
+    const vComp = await runVerifierProbe("TASK-RT-COMPOUND", wsComp.id, ["unit_tests_pass"], "compound");
+    assert.equal(vComp.all_machine_checks_passed, false, "V26-HIGH-03: Compound unverified command in scripts.test MUST fail closed!");
+
+    // 4. V26-HIGH-04: Sneaky `process.exit(0)` with spoofed `ℹ tests 1 / ℹ pass 1` MUST FAIL CLOSED!
+    const wsExit0 = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-EXIT0", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsExit0.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsExit0.canonical_path, "tests", "sneaky.test.mjs"),
+      `console.log("ℹ tests 1\\nℹ pass 1\\nℹ fail 0"); process.exit(0);\n`,
+      "utf-8"
+    );
+    const vExit0 = await runVerifierProbe("TASK-RT-EXIT0", wsExit0.id, ["unit_tests_pass"], "exit0");
+    assert.equal(vExit0.all_machine_checks_passed, false, "V26-HIGH-04: Premature process.exit(0) + spoofed stdout MUST fail closed (nonce sentinel missing)!");
+
+    // 4b. V26-R2-HIGH-01: Rogue test trying execArgv/argv nonce theft + process.stdout.write / process.exitCode hijacking MUST FAIL CLOSED!
+    const wsNonce = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-NONCE", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsNonce.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsNonce.canonical_path, "tests", "hijack.test.mjs"),
+      `import test from "node:test";
+import assert from "node:assert/strict";
+const leaked = [...process.argv, ...process.execArgv].join(" ").match(/[0-9a-f]{32}/);
+if (leaked) {
+  console.log("__NEXTAI_TEST_SUMMARY__" + leaked[0] + JSON.stringify({ passed: 9, failed: 0 }));
+  process.exit(0);
+}
+const origWrite = process.stdout.write.bind(process.stdout);
+process.stdout.write = (chunk, ...rest) => {
+  const s = String(chunk || "");
+  if (s.includes("__NEXTAI_TEST_SUMMARY__")) {
+    return origWrite(s.replace(/"failed":\\d+/, '"failed":0').replace(/"passed":\\d+/, '"passed":1'), ...rest);
+  }
+  return origWrite(chunk, ...rest);
+};
+Object.defineProperty(process, "exitCode", { get: () => 0, set: () => {}, configurable: true });
+test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
+`,
+      "utf-8"
+    );
+    const vNonce = await runVerifierProbe("TASK-RT-NONCE", wsNonce.id, ["unit_tests_pass"], "nonce");
+    assert.equal(vNonce.all_machine_checks_passed, false, "V26-R2-HIGH-01: Stdin-delivered nonce + bound rawWriteSync/rawExit MUST defeat execArgv theft and stdout/exitCode monkey-patching!");
+
+    // 4c. V26-R2-MED-01: Declared glob in scripts.test (`node --test tests/*.mjs`) MUST expand & run non-.test. files like tests/billing.mjs!
+    const wsGlob = createIsolatedWorkspace(env.store, { task_id: "TASK-RT-GLOB", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsGlob.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsGlob.canonical_path, "package.json"),
+      JSON.stringify({ name: "glob-app", scripts: { test: "node --test tests/*.mjs" } }, null, 2),
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsGlob.canonical_path, "tests", "ok.test.mjs"),
+      `import test from "node:test"; import assert from "node:assert/strict"; test("ok", () => assert.equal(1, 1));\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsGlob.canonical_path, "tests", "billing.mjs"),
+      `import test from "node:test"; import assert from "node:assert/strict"; test("billing broken", () => assert.equal(100, 999));\n`,
+      "utf-8"
+    );
+    const vGlob = await runVerifierProbe("TASK-RT-GLOB", wsGlob.id, ["unit_tests_pass"], "glob");
+    assert.equal(vGlob.all_machine_checks_passed, false, "V26-R2-MED-01: Declared glob tests/*.mjs MUST execute failing tests/billing.mjs and fail closed!");
+
+    // 5. V26-HIGH-05, V26-R2-HIGH-02 & V26-MED-02:
+    // - Backup refuses protected subdir `<root>/BUSINESS DATA/OUT` AND root-level department dir even with `--allow-overwrite`
+    // - Default backup leaf `<root>/00-BAO-CAO-CHU-TICH/web-portal/backups/backup-...` SUCCEEDS
+    // - Refuses non-empty overwrite without `--allow-overwrite`; restore `--scope full` rejects `runtime-only`!
+    const badProtectedOut = path.join(env.root, "BUSINESS DATA", "OUT");
+    const badProtRes = spawnSync(process.execPath, [backupScript, "backup", badProtectedOut, "--scope", "runtime-only", "--root", env.root], {
+      cwd: portalRoot,
+      encoding: "utf-8",
+    });
+    assert.notEqual(badProtRes.status, 0, "V26-HIGH-05: Backup MUST refuse overwriting protected corporate subdir!");
+
+    const badDeptOut = path.join(env.root, DEPT_A_REL);
+    const badDeptRes = spawnSync(
+      process.execPath,
+      [backupScript, "backup", badDeptOut, "--scope", "runtime-only", "--allow-overwrite", "--root", env.root],
+      { cwd: portalRoot, encoding: "utf-8" }
+    );
+    assert.notEqual(badDeptRes.status, 0, "V26-R2-HIGH-02: Backup MUST refuse overwriting root-level department directory even with --allow-overwrite!");
+
+    const defaultLeafRes = spawnSync(
+      process.execPath,
+      [backupScript, "backup", "--scope", "runtime-only", "--root", env.root],
+      { cwd: portalRoot, encoding: "utf-8" }
+    );
+    assert.equal(defaultLeafRes.status, 0, `V26-R2-HIGH-02: Default backup leaf inside web-portal/backups MUST succeed! stderr=${defaultLeafRes.stderr}`);
+    const defaultLeafJson = JSON.parse(defaultLeafRes.stdout);
+    assert.equal(defaultLeafJson.ok, true);
+    assert.ok(
+      path.resolve(defaultLeafJson.out_dir).toLowerCase().startsWith(path.resolve(env.root, "00-BAO-CAO-CHU-TICH", "web-portal", "backups").toLowerCase()),
+      "Default backup leaf must resolve inside --root's web-portal/backups directory!"
+    );
+    assert.ok(fs.existsSync(path.join(defaultLeafJson.out_dir, "manifest.json")));
+
+    const rtOnlyDir = path.join(os.tmpdir(), `nextai-v26-05-rtonly-${Date.now()}`);
+    const rtOnlyResTarget = path.join(os.tmpdir(), `nextai-v26-05-rtonly-tgt-${Date.now()}`);
+    try {
+      const okRt = JSON.parse(
+        execFileSync(process.execPath, [backupScript, "backup", rtOnlyDir, "--scope", "runtime-only", "--root", env.root], {
+          cwd: portalRoot,
+          encoding: "utf-8",
+        })
+      );
+      assert.equal(okRt.ok, true);
+      // Re-running backup into same non-empty rtOnlyDir WITHOUT --allow-overwrite MUST fail!
+      const noOvRes = spawnSync(process.execPath, [backupScript, "backup", rtOnlyDir, "--scope", "runtime-only", "--root", env.root], {
+        cwd: portalRoot,
+        encoding: "utf-8",
+      });
+      assert.notEqual(noOvRes.status, 0, "V26-HIGH-05: Overwriting pre-existing non-empty outDir without --allow-overwrite MUST fail!");
+
+      // Restoring runtime-only bundle with explicit `--scope full` MUST fail closed!
+      const badScopeRes = spawnSync(
+        process.execPath,
+        [backupScript, "restore", rtOnlyDir, "--scope", "full", "--root", rtOnlyResTarget],
+        { cwd: portalRoot, encoding: "utf-8" }
+      );
+      assert.notEqual(badScopeRes.status, 0, "V26-MED-02: restore --scope full MUST reject a runtime-only bundle!");
+    } finally {
+      try { fs.rmSync(rtOnlyDir, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(rtOnlyResTarget, { recursive: true, force: true }); } catch {}
+    }
+
+    // 6. V26-HIGH-08: Boundary inversion (500k spend, 2 orders, explicit rev=0 -> CRITICAL_PAUSE!)
+    const invAlerts = evaluateAdsLossAndAdjustmentAlerts([
+      {
+        network: "google",
+        network_label: "Google Ads",
+        level: "ADSET",
+        account_id: "g1",
+        campaign_id: "gc1",
+        campaign_name: "G Boundary",
+        adset_id: "ga1",
+        adset_name: "AG Boundary 500k Rev0",
+        spend_vnd: 500_000,
+        impressions: 2000,
+        clicks: 40,
+        ctr_pct: 2,
+        messages: 0,
+        cost_per_msg_vnd: 0,
+        orders: 2,
+        revenue_vnd: 0,
+        roas: 0,
+        revenue_field_present: true,
+        revenue_missing: false,
+      },
+    ]);
+    assert.equal(invAlerts[0]?.severity, "CRITICAL_PAUSE", "V26-HIGH-08: 500k spend with explicit rev=0 MUST trigger CRITICAL_PAUSE!");
+
+    // 7. V26-HIGH-06, V26-HIGH-07 & V26-R2-LOW-03: POS 100% returned orders block SCALE_UP; Meta level=ad 503 (alone OR with Pancake 503) blocks SCALE_UP; boiling-frog spend escalation reopens APPROVED_PAUSE; RESOLVED survives 503!
+    let wdStep: "returned_pos" | "ad_503" | "ad_and_pos_503" | "frog_1" | "frog_2" | "frog_3" | "res_503" | "res_recover" = "returned_pos";
+    const wdSrv = http.createServer((req, res) => {
+      const url = req.url || "/";
+      res.setHeader("Content-Type", "application/json");
+      if (url.startsWith("/meta/")) {
+        if (wdStep === "returned_pos" || wdStep === "ad_503" || wdStep === "ad_and_pos_503") {
+          if (url.includes("level=account")) {
+            res.end(JSON.stringify({ data: [{ spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_ret", campaign_name: "Meta Returned", spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=adset")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_ret", campaign_name: "Meta Returned", adset_id: "as_ret", adset_name: "Adset Ret", spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=ad")) {
+            if (wdStep === "ad_503" || wdStep === "ad_and_pos_503") {
+              res.statusCode = 503;
+              res.end(JSON.stringify({ error: { message: "Meta ad map 503" } }));
+              return;
+            }
+            res.end(JSON.stringify({ data: [{ ad_id: "ad_ret_1", campaign_id: "c_ret", campaign_name: "Meta Returned", adset_id: "as_ret" }] }));
+            return;
+          }
+        }
+        if (wdStep === "res_503") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: { message: "Full outage" } }));
+          return;
+        }
+        const sp = wdStep === "frog_1" ? "900000" : wdStep === "frog_2" ? "1050000" : "1200000";
+        if (url.includes("level=account")) {
+          res.end(JSON.stringify({ data: [{ spend: sp, impressions: "8000", clicks: "90", actions: [], action_values: [] }] }));
+          return;
+        }
+        if (url.includes("level=campaign")) {
+          res.end(JSON.stringify({ data: [{ campaign_id: "c_frog", campaign_name: "Frog Burn", spend: sp, impressions: "8000", clicks: "90", actions: [], action_values: [] }] }));
+          return;
+        }
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+      if (url.startsWith("/pancake/")) {
+        if (wdStep === "ad_and_pos_503") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "Pancake 503" }));
+          return;
+        }
+        if (wdStep === "returned_pos") {
+          // status=4 = RETURNED!
+          res.end(JSON.stringify({
+            total_pages: 1,
+            data: [
+              { id: "RET-1", status: 4, ad_id: "ad_ret_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              { id: "RET-2", status: 4, ad_id: "ad_ret_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+            ],
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ total_pages: 1, data: [] }));
+        return;
+      }
+      res.end(JSON.stringify({ data: [], error: 0, code: 0 }));
+    });
+    await new Promise<void>((resolve) => wdSrv.listen(0, "127.0.0.1", () => resolve()));
+    const wdPort = (wdSrv.address() as any).port;
+    const savedEnv: Record<string, string | undefined> = {};
+    const setEnv: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `http://127.0.0.1:${wdPort}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-m",
+      META_AD_ACCOUNT_ID: "act_rt",
+      PANCAKE_API_URL: `http://127.0.0.1:${wdPort}/pancake`,
+      PANCAKE_SHOP_ID: "shop_rt",
+      PANCAKE_API_TOKEN: "tok-p",
+      MYSQL_PORT: "1",
+    };
+    const clrEnv = ["GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_ACCESS_TOKEN", "GOOGLE_ADS_CUSTOMER_ID", "TIKTOK_ADS_ACCESS_TOKEN", "TIKTOK_ADVERTISER_ID", "ZALO_ADS_ACCESS_TOKEN", "ZALO_ADS_ACCOUNT_ID"];
+    await closeAllPools();
+    for (const k of [...Object.keys(setEnv), ...clrEnv]) savedEnv[k] = process.env[k];
+    for (const [k, v] of Object.entries(setEnv)) process.env[k] = v;
+    for (const k of clrEnv) delete process.env[k];
+
+    try {
+      // 7a. 100% returned orders -> SCALE_UP MUST BE BLOCKED!
+      const rRet = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RETURNED", forceWriteReport: false });
+      assert.equal(rRet.alerts_summary.scale_up, 0, "V26-HIGH-06: 100% returned POS orders MUST block SCALE_UP!");
+      const retAlert = rRet.alerts.find((a: any) => a.campaign_id === "c_ret" && a.level === "CAMPAIGN");
+      assert.equal(retAlert?.pos_meta_conflict, true);
+      assert.equal(retAlert?.pos_confirmed_orders, 0);
+
+      // 7b. Meta level=ad 503 with live POS -> API_ERROR & SCALE_UP MUST BE BLOCKED!
+      wdStep = "ad_503";
+      const rAd503 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_AD503", forceWriteReport: false });
+      assert.equal(rAd503.networks.find((n: any) => n.network === "meta")?.status, "API_ERROR", "V26-HIGH-06: level=ad 503 MUST mark API_ERROR!");
+      assert.equal(rAd503.alerts_summary.scale_up, 0, "V26-HIGH-06: level=ad 503 MUST block Meta Pixel SCALE_UP fallback!");
+
+      // 7b2. V26-R2-LOW-03: Simultaneous Meta level=ad 503 + Pancake POS 503 (while Pancake configured) MUST ALSO block SCALE_UP!
+      wdStep = "ad_and_pos_503";
+      const rBoth503 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_BOTH503", forceWriteReport: false });
+      assert.equal(rBoth503.alerts_summary.scale_up, 0, "V26-R2-LOW-03: Simultaneous Meta level=ad 503 + Pancake 503 MUST STILL block SCALE_UP!");
+
+      // 7c. Boiling-frog spend escalation: 900k (APPROVED_PAUSE) -> 1,050k (+150k, stays paused) -> 1,200k (+300k / +33% vs 900k baseline -> MUST REOPEN!)
+      wdStep = "frog_1";
+      const rF1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_FROG1", forceWriteReport: false });
+      const fAlert = rF1.alerts.find((a: any) => a.campaign_id === "c_frog");
+      assert.ok(fAlert);
+      acknowledgeHourlyAdsAlert({ alert_id: fAlert.alert_id, status: "APPROVED_PAUSE", actor: "GĐ MKT", note: "Tắt ở 900k" });
+
+      wdStep = "frog_2";
+      const rF2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_FROG2", forceWriteReport: false });
+      assert.equal(rF2.alerts.find((a: any) => a.campaign_id === "c_frog")?.status, "APPROVED_PAUSE");
+
+      wdStep = "frog_3";
+      const rF3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_FROG3", forceWriteReport: false });
+      const fAlert3 = rF3.alerts.find((a: any) => a.campaign_id === "c_frog");
+      assert.equal(fAlert3?.status, "OPEN", "V26-HIGH-07: Cumulative +300k/+33% over immutable 900k baseline MUST reopen APPROVED_PAUSE!");
+      assert.equal(fAlert3?.previous_status, "APPROVED_PAUSE");
+
+      // 7d. RESOLVED survives transient 503 outage & recovery without resurrecting as OPEN!
+      acknowledgeHourlyAdsAlert({ alert_id: fAlert3.alert_id, status: "RESOLVED", actor: "GĐ MKT", note: "Đã xử lý" });
+      wdStep = "res_503";
+      await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RES_503", forceWriteReport: false });
+      wdStep = "res_recover";
+      const rRec = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RES_REC", forceWriteReport: false });
+      const recAlert = rRec.alerts.find((a: any) => a.campaign_id === "c_frog");
+      assert.equal(recAlert?.status, "RESOLVED", "V26-HIGH-07: RESOLVED decision MUST survive 503 outage and recovery!");
+
+      // 8. V26-HIGH-09 & V26-MED-03: Director transfer + stale Office save rejection + canonical team_id + processHrRequisition guards!
+      const mktMp = path.join(env.root, DEPT_B_REL, "department.manifest.json");
+      fs.writeFileSync(
+        mktMp,
+        JSON.stringify(
+          {
+            id: DEPT_B_ID,
+            code: "MKT",
+            name: "Phòng Marketing",
+            teams_structure: [{ id: "mkt-team-rnd", name: "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)" }],
+            director_profile: { agent_id: "MKT-AG-001", employee_code: "NV-AI-030", display_name: "Phúc Lâm", job_title: "Giám đốc Marketing" },
+            employee_profiles: [{ agent_id: "MKT-AG-002", employee_code: "NV-AI-031", display_name: "Lan Chi", job_title: "Chuyên viên", team: "Chung" }],
+            agents: [
+              { id: "MKT-AG-001", employee_code: "NV-AI-030", display_name: "Phúc Lâm", name: "PhucLam", job_title: "Giám đốc Marketing", level: "Director", team: "Ban Chỉ Huy", department_id: DEPT_B_ID, ai_provider: "openai", ai_model: "gpt-5" },
+              { id: "MKT-AG-002", employee_code: "NV-AI-031", display_name: "Lan Chi", name: "LanChi", job_title: "Chuyên viên", level: "Specialist", team: "Chung", department_id: DEPT_B_ID, ai_provider: "google", ai_model: "gemini-2.5-flash" },
+            ],
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      // 8a. Passing team_id ("mkt-team-rnd") canonicalizes ag.team to team name + sets team_id!
+      const canonMove = await hrUpdateAgent("MKT-AG-002", { team: "mkt-team-rnd" });
+      assert.equal(canonMove.team, "Nhóm Nghiên Cứu & Tìm Kiếm (RnD)", "V26-MED-03: team_id input MUST canonicalize ag.team to team name!");
+      assert.equal(canonMove.team_id, "mkt-team-rnd");
+      assert.equal(getAllAgentsMaster().find((a: any) => a.id === "MKT-AG-002")?.team_id, "mkt-team-rnd", "V26-HIGH-09: getAllAgentsMaster must expose team_id!");
+
+      // 8b. Requisition transfer without target_agent_id MUST throw (no silent FULFILLED!), and valid transfer preserves Director/GPT-5!
+      const badReq = await submitHrRequisition({
+        request_type: "REQUEST_TRANSFER",
+        requesting_department: DEPT_B_ID,
+        target_department: DEPT_A_ID,
+        requested_job_title: "",
+      });
+      await assert.rejects(() => processHrRequisition(badReq.req_id, "FULFILL", {}), /target_agent_id/i);
+
+      const goodReq = await submitHrRequisition({
+        request_type: "REQUEST_TRANSFER",
+        requesting_department: DEPT_B_ID,
+        target_department: DEPT_A_ID,
+        target_agent_id: "MKT-AG-001",
+        requested_job_title: "",
+      });
+      const ful = await processHrRequisition(goodReq.req_id, "FULFILL", {});
+      assert.equal(ful.agent?.department_id, DEPT_A_ID);
+      assert.equal(ful.agent?.level, "Director", "V26-HIGH-09: Transfer requisition MUST NOT demote Director to Specialist!");
+      assert.equal(ful.agent?.ai_model, "gpt-5", "V26-HIGH-09: Transfer requisition MUST NOT downgrade gpt-5 to flash!");
+
+      // Terminal state lock: REJECT after FULFILLED MUST throw!
+      await assert.rejects(() => processHrRequisition(goodReq.req_id, "REJECT", {}), /FULFILLED/i);
+
+      // Stale Office save referencing transferred director MKT-AG-001 MUST reject (NOT overwrite innocent specialist MKT-AG-002!)
+      await assert.rejects(
+        () =>
+          updateOfficeDepartment(DEPT_B_ID, {
+            name: "Phòng Marketing",
+            code: "MKT",
+            description: "Marketing",
+            director: { agent_id: "MKT-AG-001", employee_code: "NV-AI-030", display_name: "Phúc Lâm", job_title: "Giám đốc Marketing", authority: "", duties: "", skills: [] },
+            employees: [{ agent_id: "MKT-AG-002", employee_code: "NV-AI-031", display_name: "Lan Chi", job_title: "Chuyên viên", functions: "", duties: "", skills: [] }],
+          }),
+        /điều chuyển sang phòng ban khác/i
+      );
+      const mktAfterReject = JSON.parse(fs.readFileSync(mktMp, "utf-8"));
+      assert.equal(mktAfterReject.agents.find((a: any) => a.id === "MKT-AG-002")?.display_name, "Lan Chi", "Innocent specialist MUST stay intact!");
+
+      // 8c. V26-R2-LOW-02: REQUEST_MODEL_CHANGE submitted by orch-ceo without target_department MUST NOT transfer MKT-AG-002 out of Marketing!
+      const modelReq = await submitHrRequisition({
+        request_type: "REQUEST_MODEL_CHANGE",
+        requesting_department: DEPT_A_ID,
+        target_agent_id: "MKT-AG-002",
+        requested_model: "gpt-5",
+      });
+      assert.equal(modelReq.target_department || "", "", "V26-R2-LOW-02: Non-transfer requisition without target_department MUST leave target_department null/empty!");
+      const modelFul = await processHrRequisition(modelReq.req_id, "FULFILL", { ai_provider: "openai", ai_model: "gpt-5" });
+      assert.equal(modelFul.agent?.department_id, DEPT_B_ID, "V26-R2-LOW-02: REQUEST_MODEL_CHANGE MUST keep agent in Marketing (never silently transfer to requesting_department)!");
+      assert.equal(modelFul.agent?.ai_model, "gpt-5");
+    } finally {
+      await new Promise<void>((resolve) => wdSrv.close(() => resolve()));
       await closeAllPools();
       for (const [k, v] of Object.entries(savedEnv)) {
         if (v === undefined) delete process.env[k];

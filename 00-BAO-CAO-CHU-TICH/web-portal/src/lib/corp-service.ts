@@ -228,6 +228,7 @@ export function getAllAgentsMaster(): AgentRecord[] {
         role: ag.role || ag.job_title || "Chuyên viên AI",
         level: ag.level || "Specialist",
         team: ag.team || "Chung",
+        ...(ag.team_id ? { team_id: String(ag.team_id) } : {}),
         ai_provider: ag.ai_provider || "google",
         ai_model: ag.ai_model || "gemini-2.5-flash",
         model_tier: ag.model_tier || "Haiku / Flash",
@@ -679,18 +680,7 @@ export async function hrHireAgent(payload: {
   writeJsonSafe(manifestPath, manifest);
 
   // Directly keep HR_AGENT_ROSTER_MASTER.json in sync even when corporate_engine.py is unavailable
-  const hrRosterPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM", "HR_AGENT_ROSTER_MASTER.json");
-  if (fs.existsSync(hrRosterPath)) {
-    const hrDoc = readJsonSafe<Record<string, any>>(hrRosterPath, { agents: [] });
-    const hrAgents = Array.isArray(hrDoc.agents) ? hrDoc.agents : [];
-    if (!hrAgents.some((a: any) => a.id === newAgent.id && a.department_id === dept.id)) {
-      hrAgents.push(newAgent);
-      hrDoc.agents = hrAgents;
-      hrDoc.total_agents = hrAgents.length;
-      hrDoc.updated_at = nowStr();
-      writeJsonSafe(hrRosterPath, hrDoc);
-    }
-  }
+  syncSingleAgentIntoHrMasterRoster(root, newAgent);
 
   await appendActivityLog({
     agent_id: newAgent.id,
@@ -707,6 +697,76 @@ export async function hrHireAgent(payload: {
   await runPythonCorporateSync(false);
   await syncAllToMySql();
   return newAgent;
+}
+
+function syncSingleAgentIntoHrMasterRoster(root: string, agent: Record<string, any>): void {
+  const hrRosterPath = path.join(root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG NHÂN SỰ", "SAN-PHAM", "HR_AGENT_ROSTER_MASTER.json");
+  // V26-HIGH-09: Bootstrap HR_AGENT_ROSTER_MASTER.json from all live manifests if the file doesn't exist yet!
+  const hrDoc = fs.existsSync(hrRosterPath)
+    ? readJsonSafe<Record<string, any>>(hrRosterPath, { agents: [] })
+    : { agents: getAllAgentsMaster() };
+  const prevAgents: any[] = Array.isArray(hrDoc.agents) ? hrDoc.agents : [];
+  const nextAgents = prevAgents.filter(
+    (a: any) => a?.id !== agent.id && !(agent.employee_code && a?.employee_code === agent.employee_code)
+  );
+  nextAgents.push({ ...agent });
+  hrDoc.agents = nextAgents;
+  hrDoc.total_agents = nextAgents.length;
+  hrDoc.updated_at = nowStr();
+  hrDoc.workforce_action_summary = {
+    working: nextAgents.filter((a: any) => (a.work_status || "WORKING") === "WORKING").length,
+    idle: nextAgents.filter((a: any) => a.work_status === "IDLE").length,
+    on_break: nextAgents.filter((a: any) => a.work_status === "ON_BREAK").length,
+    offline: nextAgents.filter((a: any) => a.work_status === "OFFLINE").length,
+    paused: nextAgents.filter((a: any) => a.work_status === "PAUSED").length,
+  };
+  writeJsonSafe(hrRosterPath, hrDoc);
+}
+
+// V26-MED-03: Match by team name OR team id and return BOTH canonical `id` and `name` so passing a team_id canonicalizes `ag.team`!
+function resolveTeamMatchFromManifest(
+  manifest: Record<string, any>,
+  teamNameOrId: string | undefined
+): { id: string; name: string } | undefined {
+  const raw = String(teamNameOrId || "").trim();
+  if (!raw || !Array.isArray(manifest?.teams_structure)) return undefined;
+  const lower = raw.toLowerCase();
+  const matched = manifest.teams_structure.find(
+    (t: any) =>
+      String(t?.name || "").trim().toLowerCase() === lower ||
+      String(t?.id || "").trim().toLowerCase() === lower
+  );
+  if (!matched?.id) return undefined;
+  return {
+    id: String(matched.id),
+    name: String(matched.name || raw).trim() || raw,
+  };
+}
+
+function buildCanonicalEmployeeProfile(
+  ag: Record<string, any>,
+  deptName: string,
+  existing?: Record<string, any> | null
+): Record<string, any> {
+  const profile: Record<string, any> = {
+    ...(existing || {}),
+    agent_id: ag.id,
+    employee_code: ag.employee_code,
+    display_name: ag.display_name || ag.name,
+    job_title: ag.job_title || ag.role || "Chuyên viên AI",
+    team: ag.team || deptName,
+    functions: existing?.functions || ag.functions || ag.task || ag.job_title || "",
+    duties: existing?.duties || ag.duties || ag.task || "",
+    skills: Array.isArray(existing?.skills) ? existing.skills : Array.isArray(ag.skills) ? ag.skills : [],
+    ai_provider: ag.ai_provider || "google",
+    ai_model: ag.ai_model || "gemini-2.5-flash",
+  };
+  if (ag.team_id) {
+    profile.team_id = String(ag.team_id);
+  } else {
+    delete profile.team_id;
+  }
+  return profile;
 }
 
 /**
@@ -754,7 +814,7 @@ export async function hrUpdateAgent(
     throw new Error(`Không tìm thấy nhân sự AI '${agentId}' trong Tập đoàn.`);
   }
 
-  const ag = { ...sourceManifest.agents[agentIdx] };
+  const ag: Record<string, any> = { ...sourceManifest.agents[agentIdx] };
   const prevWorkStatus = ag.work_status || "WORKING";
 
   if (updates.display_name !== undefined && updates.display_name.trim()) ag.display_name = updates.display_name.trim();
@@ -776,16 +836,35 @@ export async function hrUpdateAgent(
   }
   ag.last_action_at = nowStr();
 
+  const isTransfer = Boolean(updates.target_department_id && updates.target_department_id !== sourceDept.id);
   let finalDept = sourceDept;
-  // Department transfer handled cleanly by HR!
-  if (updates.target_department_id && updates.target_department_id !== sourceDept.id) {
+
+  // v2.6 Fix (P2 #7): Keep department_id/code/name, team_id, teams_structure.lead_agent_id,
+  // employee_profiles, and HR_AGENT_ROSTER_MASTER.json 100% synchronized in BOTH MySQL & JSON_FALLBACK!
+  if (isTransfer) {
     const targetDept = (cfg.departments_registry || []).find((d: any) => d.id === updates.target_department_id);
     if (!targetDept) throw new Error(`Không tìm thấy phòng chuyển đến '${updates.target_department_id}'`);
     const targetMp = path.join(root, targetDept.path, "department.manifest.json");
     const targetManifest = readJsonSafe<Record<string, any>>(targetMp, { agents: [] });
     const targetZone = targetManifest.office_3d_zone || { x: 0, z: 0, color: "#38bdf8", label: targetDept.name };
-    const newIdx = (targetManifest.agents || []).length;
+    const existingTargetAgents: any[] = Array.isArray(targetManifest.agents)
+      ? targetManifest.agents.filter(
+          (a: any) => a?.id !== ag.id && !(ag.employee_code && a?.employee_code === ag.employee_code)
+        )
+      : [];
+    const newIdx = existingTargetAgents.length;
     const cols = newIdx >= 12 ? 6 : 4;
+
+    ag.department_id = targetDept.id;
+    ag.department_name = targetDept.name;
+    ag.department_code = targetDept.code || "";
+    const resolvedTargetTeam = resolveTeamMatchFromManifest(targetManifest, ag.team);
+    if (resolvedTargetTeam) {
+      ag.team = resolvedTargetTeam.name;
+      ag.team_id = resolvedTargetTeam.id;
+    } else {
+      delete ag.team_id;
+    }
     ag.avatar_color = targetZone.color || "#38bdf8";
     ag.desk_position = {
       x: Number((Number(targetZone.x || 0) + ((newIdx % cols) - (cols - 1) / 2) * 2.4).toFixed(2)),
@@ -794,19 +873,157 @@ export async function hrUpdateAgent(
       zone: targetZone.label || targetDept.name,
     };
 
-    sourceManifest.agents.splice(agentIdx, 1);
+    // Preserve any rich profile fields from source before removing from source manifest
+    const prevSourceProfile = Array.isArray(sourceManifest.employee_profiles)
+      ? sourceManifest.employee_profiles.find(
+          (ep: any) => ep?.agent_id === ag.id || (ag.employee_code && ep?.employee_code === ag.employee_code)
+        )
+      : null;
+
+    // 1. Cleanly remove transferred agent from source manifest (agents, employee_profiles, director_profile/orchestrator, teams_structure lead)
+    sourceManifest.agents = (sourceManifest.agents || []).filter(
+      (a: any) => a?.id !== ag.id && !(ag.employee_code && a?.employee_code === ag.employee_code)
+    );
+    if (Array.isArray(sourceManifest.employee_profiles)) {
+      sourceManifest.employee_profiles = sourceManifest.employee_profiles.filter(
+        (ep: any) => ep?.agent_id !== ag.id && !(ag.employee_code && ep?.employee_code === ag.employee_code)
+      );
+    }
+    // V26-HIGH-09: If the transferred agent was the source department's director, clear stale director_profile/orchestrator links!
+    if (
+      sourceManifest.director_profile &&
+      (sourceManifest.director_profile.agent_id === ag.id ||
+        (ag.employee_code && sourceManifest.director_profile.employee_code === ag.employee_code))
+    ) {
+      const nextDir = (sourceManifest.agents || []).find((a: any) =>
+        /director|giám đốc|trưởng phòng|trưởng ban|ceo|cmo|orchestrator/i.test(`${a.level || ""} ${a.job_title || ""}`)
+      );
+      if (nextDir) {
+        sourceManifest.director_profile = {
+          ...sourceManifest.director_profile,
+          agent_id: nextDir.id,
+          employee_code: nextDir.employee_code,
+          display_name: nextDir.display_name || nextDir.name,
+          job_title: nextDir.job_title || nextDir.role || `Giám đốc ${sourceDept.name}`,
+          ai_provider: nextDir.ai_provider || "openai",
+          ai_model: nextDir.ai_model || "gpt-5.4",
+        };
+      } else {
+        delete sourceManifest.director_profile;
+      }
+    }
+    if (
+      sourceManifest.orchestrator &&
+      ag.employee_code &&
+      sourceManifest.orchestrator.employee_code === ag.employee_code
+    ) {
+      const nextDir = sourceManifest.director_profile;
+      if (nextDir?.employee_code) {
+        sourceManifest.orchestrator = {
+          ...sourceManifest.orchestrator,
+          name: `${nextDir.display_name} — ${nextDir.job_title}`,
+          employee_code: nextDir.employee_code,
+          provider: nextDir.ai_provider || sourceManifest.orchestrator.provider,
+          model: nextDir.ai_model || sourceManifest.orchestrator.model,
+        };
+      } else {
+        delete sourceManifest.orchestrator.employee_code;
+      }
+    }
+    if (Array.isArray(sourceManifest.teams_structure)) {
+      sourceManifest.teams_structure = sourceManifest.teams_structure.map((t: any) => {
+        if (t?.lead_agent_id === ag.id) {
+          const copy = { ...t };
+          delete copy.lead_agent_id;
+          return copy;
+        }
+        return t;
+      });
+    }
     sourceManifest.updated_at = nowStr();
     writeJsonSafe(sourceManifestPath, sourceManifest);
 
-    targetManifest.agents = [...(targetManifest.agents || []), ag];
+    // 2. Insert transferred agent into target manifest (agents + employee_profiles)
+    targetManifest.agents = [...existingTargetAgents, ag];
+    if (Array.isArray(targetManifest.employee_profiles)) {
+      const cleanedTargetProfiles = targetManifest.employee_profiles.filter(
+        (ep: any) => ep?.agent_id !== ag.id && !(ag.employee_code && ep?.employee_code === ag.employee_code)
+      );
+      cleanedTargetProfiles.push(buildCanonicalEmployeeProfile(ag, targetDept.name, prevSourceProfile));
+      targetManifest.employee_profiles = cleanedTargetProfiles;
+    }
     targetManifest.updated_at = nowStr();
     writeJsonSafe(targetMp, targetManifest);
     finalDept = targetDept;
   } else {
+    ag.department_id = sourceDept.id;
+    ag.department_name = sourceDept.name;
+    ag.department_code = sourceDept.code || "";
+    const resolvedSameDeptTeam = resolveTeamMatchFromManifest(sourceManifest, ag.team);
+    if (resolvedSameDeptTeam) {
+      ag.team = resolvedSameDeptTeam.name;
+      ag.team_id = resolvedSameDeptTeam.id;
+    } else if (Array.isArray(sourceManifest.teams_structure) && sourceManifest.teams_structure.length > 0) {
+      delete ag.team_id;
+    }
+
     sourceManifest.agents[agentIdx] = ag;
+
+    // Clear stale lead_agent_id if this agent moved OUT of the team they previously led!
+    if (Array.isArray(sourceManifest.teams_structure)) {
+      sourceManifest.teams_structure = sourceManifest.teams_structure.map((t: any) => {
+        if (t?.lead_agent_id !== ag.id) return t;
+        const stillInTeam =
+          (ag.team_id && t.id && String(ag.team_id) === String(t.id)) ||
+          String(ag.team || "").trim().toLowerCase() === String(t.name || "").trim().toLowerCase();
+        if (!stillInTeam) {
+          const copy = { ...t };
+          delete copy.lead_agent_id;
+          return copy;
+        }
+        return t;
+      });
+    }
+
+    // Keep director_profile / employee_profiles synchronized with updated team, team_id, title & model
+    if (
+      sourceManifest.director_profile &&
+      (sourceManifest.director_profile.agent_id === ag.id ||
+        (ag.employee_code && sourceManifest.director_profile.employee_code === ag.employee_code))
+    ) {
+      sourceManifest.director_profile = {
+        ...sourceManifest.director_profile,
+        display_name: ag.display_name || ag.name,
+        job_title: ag.job_title || ag.role,
+        ai_provider: ag.ai_provider,
+        ai_model: ag.ai_model,
+      };
+    } else if (Array.isArray(sourceManifest.employee_profiles)) {
+      const epIdx = sourceManifest.employee_profiles.findIndex(
+        (ep: any) => ep?.agent_id === ag.id || (ag.employee_code && ep?.employee_code === ag.employee_code)
+      );
+      if (epIdx !== -1) {
+        sourceManifest.employee_profiles[epIdx] = buildCanonicalEmployeeProfile(
+          ag,
+          sourceDept.name,
+          sourceManifest.employee_profiles[epIdx]
+        );
+      } else {
+        sourceManifest.employee_profiles.push(buildCanonicalEmployeeProfile(ag, sourceDept.name));
+      }
+    }
+
     sourceManifest.updated_at = nowStr();
     writeJsonSafe(sourceManifestPath, sourceManifest);
   }
+
+  // Directly sync HR_AGENT_ROSTER_MASTER.json even when corporate_engine.py / MySQL are unavailable!
+  syncSingleAgentIntoHrMasterRoster(root, {
+    ...ag,
+    department_id: finalDept.id,
+    department_name: finalDept.name,
+    department_code: finalDept.code || "",
+  });
 
   await appendActivityLog({
     agent_id: ag.id,
@@ -826,7 +1043,7 @@ export async function hrUpdateAgent(
   await syncAllToMySql();
 
   return {
-    ...ag,
+    ...(ag as AgentRecord),
     department_id: finalDept.id,
     department_name: finalDept.name,
     department_code: finalDept.code || "",
@@ -873,19 +1090,32 @@ export async function submitHrRequisition(payload: {
     requisitions: [],
   });
   const list = data.requisitions || [];
-  const nextNum = list.length + 1;
+  // V26-MED-04: Monotonic HR-REQ-* sequence (never collide with existing req_id after pruning!)
+  let maxReqNum = 0;
+  for (const r of list) {
+    const m = String(r?.req_id || "").match(/HR-REQ-(\d+)/i);
+    if (m) maxReqNum = Math.max(maxReqNum, Number(m[1]));
+  }
+  const nextNum = maxReqNum + 1;
+  const reqType: RequisitionType = payload.request_type || "REQUEST_HIRE";
   const reqTeam = String(payload.requested_team || "").trim() || null;
+  const isHire = reqType === "REQUEST_HIRE";
+  const isTransferReq = reqType === "REQUEST_TRANSFER";
   const item: HrRequisition = {
     req_id: `HR-REQ-${String(nextNum).padStart(4, "0")}`,
-    request_type: payload.request_type || "REQUEST_HIRE",
+    request_type: reqType,
     requesting_department: payload.requesting_department,
-    target_department: payload.target_department || payload.requesting_department,
+    // V26-R2-LOW-02: Only default target_department to requesting_department for REQUEST_HIRE / REQUEST_TRANSFER
+    // so role/model change requisitions submitted by CEO/HR NEVER unintentionally transfer an agent!
+    target_department: payload.target_department || (isHire || isTransferReq ? payload.requesting_department : null),
     target_agent_id: payload.target_agent_id || null,
-    requested_job_title: payload.requested_job_title.trim(),
-    requested_level: payload.requested_level || "Specialist",
+    requested_job_title: (payload.requested_job_title || "").trim(),
+    // V26-HIGH-09: Only populate default level/provider/model for REQUEST_HIRE so transfer/role-change requisitions
+    // NEVER silently demote existing Lead/Director staff or downgrade GPT-5 -> Flash!
+    requested_level: (payload.requested_level || "").trim() || (isHire ? "Specialist" : ""),
     requested_team: reqTeam,
-    preferred_provider: payload.preferred_provider || "google",
-    preferred_model: payload.preferred_model || "gemini-2.5-flash",
+    preferred_provider: (payload.preferred_provider || "").trim() || (isHire ? "google" : ""),
+    preferred_model: (payload.preferred_model || "").trim() || (isHire ? "gemini-2.5-flash" : ""),
     quantity: Math.max(1, Number(payload.quantity || 1)),
     justification: (payload.justification || "").trim(),
     status: "PENDING",
@@ -930,6 +1160,23 @@ export async function processHrRequisition(
   const target = (data.requisitions || []).find((r) => r.req_id === reqId);
   if (!target) throw new Error(`Không tìm thấy phiếu yêu cầu nhân sự '${reqId}'`);
 
+  // V26-HIGH-09: Freeze terminal requisition states (idempotent replay on same decision; reject contradictory state flips!)
+  if (target.status === "FULFILLED") {
+    if (decision === "FULFILL") {
+      const existingAgent = target.fulfilled_agent_id
+        ? getAllAgentsMaster().find((a) => a.id === target.fulfilled_agent_id) || null
+        : null;
+      return { requisition: target, agent: existingAgent };
+    }
+    throw new Error(`Phiếu yêu cầu nhân sự '${reqId}' đã ở trạng thái FULFILLED — không thể chuyển sang REJECTED.`);
+  }
+  if (target.status === "REJECTED") {
+    if (decision === "REJECT") {
+      return { requisition: target, agent: null };
+    }
+    throw new Error(`Phiếu yêu cầu nhân sự '${reqId}' đã bị REJECTED — không thể thực thi FULFILL.`);
+  }
+
   let affectedAgent: AgentRecord | null = null;
 
   if (decision === "REJECT") {
@@ -942,10 +1189,6 @@ export async function processHrRequisition(
   }
 
   // FULFILL
-  const provider = hrPayload.ai_provider || target.preferred_provider || "google";
-  const model = hrPayload.ai_model || target.preferred_model || "gemini-2.5-flash";
-  const title = hrPayload.job_title?.trim() || target.requested_job_title;
-  const level = hrPayload.level || target.requested_level || "Specialist";
   const destDept = hrPayload.target_department_id || target.target_department || target.requesting_department;
   // v2.5 Fix (P2 HR Requisition): Inherit `requested_team` from requisition when HR fulfillment omits `team`!
   const inheritedTeam =
@@ -953,7 +1196,16 @@ export async function processHrRequisition(
     String(target.requested_team || "").trim() ||
     "Cấp phát theo HR Requisition";
 
+  let noteProvider = "";
+  let noteModel = "";
+
   if (target.request_type === "REQUEST_HIRE") {
+    const provider = hrPayload.ai_provider?.trim() || target.preferred_provider?.trim() || "google";
+    const model = hrPayload.ai_model?.trim() || target.preferred_model?.trim() || "gemini-2.5-flash";
+    const title = hrPayload.job_title?.trim() || target.requested_job_title || "Chuyên viên AI";
+    const level = hrPayload.level?.trim() || target.requested_level?.trim() || "Specialist";
+    noteProvider = provider;
+    noteModel = model;
     const autoName = hrPayload.display_name?.trim() || `Nhân sự ${target.req_id}`;
     affectedAgent = await hrHireAgent({
       department_id: destDept,
@@ -968,21 +1220,37 @@ export async function processHrRequisition(
       task: target.justification || title,
       work_status: hrPayload.work_status || "WORKING",
     });
-  } else if (target.target_agent_id) {
+  } else {
+    // V26-HIGH-09: Non-hire requisitions MUST specify target_agent_id (NEVER silently mark FULFILLED as no-op!)
+    if (!target.target_agent_id) {
+      throw new Error(
+        `Phiếu '${reqId}' (${target.request_type}) thiếu target_agent_id — không thể xác nhận FULFILLED khi chưa xác định nhân sự mục tiêu.`
+      );
+    }
     const explicitOrReqTeam =
       String(hrPayload.team || "").trim() || String(target.requested_team || "").trim() || undefined;
+    const explicitTitle = hrPayload.job_title?.trim() || target.requested_job_title?.trim() || undefined;
+    const explicitLevel = hrPayload.level?.trim() || target.requested_level?.trim() || undefined;
+    const explicitProvider = hrPayload.ai_provider?.trim() || target.preferred_provider?.trim() || undefined;
+    const explicitModel = hrPayload.ai_model?.trim() || target.preferred_model?.trim() || undefined;
+    const explicitTargetDept =
+      hrPayload.target_department_id?.trim() ||
+      target.target_department?.trim() ||
+      (target.request_type === "REQUEST_TRANSFER" ? destDept : undefined);
     affectedAgent = await hrUpdateAgent(target.target_agent_id, {
-      display_name: hrPayload.display_name,
-      job_title: title,
-      level,
+      ...(hrPayload.display_name?.trim() ? { display_name: hrPayload.display_name.trim() } : {}),
+      ...(explicitTitle ? { job_title: explicitTitle } : {}),
+      ...(explicitLevel ? { level: explicitLevel } : {}),
       ...(explicitOrReqTeam ? { team: explicitOrReqTeam } : {}),
-      ai_provider: provider,
-      ai_model: model,
-      model_tier: `${provider} / ${model}`,
-      target_department_id: destDept,
-      work_status: hrPayload.work_status,
+      ...(explicitProvider ? { ai_provider: explicitProvider } : {}),
+      ...(explicitModel ? { ai_model: explicitModel } : {}),
+      ...(explicitProvider && explicitModel ? { model_tier: `${explicitProvider} / ${explicitModel}` } : {}),
+      ...(explicitTargetDept ? { target_department_id: explicitTargetDept } : {}),
+      ...(hrPayload.work_status ? { work_status: hrPayload.work_status } : {}),
       actor: `Phòng Nhân sự xử lý phiếu ${reqId}`,
     });
+    noteProvider = affectedAgent.ai_provider;
+    noteModel = affectedAgent.ai_model;
   }
 
   target.status = "FULFILLED";
@@ -991,7 +1259,7 @@ export async function processHrRequisition(
   target.hr_note =
     hrPayload.hr_note ||
     (affectedAgent
-      ? `Phòng Nhân sự đã cấp mã ${affectedAgent.employee_code} (${affectedAgent.display_name} — ${affectedAgent.job_title}, ${provider}/${model}) bàn giao về ${destDept}.`
+      ? `Phòng Nhân sự đã cập nhật/cấp mã ${affectedAgent.employee_code} (${affectedAgent.display_name} — ${affectedAgent.job_title}, ${noteProvider}/${noteModel}) bàn giao về ${destDept}.`
       : "Đã hoàn tất xử lý phiếu.");
   target.processed_at = nowStr();
   writeJsonSafe(reqPath, data);

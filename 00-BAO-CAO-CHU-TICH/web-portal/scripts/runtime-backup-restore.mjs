@@ -370,6 +370,204 @@ function auditRequiredArtifactsAgainstDisk(sqliteMod, dbPathToInspect, rootDir) 
   };
 }
 
+/**
+ * v2.6 Fix (P1 #5 — Full Backup/Restore Task Ledger Completeness):
+ * Strictly audit that EVERY department & task_id referenced by `runtime_runs` has a valid
+ * `company.config.json` mapping AND an intact `<dept.path>/YEU-CAU/agent_tasks.json` containing that `task_id`!
+ * Never silently skip a missing task ledger in full DR backups or restores.
+ */
+function auditRequiredTaskLedgers(sqliteMod, dbPathToInspect, rootDir) {
+  const canonicalRoot = path.resolve(rootDir);
+  const missingLedgers = [];
+  const requiredLedgerPaths = new Set();
+  const verifiedLedgerPaths = new Set();
+
+  const db = new sqliteMod.DatabaseSync(dbPathToInspect, { readOnly: true });
+  let runRows = [];
+  try {
+    runRows = db
+      .prepare(
+        `SELECT DISTINCT department_id, task_id
+         FROM runtime_runs
+         WHERE department_id IS NOT NULL AND department_id != '' AND task_id IS NOT NULL AND task_id != ''`
+      )
+      .all();
+  } finally {
+    db.close();
+  }
+
+  if (runRows.length === 0) {
+    return {
+      complete: true,
+      required_count: 0,
+      verified_count: 0,
+      required_paths: [],
+      missing_ledgers: [],
+    };
+  }
+
+  const cfgRel = "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/company.config.json";
+  requiredLedgerPaths.add(cfgRel);
+  let cfgAbs = "";
+  let cfg = null;
+  try {
+    cfgAbs = resolveInsideRoot(canonicalRoot, cfgRel);
+    if (!fs.existsSync(cfgAbs)) {
+      missingLedgers.push({
+        ledger_path: cfgRel,
+        department_id: "*",
+        task_ids: runRows.map((r) => String(r.task_id)),
+        reason: "MISSING_COMPANY_CONFIG",
+      });
+    } else {
+      const lst = fs.lstatSync(cfgAbs);
+      if (!lst.isFile() || lst.isSymbolicLink()) {
+        missingLedgers.push({
+          ledger_path: cfgRel,
+          department_id: "*",
+          task_ids: runRows.map((r) => String(r.task_id)),
+          reason: "COMPANY_CONFIG_NOT_REGULAR_FILE",
+        });
+      } else {
+        cfg = JSON.parse(fs.readFileSync(cfgAbs, "utf-8"));
+        verifiedLedgerPaths.add(cfgRel);
+      }
+    }
+  } catch (err) {
+    missingLedgers.push({
+      ledger_path: cfgRel,
+      department_id: "*",
+      task_ids: runRows.map((r) => String(r.task_id)),
+      reason: `INVALID_COMPANY_CONFIG: ${err?.message || err}`,
+    });
+  }
+
+  if (!cfg) {
+    return {
+      complete: false,
+      required_count: requiredLedgerPaths.size,
+      verified_count: verifiedLedgerPaths.size,
+      required_paths: Array.from(requiredLedgerPaths).sort(),
+      missing_ledgers: missingLedgers,
+    };
+  }
+
+  const deptById = new Map();
+  for (const d of Array.isArray(cfg?.departments_registry) ? cfg.departments_registry : []) {
+    if (d?.id) deptById.set(String(d.id), d);
+  }
+
+  const tasksByDept = new Map();
+  for (const r of runRows) {
+    const depId = String(r.department_id || "").trim();
+    const tid = String(r.task_id || "").trim();
+    if (!depId || !tid) continue;
+    if (!tasksByDept.has(depId)) tasksByDept.set(depId, new Set());
+    tasksByDept.get(depId).add(tid);
+  }
+
+  for (const [depId, taskIdSet] of tasksByDept.entries()) {
+    const dept = deptById.get(depId);
+    const taskList = Array.from(taskIdSet).sort();
+    if (!dept || !dept.path) {
+      missingLedgers.push({
+        ledger_path: `${depId}/YEU-CAU/agent_tasks.json`,
+        department_id: depId,
+        task_ids: taskList,
+        reason: "DEPARTMENT_NOT_FOUND_IN_CONFIG",
+      });
+      continue;
+    }
+
+    const ledgerRel = toPosixRel(path.join(String(dept.path), "YEU-CAU", "agent_tasks.json"));
+    requiredLedgerPaths.add(ledgerRel);
+
+    if (!isSafeRelativeBusinessPath(ledgerRel)) {
+      missingLedgers.push({
+        ledger_path: ledgerRel,
+        department_id: depId,
+        task_ids: taskList,
+        reason: "UNSAFE_TASK_LEDGER_PATH",
+      });
+      continue;
+    }
+
+    let ledgerAbs = "";
+    try {
+      ledgerAbs = resolveInsideRoot(canonicalRoot, ledgerRel);
+    } catch (err) {
+      missingLedgers.push({
+        ledger_path: ledgerRel,
+        department_id: depId,
+        task_ids: taskList,
+        reason: `PATH_OR_SYMLINK_REJECTED: ${err?.message || err}`,
+      });
+      continue;
+    }
+
+    if (!fs.existsSync(ledgerAbs)) {
+      missingLedgers.push({
+        ledger_path: ledgerRel,
+        department_id: depId,
+        task_ids: taskList,
+        reason: "MISSING_TASK_LEDGER_ON_DISK",
+      });
+      continue;
+    }
+
+    try {
+      const lst = fs.lstatSync(ledgerAbs);
+      if (!lst.isFile() || lst.isSymbolicLink()) {
+        missingLedgers.push({
+          ledger_path: ledgerRel,
+          department_id: depId,
+          task_ids: taskList,
+          reason: "TASK_LEDGER_NOT_REGULAR_FILE",
+        });
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(ledgerAbs, "utf-8"));
+      const tasksArr = Array.isArray(parsed?.tasks) ? parsed.tasks : null;
+      if (!tasksArr) {
+        missingLedgers.push({
+          ledger_path: ledgerRel,
+          department_id: depId,
+          task_ids: taskList,
+          reason: "MALFORMED_TASK_LEDGER_NO_TASKS_ARRAY",
+        });
+        continue;
+      }
+      const presentIds = new Set(tasksArr.map((t) => String(t?.task_id || "").trim()).filter(Boolean));
+      const absentTaskIds = taskList.filter((tid) => !presentIds.has(tid));
+      if (absentTaskIds.length > 0) {
+        missingLedgers.push({
+          ledger_path: ledgerRel,
+          department_id: depId,
+          task_ids: absentTaskIds,
+          reason: "TASK_IDS_MISSING_IN_LEDGER",
+        });
+        continue;
+      }
+      verifiedLedgerPaths.add(ledgerRel);
+    } catch (err) {
+      missingLedgers.push({
+        ledger_path: ledgerRel,
+        department_id: depId,
+        task_ids: taskList,
+        reason: `CORRUPTED_TASK_LEDGER: ${err?.message || err}`,
+      });
+    }
+  }
+
+  return {
+    complete: missingLedgers.length === 0,
+    required_count: requiredLedgerPaths.size,
+    verified_count: verifiedLedgerPaths.size,
+    required_paths: Array.from(requiredLedgerPaths).sort(),
+    missing_ledgers: missingLedgers,
+  };
+}
+
 function collectBusinessFilesToBackup(sqliteMod, frozenDbPath, groupRoot) {
   const canonicalRoot = path.resolve(groupRoot);
   const collected = new Map(); // relPath -> category
@@ -424,6 +622,7 @@ function collectBusinessFilesToBackup(sqliteMod, frozenDbPath, groupRoot) {
     ["00-HE-THONG-THONG-TIN-CHUNG/06-KY-UC-VA-KINH-NGHIEM/LESSONS_LEARNED.json", "compliance_ledger"],
     ["TỔNG GIÁM ĐỐC (CEO)/YEU-CAU/ceo_work_board.json", "work_ledger"],
     ["TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/BAO-CAO/ACTION_ACTIVITY_LOG.json", "hr_ledger"],
+    ["TỔNG GIÁM ĐỐC (CEO)/PHÒNG NHÂN SỰ/SAN-PHAM/HR_AGENT_ROSTER_MASTER.json", "hr_ledger"],
   ];
   for (const [rel, cat] of fixedLedgers) {
     tryAddFile(rel, cat);
@@ -551,7 +750,9 @@ const ALLOWED_MANIFEST_FILES = new Set(["runtime_v2.sqlite", ...SIDE_FILES]);
 function main() {
   const mode = process.argv[2] || "backup";
   const allowOverwrite = process.argv.includes("--allow-overwrite");
-  const scope = (argVal("--scope") || "full").toLowerCase();
+  const explicitScopeRaw = argVal("--scope");
+  const requestedScope = explicitScopeRaw ? explicitScopeRaw.toLowerCase() : "";
+  const scope = requestedScope || "full";
   const failAfterRaw = argVal("--fail-after-files") || process.env.NEXTAI_DR_SIMULATE_SWAP_FAIL_AFTER || "";
   const failAfterFiles = failAfterRaw !== "" ? Number(failAfterRaw) : -1;
 
@@ -567,155 +768,363 @@ function main() {
   }
 
   if (mode === "backup") {
+    const defaultBackupsRoot = path.resolve(groupRoot, "00-BAO-CAO-CHU-TICH", "web-portal", "backups");
     const outDir = path.resolve(
       process.argv[3] && !process.argv[3].startsWith("--")
         ? process.argv[3]
-        : path.join(process.cwd(), "backups", `runtime_snapshot_${new Date().toISOString().replace(/[:.]/g, "-")}`)
+        : path.join(defaultBackupsRoot, `runtime_snapshot_${new Date().toISOString().replace(/[:.]/g, "-")}`)
     );
     if (!fs.existsSync(dbPath)) {
       throw new Error(`Runtime SQLite database not found at '${dbPath}'`);
     }
-    fs.mkdirSync(outDir, { recursive: true });
-    const outDb = path.join(outDir, "runtime_v2.sqlite");
-    if (fs.existsSync(outDb)) fs.unlinkSync(outDb);
+    const lstatOrNull = (p) => {
+      try {
+        return fs.lstatSync(p);
+      } catch (err) {
+        if (err?.code === "ENOENT") return null;
+        throw err;
+      }
+    };
+    const pathsOverlap = (a, b) => {
+      const na = path.resolve(a).toLowerCase();
+      const nb = path.resolve(b).toLowerCase();
+      return na === nb || na.startsWith(nb + path.sep) || nb.startsWith(na + path.sep);
+    };
+    // V26-R2-HIGH-02: Allow default `npm run runtime:backup` leaf snapshot dirs strictly inside
+    // `<groupRoot>/00-BAO-CAO-CHU-TICH/web-portal/backups/<snapshotLeaf>` while protecting 100% of live
+    // corporate trees AND ALL registered/discovered root-level & CEO-level department folders!
+    const isSafeDefaultBackupLeaf =
+      path.resolve(path.dirname(outDir)).toLowerCase() === defaultBackupsRoot.toLowerCase() &&
+      path.basename(outDir) !== "" &&
+      path.basename(outDir) !== "." &&
+      path.basename(outDir) !== "..";
 
-    // 1. Capture atomic online snapshot FIRST via VACUUM INTO!
-    const liveDb = new sqliteMod.DatabaseSync(dbPath);
+    const protectedDirs = new Set([
+      path.resolve(groupRoot, "00-BAO-CAO-CHU-TICH"),
+      path.resolve(groupRoot, "BUSINESS DATA"),
+      path.resolve(groupRoot, "00-HE-THONG-THONG-TIN-CHUNG"),
+      path.resolve(groupRoot, "00-TAI-NGUYEN-TAP-DOAN"),
+      path.resolve(groupRoot, "TỔNG GIÁM ĐỐC (CEO)"),
+      path.resolve(groupRoot, "Rule_for_Agents"),
+      path.resolve(groupRoot, "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ"),
+    ]);
+    // Dynamically protect EVERY department path registered in company.config.json (including root-level departments!)
+    const cfgForGuard = path.join(groupRoot, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "company.config.json");
+    if (fs.existsSync(cfgForGuard)) {
+      try {
+        const parsedCfg = JSON.parse(fs.readFileSync(cfgForGuard, "utf-8"));
+        for (const d of Array.isArray(parsedCfg?.departments_registry) ? parsedCfg.departments_registry : []) {
+          if (d?.path) protectedDirs.add(path.resolve(groupRoot, String(d.path)));
+        }
+      } catch {}
+    }
+    // Also protect any existing top-level directory under groupRoot containing department/corporate markers
     try {
-      liveDb.exec("PRAGMA busy_timeout = 5000;");
-      const escaped = outDb.replace(/'/g, "''");
-      liveDb.exec(`VACUUM INTO '${escaped}';`);
-    } finally {
-      liveDb.close();
+      for (const ent of fs.readdirSync(groupRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory() || ent.isSymbolicLink() || ent.name.startsWith(".")) continue;
+        const absTop = path.join(groupRoot, ent.name);
+        if (
+          fs.existsSync(path.join(absTop, "department.manifest.json")) ||
+          fs.existsSync(path.join(absTop, "YEU-CAU")) ||
+          fs.existsSync(path.join(absTop, "BAO-CAO")) ||
+          fs.existsSync(path.join(absTop, "AGENTS.md"))
+        ) {
+          protectedDirs.add(path.resolve(absTop));
+        }
+      }
+    } catch {}
+
+    if (
+      outDir.toLowerCase() === groupRoot.toLowerCase() ||
+      groupRoot.toLowerCase().startsWith(outDir.toLowerCase() + path.sep) ||
+      (!isSafeDefaultBackupLeaf && Array.from(protectedDirs).some((p) => pathsOverlap(outDir, p)))
+    ) {
+      throw new Error(
+        `Refusing unsafe backup destination '${outDir}' (overlaps protected corporate or department directory under '${groupRoot}').`
+      );
+    }
+    // V26-LOW-01 + V26-R2-LOW-01: Reject pre-existing symlink (including DANGLING symlink!) or regular file at outDir!
+    const preOutLst = lstatOrNull(outDir);
+    if (preOutLst && (preOutLst.isSymbolicLink() || !preOutLst.isDirectory())) {
+      throw new Error(`Refusing backup destination '${outDir}': path exists and is a symlink or non-directory.`);
     }
 
-    // 2. Verify counts & integrity_check directly from the FROZEN snapshot file!
-    const snapStats = inspectSnapshotDb(sqliteMod, outDb);
+    // v2.6 Fix (P1 #1 — Non-Destructive Isolated Staging):
+    // Build & verify the ENTIRE backup inside a sibling temp staging directory FIRST.
+    // On ANY failure, delete ONLY stagingOutDir — NEVER touch or wipe pre-existing outDir or operator notes!
+    const parentDir = path.dirname(outDir);
+    fs.mkdirSync(parentDir, { recursive: true });
+    const stagingStamp = `${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    const stagingOutDir = path.join(parentDir, `.${path.basename(outDir)}.staging-${stagingStamp}`);
+    const prevBackupSwapDir = path.join(parentDir, `.${path.basename(outDir)}.prev-${stagingStamp}`);
+    fs.mkdirSync(stagingOutDir, { recursive: true });
 
-    const files = {
-      "runtime_v2.sqlite": {
-        bytes: fs.statSync(outDb).size,
-        sha256: sha256File(outDb),
-      },
+    const cleanupStaging = () => {
+      try {
+        if (fs.existsSync(stagingOutDir)) fs.rmSync(stagingOutDir, { recursive: true, force: true });
+      } catch {}
     };
 
-    for (const fname of SIDE_FILES) {
-      const src = path.join(stateDir, fname);
-      if (!fs.existsSync(src)) continue;
-      assertNoSymlinkEscape(stateDir, src);
-      const dst = path.join(outDir, fname);
-      fs.copyFileSync(src, dst);
-      files[fname] = {
-        bytes: fs.statSync(dst).size,
-        sha256: sha256File(dst),
+    const failBackupClosed = (failPayload) => {
+      cleanupStaging();
+      console.error(JSON.stringify(failPayload, null, 2));
+      process.exit(1);
+    };
+
+    let published = false;
+    try {
+      const stagedOutDb = path.join(stagingOutDir, "runtime_v2.sqlite");
+
+      // 1. Capture atomic online snapshot FIRST via VACUUM INTO inside stagingOutDir!
+      const liveDb = new sqliteMod.DatabaseSync(dbPath);
+      try {
+        liveDb.exec("PRAGMA busy_timeout = 5000;");
+        const escaped = stagedOutDb.replace(/'/g, "''");
+        liveDb.exec(`VACUUM INTO '${escaped}';`);
+      } finally {
+        liveDb.close();
+      }
+
+      // 2. Verify counts & integrity_check directly from the FROZEN staged snapshot file!
+      const snapStats = inspectSnapshotDb(sqliteMod, stagedOutDb);
+
+      const files = {
+        "runtime_v2.sqlite": {
+          bytes: fs.statSync(stagedOutDb).size,
+          sha256: sha256File(stagedOutDb),
+        },
       };
-    }
 
-    // 3. v2.4 Finding #6 & v2.5 P1 Full DR Completeness:
-    // Audit EVERY required active artifact in frozen SQLite against disk + SHA-256 BEFORE emitting a full backup!
-    const businessFiles = {};
-    let artifactAudit = {
-      complete: true,
-      required_count: 0,
-      verified_count: 0,
-      required_paths: [],
-      missing_artifacts: [],
-      corrupted_artifacts: [],
-    };
-    if (scope !== "runtime-only") {
-      artifactAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, outDb, groupRoot);
-      if (!artifactAudit.complete) {
-        try {
-          fs.rmSync(outDir, { recursive: true, force: true });
-        } catch {}
-        const failPayload = {
+      for (const fname of SIDE_FILES) {
+        const src = path.join(stateDir, fname);
+        if (!fs.existsSync(src)) continue;
+        assertNoSymlinkEscape(stateDir, src);
+        const srcLst = fs.lstatSync(src);
+        if (srcLst.isSymbolicLink() || !srcLst.isFile()) {
+          throw new Error(`Refusing non-regular side file '${fname}' at '${src}'.`);
+        }
+        const dst = path.join(stagingOutDir, fname);
+        fs.copyFileSync(src, dst);
+        files[fname] = {
+          bytes: fs.statSync(dst).size,
+          sha256: sha256File(dst),
+        };
+      }
+
+      // 2b. v2.6 Fix (P1 #5 — Attestation Key Completeness):
+      // Verify MACHINE check receipts against staged RUNTIME_ATTESTATION.key BEFORE claiming backup is complete/restorable!
+      let backupAttest = { checked: 0, verified: 0, skipped: false };
+      try {
+        backupAttest = verifyMachineReceiptsWithKey(
+          sqliteMod,
+          stagedOutDb,
+          path.join(stagingOutDir, "RUNTIME_ATTESTATION.key"),
+          snapStats.check_receipts_count
+        );
+      } catch (attestErr) {
+        failBackupClosed({
           ok: false,
           complete: false,
           mode: "backup",
-          scope: "full",
-          error: "INCOMPLETE_REQUIRED_ARTIFACTS",
-          message: `Full backup FAILED: ${artifactAudit.missing_artifacts.length} missing artifact(s), ${artifactAudit.corrupted_artifacts.length} SHA-256 mismatch(es) (${artifactAudit.verified_count}/${artifactAudit.required_count} verified).`,
-          required_artifacts_count: artifactAudit.required_count,
-          verified_artifacts_count: artifactAudit.verified_count,
-          missing_artifacts: artifactAudit.missing_artifacts,
-          corrupted_artifacts: artifactAudit.corrupted_artifacts,
-        };
-        console.error(JSON.stringify(failPayload, null, 2));
-        process.exit(1);
+          scope: scope === "runtime-only" ? "runtime-only" : "full",
+          error: "MISSING_OR_INVALID_ATTESTATION_KEY",
+          missing_files: files["RUNTIME_ATTESTATION.key"] ? [] : ["RUNTIME_ATTESTATION.key"],
+          message: `Backup FAILED: ${attestErr?.message || attestErr}`,
+          check_receipts_count: snapStats.check_receipts_count,
+        });
       }
 
-      const collected = collectBusinessFilesToBackup(sqliteMod, outDb, groupRoot);
-      const businessOutRoot = path.join(outDir, "business");
-      for (const [relPath, category] of collected.entries()) {
-        const srcAbs = resolveInsideRoot(groupRoot, relPath);
-        const dstAbs = resolveInsideRoot(businessOutRoot, relPath);
-        fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
-        fs.copyFileSync(srcAbs, dstAbs);
-        businessFiles[relPath] = {
-          bytes: fs.statSync(dstAbs).size,
-          sha256: sha256File(dstAbs),
-          category,
-        };
+      // 3. v2.4 Finding #6, v2.5 P1 & v2.6 P1 #5 Full DR Completeness:
+      // Audit EVERY required active artifact AND EVERY required department task ledger in frozen SQLite!
+      const businessFiles = {};
+      let artifactAudit = {
+        complete: true,
+        required_count: 0,
+        verified_count: 0,
+        required_paths: [],
+        missing_artifacts: [],
+        corrupted_artifacts: [],
+      };
+      let taskLedgerAudit = {
+        complete: true,
+        required_count: 0,
+        verified_count: 0,
+        required_paths: [],
+        missing_ledgers: [],
+      };
+      if (scope !== "runtime-only") {
+        artifactAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, stagedOutDb, groupRoot);
+        if (!artifactAudit.complete) {
+          failBackupClosed({
+            ok: false,
+            complete: false,
+            mode: "backup",
+            scope: "full",
+            error: "INCOMPLETE_REQUIRED_ARTIFACTS",
+            message: `Full backup FAILED: ${artifactAudit.missing_artifacts.length} missing artifact(s), ${artifactAudit.corrupted_artifacts.length} SHA-256 mismatch(es) (${artifactAudit.verified_count}/${artifactAudit.required_count} verified).`,
+            required_artifacts_count: artifactAudit.required_count,
+            verified_artifacts_count: artifactAudit.verified_count,
+            missing_artifacts: artifactAudit.missing_artifacts,
+            corrupted_artifacts: artifactAudit.corrupted_artifacts,
+          });
+        }
+
+        taskLedgerAudit = auditRequiredTaskLedgers(sqliteMod, stagedOutDb, groupRoot);
+        if (!taskLedgerAudit.complete) {
+          failBackupClosed({
+            ok: false,
+            complete: false,
+            mode: "backup",
+            scope: "full",
+            error: "INCOMPLETE_REQUIRED_TASK_LEDGERS",
+            message: `Full backup FAILED: ${taskLedgerAudit.missing_ledgers.length} missing/invalid task ledger(s) (${taskLedgerAudit.verified_count}/${taskLedgerAudit.required_count} verified): ${taskLedgerAudit.missing_ledgers
+              .map((m) => `${m.ledger_path} (${m.reason})`)
+              .join("; ")}`,
+            required_task_ledgers_count: taskLedgerAudit.required_count,
+            verified_task_ledgers_count: taskLedgerAudit.verified_count,
+            missing_task_ledgers: taskLedgerAudit.missing_ledgers,
+          });
+        }
+
+        const collected = collectBusinessFilesToBackup(sqliteMod, stagedOutDb, groupRoot);
+        const businessOutRoot = path.join(stagingOutDir, "business");
+        for (const [relPath, category] of collected.entries()) {
+          const srcAbs = resolveInsideRoot(groupRoot, relPath);
+          const dstAbs = resolveInsideRoot(businessOutRoot, relPath);
+          fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+          fs.copyFileSync(srcAbs, dstAbs);
+          businessFiles[relPath] = {
+            bytes: fs.statSync(dstAbs).size,
+            sha256: sha256File(dstAbs),
+            category,
+          };
+        }
+
+        // Double-check every required artifact & required task ledger made it into staging/business AND passes post-copy audit (anti-TOCTOU)!
+        const missingArtInBundle = artifactAudit.required_paths.filter((p) => !businessFiles[p]);
+        const postCopyArtAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, stagedOutDb, businessOutRoot);
+        if (missingArtInBundle.length > 0 || !postCopyArtAudit.complete) {
+          failBackupClosed({
+            ok: false,
+            complete: false,
+            mode: "backup",
+            scope: "full",
+            error: "POST_COPY_ARTIFACT_VERIFICATION_FAILED",
+            message: `Full backup post-copy artifact verification FAILED (missingInBundle=${missingArtInBundle.join(",") || "none"}, missing=${postCopyArtAudit.missing_artifacts.length}, corrupted=${postCopyArtAudit.corrupted_artifacts.length})`,
+            missing_artifacts: postCopyArtAudit.missing_artifacts,
+            corrupted_artifacts: postCopyArtAudit.corrupted_artifacts,
+          });
+        }
+
+        const missingLedgerInBundle = taskLedgerAudit.required_paths.filter((p) => !businessFiles[p]);
+        const postCopyLedgerAudit = auditRequiredTaskLedgers(sqliteMod, stagedOutDb, businessOutRoot);
+        if (missingLedgerInBundle.length > 0 || !postCopyLedgerAudit.complete) {
+          failBackupClosed({
+            ok: false,
+            complete: false,
+            mode: "backup",
+            scope: "full",
+            error: "POST_COPY_TASK_LEDGER_VERIFICATION_FAILED",
+            message: `Full backup post-copy task ledger verification FAILED (missingInBundle=${missingLedgerInBundle.join(",") || "none"}, missing=${postCopyLedgerAudit.missing_ledgers.length})`,
+            missing_task_ledgers: postCopyLedgerAudit.missing_ledgers,
+          });
+        }
       }
-      // Double-check every required artifact made it into businessFiles AND passes post-copy SHA-256 audit (V25-MED-01 anti-TOCTOU)!
-      const missingInBundle = artifactAudit.required_paths.filter((p) => !businessFiles[p]);
-      const postCopyAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, outDb, businessOutRoot);
-      if (missingInBundle.length > 0 || !postCopyAudit.complete) {
-        try {
-          fs.rmSync(outDir, { recursive: true, force: true });
-        } catch {}
-        throw new Error(
-          `Full backup post-copy verification FAILED (missingInBundle=${missingInBundle.join(",") || "none"}, missing=${postCopyAudit.missing_artifacts.length}, corrupted=${postCopyAudit.corrupted_artifacts.length})`
-        );
+
+      const manifest = {
+        format: scope === "runtime-only" ? "nextai-runtime-sqlite-bundle-v2" : "nextai-runtime-dr-bundle-v3",
+        scope: scope === "runtime-only" ? "runtime-only" : "full",
+        complete: scope === "runtime-only" ? true : artifactAudit.complete && taskLedgerAudit.complete,
+        created_at: new Date().toISOString(),
+        source_group_root: groupRoot,
+        integrity: snapStats.integrity,
+        runs_count: snapStats.runs_count,
+        events_count: snapStats.events_count,
+        artifacts_count: snapStats.artifacts_count,
+        required_artifacts_count: artifactAudit.required_count,
+        verified_artifacts_count: artifactAudit.verified_count,
+        required_artifact_paths: artifactAudit.required_paths,
+        required_task_ledgers_count: taskLedgerAudit.required_count,
+        verified_task_ledgers_count: taskLedgerAudit.verified_count,
+        required_task_ledger_paths: taskLedgerAudit.required_paths,
+        check_receipts_count: snapStats.check_receipts_count,
+        verified_machine_receipts: backupAttest.verified,
+        attestation_key_present: Boolean(files["RUNTIME_ATTESTATION.key"]),
+        attestation_key_sha256_prefix: files["RUNTIME_ATTESTATION.key"]
+          ? files["RUNTIME_ATTESTATION.key"].sha256.slice(0, 8)
+          : null,
+        files,
+        business_files: businessFiles,
+      };
+      fs.writeFileSync(path.join(stagingOutDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
+
+      // 4. Atomic publish stagingOutDir -> outDir (ONLY after 100% of validations succeeded!)
+      // V26-HIGH-05: Never destructively wipe a pre-existing non-empty directory without explicit `--allow-overwrite`!
+      let movedOldAside = false;
+      try {
+        const pubOutLst = lstatOrNull(outDir);
+        if (pubOutLst) {
+          if (pubOutLst.isSymbolicLink() || !pubOutLst.isDirectory()) {
+            throw new Error(`Refusing publish to '${outDir}': destination is a symlink or non-directory.`);
+          }
+          const existingEntries = fs.readdirSync(outDir);
+          if (existingEntries.length > 0 && !allowOverwrite) {
+            throw new Error(
+              `Backup destination '${outDir}' already exists and is non-empty (${existingEntries.length} item(s)). Refusing to overwrite existing backup/notes without '--allow-overwrite'.`
+            );
+          }
+          fs.renameSync(outDir, prevBackupSwapDir);
+          movedOldAside = true;
+        }
+        fs.renameSync(stagingOutDir, outDir);
+        published = true;
+      } catch (pubErr) {
+        if (movedOldAside && fs.existsSync(prevBackupSwapDir) && !fs.existsSync(outDir)) {
+          try {
+            fs.renameSync(prevBackupSwapDir, outDir);
+          } catch {}
+        }
+        throw pubErr;
+      } finally {
+        if (published && movedOldAside && fs.existsSync(prevBackupSwapDir)) {
+          try {
+            fs.rmSync(prevBackupSwapDir, { recursive: true, force: true });
+          } catch {}
+        }
+      }
+
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            complete: manifest.complete,
+            mode: "backup",
+            format: manifest.format,
+            scope: manifest.scope,
+            out_dir: outDir,
+            integrity: snapStats.integrity,
+            runs_count: snapStats.runs_count,
+            events_count: snapStats.events_count,
+            artifacts_count: snapStats.artifacts_count,
+            required_artifacts_count: artifactAudit.required_count,
+            verified_artifacts_count: artifactAudit.verified_count,
+            required_task_ledgers_count: taskLedgerAudit.required_count,
+            verified_task_ledgers_count: taskLedgerAudit.verified_count,
+            check_receipts_count: snapStats.check_receipts_count,
+            verified_machine_receipts: backupAttest.verified,
+            files: Object.keys(files),
+            business_files: Object.keys(businessFiles),
+          },
+          null,
+          2
+        )
+      );
+      return;
+    } finally {
+      if (!published) {
+        cleanupStaging();
       }
     }
-
-    const manifest = {
-      format: scope === "runtime-only" ? "nextai-runtime-sqlite-bundle-v2" : "nextai-runtime-dr-bundle-v3",
-      scope: scope === "runtime-only" ? "runtime-only" : "full",
-      complete: scope === "runtime-only" ? true : artifactAudit.complete,
-      created_at: new Date().toISOString(),
-      source_group_root: groupRoot,
-      integrity: snapStats.integrity,
-      runs_count: snapStats.runs_count,
-      events_count: snapStats.events_count,
-      artifacts_count: snapStats.artifacts_count,
-      required_artifacts_count: artifactAudit.required_count,
-      verified_artifacts_count: artifactAudit.verified_count,
-      required_artifact_paths: artifactAudit.required_paths,
-      check_receipts_count: snapStats.check_receipts_count,
-      attestation_key_present: Boolean(files["RUNTIME_ATTESTATION.key"]),
-      attestation_key_sha256_prefix: files["RUNTIME_ATTESTATION.key"]
-        ? files["RUNTIME_ATTESTATION.key"].sha256.slice(0, 8)
-        : null,
-      files,
-      business_files: businessFiles,
-    };
-    fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
-    console.log(
-      JSON.stringify(
-        {
-          ok: true,
-          complete: manifest.complete,
-          mode: "backup",
-          format: manifest.format,
-          scope: manifest.scope,
-          out_dir: outDir,
-          integrity: snapStats.integrity,
-          runs_count: snapStats.runs_count,
-          events_count: snapStats.events_count,
-          artifacts_count: snapStats.artifacts_count,
-          required_artifacts_count: artifactAudit.required_count,
-          verified_artifacts_count: artifactAudit.verified_count,
-          check_receipts_count: snapStats.check_receipts_count,
-          files: Object.keys(files),
-          business_files: Object.keys(businessFiles),
-        },
-        null,
-        2
-      )
-    );
-    return;
   }
 
   if (mode === "restore") {
@@ -752,6 +1161,14 @@ function main() {
     }
 
     const businessInRoot = path.join(canonicalInDir, "business");
+    // V26-HIGH-05: Guard `<inDir>/business` itself against symlink/junction escape BEFORE reading ANY business file!
+    if (fs.existsSync(businessInRoot)) {
+      assertNoSymlinkEscape(canonicalInDir, businessInRoot);
+      const bizLst = fs.lstatSync(businessInRoot);
+      if (bizLst.isSymbolicLink() || !bizLst.isDirectory()) {
+        throw new Error(`Backup 'business' entry is a symlink or non-directory (blocked).`);
+      }
+    }
     for (const [relPath, meta] of Object.entries(manifestBusinessFiles)) {
       const srcAbs = resolveInsideRoot(businessInRoot, relPath);
       // Verify target path is safe & free of symlink/junction escapes too!
@@ -763,6 +1180,16 @@ function main() {
       if (actual !== meta.sha256) {
         throw new Error(`Checksum mismatch on business file '${relPath}': expected ${meta.sha256}, got ${actual}`);
       }
+    }
+
+    // V26-MED-02: Honor explicit `--scope full` on restore — NEVER silently accept a `runtime-only` bundle!
+    const isFullRestoreBundle =
+      String(manifest.scope || "").toLowerCase() === "full" ||
+      manifest.format === "nextai-runtime-dr-bundle-v3";
+    if (requestedScope === "full" && !isFullRestoreBundle) {
+      throw new Error(
+        `Refusing restore with '--scope full': backup bundle '${inDir}' has scope '${manifest.scope || "unknown"}' (format '${manifest.format || "unknown"}'), not a complete full DR bundle.`
+      );
     }
 
     // 2. Guard live target BEFORE staging/swapping (coordinator PID lock + SQLite EXCLUSIVE probe)!
@@ -824,11 +1251,9 @@ function main() {
         Number(manifest.check_receipts_count || 0)
       );
 
-      // v2.5 Fix (P1 Full DR Completeness): For full bundles, verify EVERY required active artifact in SQLite
+      // v2.5 Fix (P1 Full DR Completeness) + v2.6 Fix (P1 #5 Required Task Ledgers):
+      // For full bundles, verify EVERY required active artifact AND EVERY required task ledger in SQLite
       // exists inside bundle's `business/` AND matches SHA-256 + manifest.business_files BEFORE touching target!
-      const isFullRestoreBundle =
-        String(manifest.scope || "").toLowerCase() === "full" ||
-        manifest.format === "nextai-runtime-dr-bundle-v3";
       if (isFullRestoreBundle) {
         const stagedArtAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, stagedDbPath, businessInRoot);
         const omittedFromManifest = stagedArtAudit.required_paths.filter((rel) => !manifestBusinessFiles[rel]);
@@ -847,6 +1272,25 @@ function main() {
           };
           throw new Error(
             `Full restore aborted BEFORE swap — backup bundle missing/corrupted required artifacts (${stagedArtAudit.verified_count}/${stagedArtAudit.required_count} verified): ${JSON.stringify(detailObj)}`
+          );
+        }
+
+        const stagedLedgerAudit = auditRequiredTaskLedgers(sqliteMod, stagedDbPath, businessInRoot);
+        const omittedLedgersFromManifest = stagedLedgerAudit.required_paths.filter((rel) => !manifestBusinessFiles[rel]);
+        if (!stagedLedgerAudit.complete || omittedLedgersFromManifest.length > 0) {
+          const detailObj = {
+            ok: false,
+            complete: false,
+            mode: "restore",
+            stage: "pre_swap_validation",
+            error: "INCOMPLETE_REQUIRED_TASK_LEDGERS",
+            required_task_ledgers_count: stagedLedgerAudit.required_count,
+            verified_task_ledgers_count: stagedLedgerAudit.verified_count,
+            missing_task_ledgers: stagedLedgerAudit.missing_ledgers,
+            omitted_from_manifest: omittedLedgersFromManifest,
+          };
+          throw new Error(
+            `Full restore aborted BEFORE swap — backup bundle missing/corrupted required task ledger(s) (${stagedLedgerAudit.verified_count}/${stagedLedgerAudit.required_count} verified): ${JSON.stringify(detailObj)}`
           );
         }
       }
@@ -987,6 +1431,7 @@ function main() {
           Number(manifest.check_receipts_count || 0)
         );
         let postSwapArtAudit = { complete: true, required_count: 0, verified_count: 0, missing_artifacts: [], corrupted_artifacts: [] };
+        let postSwapLedgerAudit = { complete: true, required_count: 0, verified_count: 0, missing_ledgers: [] };
         if (isFullRestoreBundle) {
           postSwapArtAudit = auditRequiredArtifactsAgainstDisk(sqliteMod, dbPath, groupRoot);
           if (!postSwapArtAudit.complete) {
@@ -994,6 +1439,14 @@ function main() {
               `Post-swap required artifact verification FAILED (${postSwapArtAudit.verified_count}/${postSwapArtAudit.required_count} verified): ${JSON.stringify({
                 missing_artifacts: postSwapArtAudit.missing_artifacts,
                 corrupted_artifacts: postSwapArtAudit.corrupted_artifacts,
+              })}`
+            );
+          }
+          postSwapLedgerAudit = auditRequiredTaskLedgers(sqliteMod, dbPath, groupRoot);
+          if (!postSwapLedgerAudit.complete) {
+            throw new Error(
+              `Post-swap required task ledger verification FAILED (${postSwapLedgerAudit.verified_count}/${postSwapLedgerAudit.required_count} verified): ${JSON.stringify({
+                missing_task_ledgers: postSwapLedgerAudit.missing_ledgers,
               })}`
             );
           }
@@ -1017,6 +1470,8 @@ function main() {
               restored_artifacts: finalStats.artifacts_count,
               verified_required_artifacts: postSwapArtAudit.verified_count,
               required_artifacts_count: postSwapArtAudit.required_count,
+              verified_required_task_ledgers: postSwapLedgerAudit.verified_count,
+              required_task_ledgers_count: postSwapLedgerAudit.required_count,
               restored_check_receipts: finalStats.check_receipts_count,
               verified_machine_receipts: postSwapAttest.verified,
               staged_verified_machine_receipts: stagedAttest.verified,
