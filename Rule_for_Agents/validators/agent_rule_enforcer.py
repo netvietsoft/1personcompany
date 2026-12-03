@@ -17,14 +17,19 @@ Cong cu bat buoc cho 100% AI Agents (moi model) trong Tap doan NextAI:
 """
 
 import argparse
+import errno
 import json
 import os
 import re
+import secrets
 import sys
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+
+T = TypeVar("T")
 
 GROUP_ROOT = Path(__file__).resolve().parents[2]
 RULE_ROOT = GROUP_ROOT / "Rule_for_Agents"
@@ -81,18 +86,76 @@ def _read_json(path: Path, default: Any) -> Any:
         return json.load(f)
 
 
+def _with_file_lock(target_path: Path, fn: Callable[[], T], timeout_sec: float = 5.0, stale_sec: float = 15.0) -> T:
+    """Cross-process exclusive `.lock` matching rules-service.ts / event-projector.ts / runtime-coordinator.mjs."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = Path(f"{target_path}.lock")
+    deadline = time.monotonic() + timeout_sec
+    acquired = False
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, f"{os.getpid()}:{int(time.time() * 1000)}\n".encode("utf-8"))
+            finally:
+                os.close(fd)
+            acquired = True
+            break
+        except OSError as exc:
+            if exc.errno != errno.EEXIST:
+                raise
+            try:
+                st = lock_path.stat()
+                if time.time() - st.st_mtime > stale_sec:
+                    try:
+                        lock_path.unlink()
+                    except OSError:
+                        pass
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for file lock: {lock_path}")
+            time.sleep(0.02)
+    try:
+        return fn()
+    finally:
+        if acquired:
+            try:
+                lock_path.unlink()
+            except OSError:
+                pass
+
+
 def _write_json_atomic(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def _append_jsonl(path: Path, obj: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    def _do_append() -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+    _with_file_lock(path, _do_append)
 
 
 def record_task_completion(
@@ -177,7 +240,7 @@ def record_task_completion(
 
     # 1. LOG
     log_entry = {
-        "record_id": f"POST-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        "record_id": f"POST-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(4).upper()}",
         "timestamp": now_iso,
         "date_dmy": today_dmy,
         "department_id": dept_entry["id"],

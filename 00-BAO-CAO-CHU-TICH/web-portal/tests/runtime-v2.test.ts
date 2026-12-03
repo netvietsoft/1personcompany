@@ -8137,4 +8137,1105 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       }
     }
   });
+
+  test("V27-01 (BGS v2.6 P1 #1 & P1 #2 — Watchdog POS 503 Hold, Severity Reopen, Cross-Day Reset & APPROVED_PAUSE Scale Block): POS 503 holds SCALE_UP and degrades coverage; RESOLVED reopens on severity jump or new day; APPROVED_PAUSE never scales +20%", async () => {
+    const env = makeFixtureEnv("v27-01-watchdog");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const {
+      runHourlyAdsWatchdogCycle,
+      acknowledgeHourlyAdsAlert,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js"));
+    const { closeAllPools } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+
+    type Scenario =
+      | "pos_cancel"
+      | "pos_503"
+      | "pos_recover"
+      | "google_missing"
+      | "google_zero"
+      | "day1_burn"
+      | "day2_burn"
+      | "pause_burn"
+      | "pause_backfill";
+    let mode: Scenario = "pos_cancel";
+
+    const srv = http.createServer((req, res) => {
+      const url = req.url || "/";
+      res.setHeader("Content-Type", "application/json");
+      if (url.startsWith("/meta/")) {
+        if (mode === "pos_cancel" || mode === "pos_503" || mode === "pos_recover") {
+          if (url.includes("level=account")) {
+            res.end(JSON.stringify({ data: [{ spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_pos", campaign_name: "Single campaign", spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=adset")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_pos", campaign_name: "Single campaign", adset_id: "as_pos", adset_name: "Only adset", spend: "800000", impressions: "10000", clicks: "200", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "3000000" }] }] }));
+            return;
+          }
+          if (url.includes("level=ad")) {
+            res.end(JSON.stringify({ data: [{ ad_id: "ad_pos_1", campaign_id: "c_pos", campaign_name: "Single campaign", adset_id: "as_pos" }] }));
+            return;
+          }
+        }
+        if (mode === "day1_burn" || mode === "day2_burn") {
+          const sp = mode === "day1_burn" ? "900000" : "600000";
+          if (url.includes("level=account")) {
+            res.end(JSON.stringify({ data: [{ spend: sp, impressions: "6000", clicks: "60", actions: [], action_values: [] }] }));
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_day", campaign_name: "Daily Burn", spend: sp, impressions: "6000", clicks: "60", actions: [], action_values: [] }] }));
+            return;
+          }
+          res.end(JSON.stringify({ data: [] }));
+          return;
+        }
+        if (mode === "pause_burn" || mode === "pause_backfill") {
+          const actions = mode === "pause_backfill" ? [{ action_type: "omni_purchase", value: "2" }] : [];
+          const actionValues = mode === "pause_backfill" ? [{ action_type: "omni_purchase", value: "3000000" }] : [];
+          if (url.includes("level=account")) {
+            res.end(JSON.stringify({ data: [{ spend: "800000", impressions: "9000", clicks: "150", actions, action_values: actionValues }] }));
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_pause", campaign_name: "Paused Camp", spend: "800000", impressions: "9000", clicks: "150", actions, action_values: actionValues }] }));
+            return;
+          }
+          if (url.includes("level=adset")) {
+            res.end(JSON.stringify({ data: [{ campaign_id: "c_pause", campaign_name: "Paused Camp", adset_id: "as_pause", adset_name: "Paused Adset", spend: "800000", impressions: "9000", clicks: "150", actions, action_values: actionValues }] }));
+            return;
+          }
+          if (url.includes("level=ad")) {
+            res.end(JSON.stringify({ data: [{ ad_id: "ad_pause_1", campaign_id: "c_pause", campaign_name: "Paused Camp", adset_id: "as_pause" }] }));
+            return;
+          }
+        }
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+      if (url.startsWith("/pancake/")) {
+        if (mode === "pos_503") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "Pancake POS HTTP 503" }));
+          return;
+        }
+        if (mode === "pos_cancel") {
+          res.end(JSON.stringify({
+            total_pages: 1,
+            data: [
+              { id: "P-C1", status: 6, ad_id: "ad_pos_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              { id: "P-C2", status: 6, ad_id: "ad_pos_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+            ],
+          }));
+          return;
+        }
+        if (mode === "pos_recover") {
+          res.end(JSON.stringify({
+            total_pages: 1,
+            data: [
+              { id: "P-OK1", status: 3, ad_id: "ad_pos_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              { id: "P-OK2", status: 3, ad_id: "ad_pos_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+            ],
+          }));
+          return;
+        }
+        if (mode === "pause_backfill") {
+          res.end(JSON.stringify({
+            total_pages: 1,
+            data: [
+              { id: "P-PB1", status: 3, ad_id: "ad_pause_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              { id: "P-PB2", status: 3, ad_id: "ad_pause_1", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+            ],
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ total_pages: 1, data: [] }));
+        return;
+      }
+      if (url.startsWith("/google/")) {
+        if (mode === "google_missing") {
+          res.end(JSON.stringify([{ results: [{ campaign: { id: "g_c1", name: "G Camp" }, adGroup: { id: "g_ag1", name: "One group" }, metrics: { costMicros: "800000000000", impressions: "5000", clicks: "80", conversions: 2 } }] }]));
+          return;
+        }
+        if (mode === "google_zero") {
+          res.end(JSON.stringify([{ results: [{ campaign: { id: "g_c1", name: "G Camp" }, adGroup: { id: "g_ag1", name: "One group" }, metrics: { costMicros: "800000000000", impressions: "5000", clicks: "80", conversions: 2, conversionsValue: 0 } }] }]));
+          return;
+        }
+        res.end(JSON.stringify([]));
+        return;
+      }
+      if (url.startsWith("/tiktok/")) {
+        res.end(JSON.stringify({ code: 0, data: { list: [] } }));
+        return;
+      }
+      if (url.startsWith("/zalo/")) {
+        res.end(JSON.stringify({ error: 0, data: [] }));
+        return;
+      }
+      res.end(JSON.stringify({ data: [] }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as any).port;
+    const savedEnv: Record<string, string | undefined> = {};
+    const envVars: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `http://127.0.0.1:${port}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-m",
+      META_AD_ACCOUNT_ID: "act_v27",
+      PANCAKE_API_URL: `http://127.0.0.1:${port}/pancake`,
+      PANCAKE_SHOP_ID: "shop_v27",
+      PANCAKE_API_TOKEN: "tok-p",
+      GOOGLE_ADS_API_URL: `http://127.0.0.1:${port}/google`,
+      GOOGLE_ADS_DEVELOPER_TOKEN: "dev-g",
+      GOOGLE_ADS_ACCESS_TOKEN: "tok-g",
+      GOOGLE_ADS_CUSTOMER_ID: "cust-v27",
+      TIKTOK_ADS_API_URL: `http://127.0.0.1:${port}/tiktok`,
+      TIKTOK_ADS_ACCESS_TOKEN: "tok-t",
+      TIKTOK_ADVERTISER_ID: "adv-v27",
+      ZALO_ADS_API_URL: `http://127.0.0.1:${port}/zalo`,
+      ZALO_ADS_ACCESS_TOKEN: "tok-z",
+      ZALO_ADS_ACCOUNT_ID: "z-v27",
+      MYSQL_PORT: "1",
+    };
+    await closeAllPools();
+    for (const k of Object.keys(envVars)) {
+      savedEnv[k] = process.env[k];
+      process.env[k] = envVars[k];
+    }
+
+    try {
+      // 1. P1 #1: 3 consecutive polls: POS cancelled -> POS 503 -> POS recovered!
+      mode = "pos_cancel";
+      const r1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_POS_1", forceWriteReport: false });
+      assert.equal(r1.alerts_summary.scale_up, 0);
+      assert.equal(r1.data_coverage?.status, "COMPLETE");
+      assert.equal(r1.data_coverage?.safe_to_evaluate_all, true);
+
+      mode = "pos_503";
+      const r2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_POS_2_503", forceWriteReport: false });
+      assert.equal(r2.alerts_summary.scale_up, 0, "BGS v2.6 P1 #1: POS 503 MUST NOT flip decision to SCALE_UP +20%!");
+      assert.equal(r2.data_coverage?.status, "PARTIAL_DEGRADED", "BGS v2.6 P1 #1: POS 503 MUST degrade coverage!");
+      assert.equal(r2.data_coverage?.safe_to_evaluate_all, false, "BGS v2.6 P1 #1: POS 503 MUST set safe_to_evaluate_all=false!");
+      assert.equal(r2.data_coverage?.pos_ok, false);
+      assert.equal(r2.adjustment_plan.some((p: string) => /SCALE \+20%/i.test(p)), false);
+      const pos503Camp = r2.alerts.find((a: any) => a.campaign_id === "c_pos" && a.level === "CAMPAIGN");
+      assert.equal(pos503Camp?.pos_meta_conflict, true);
+      assert.equal(pos503Camp?.pos_confirmed_orders, 0);
+      assert.equal(pos503Camp?.pos_cancelled_orders, 2, "Must retain last known POS cancelled orders during POS 503!");
+
+      mode = "pos_recover";
+      const r3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_POS_3_RECOVER", forceWriteReport: false });
+      assert.equal(r3.data_coverage?.status, "COMPLETE");
+      assert.equal(r3.data_coverage?.safe_to_evaluate_all, true);
+      assert.equal(r3.alerts_summary.scale_up, 2, "After POS confirms 2 orders (3M), SCALE_UP should resume!");
+
+      // 2. P1 #2a: RESOLVED missing-revenue WARN_ADJUST -> explicit revenue=0 at SAME 800k spend MUST reopen to CRITICAL_PAUSE!
+      mode = "google_missing";
+      const g1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_G_MISS", forceWriteReport: false });
+      const gAlert1 = g1.alerts.find((a: any) => a.network === "google" && a.adset_id === "g_ag1");
+      assert.equal(gAlert1?.severity, "WARN_ADJUST");
+      assert.equal(gAlert1?.revenue_missing, true);
+      acknowledgeHourlyAdsAlert({ alert_id: gAlert1.alert_id, status: "RESOLVED", actor: "GĐ MKT", note: "Đóng tạm" });
+
+      mode = "google_zero";
+      const g2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_G_ZERO", forceWriteReport: false });
+      const gAlert2 = g2.alerts.find((a: any) => a.network === "google" && a.adset_id === "g_ag1");
+      assert.equal(gAlert2?.severity, "CRITICAL_PAUSE");
+      assert.equal(gAlert2?.status, "OPEN", "BGS v2.6 P1 #2: Severity jump WARN_ADJUST -> CRITICAL_PAUSE at same spend MUST reopen RESOLVED!");
+      assert.equal(g2.alerts_summary.critical_pause, 1);
+      assert.equal(g2.alerts_summary.total_loss_spend_vnd, 800_000);
+      assert.equal(g2.adjustment_plan.some((p: string) => /trong ngưỡng kiểm soát/i.test(p)), false);
+
+      // 3. P1 #2b: Cross-day reset (Day 1 RESOLVED 900k -> Day 2 600k / 0 orders) MUST reopen!
+      mode = "day1_burn";
+      const d1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_DAY1", forceWriteReport: false });
+      const dAlert1 = d1.alerts.find((a: any) => a.campaign_id === "c_day");
+      acknowledgeHourlyAdsAlert({ alert_id: dAlert1.alert_id, status: "RESOLVED", actor: "GĐ MKT", note: "Đóng hôm qua" });
+      // Backdate acknowledged_date/at to yesterday in watchdog JSON store to simulate next calendar day
+      const wdPath = path.join(env.root, "00-BAO-CAO-CHU-TICH", "DAILY_ADS_WATCHDOG.json");
+      const wdJson = JSON.parse(fs.readFileSync(wdPath, "utf-8"));
+      for (const a of wdJson.active_alerts || []) {
+        if (a.campaign_id === "c_day") {
+          a.acknowledged_date = "2026-12-01";
+          a.acknowledged_at = "2026-12-01 18:00:00";
+        }
+      }
+      fs.writeFileSync(wdPath, JSON.stringify(wdJson, null, 2), "utf-8");
+
+      mode = "day2_burn";
+      const d2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_DAY2", forceWriteReport: false });
+      const dAlert2 = d2.alerts.find((a: any) => a.campaign_id === "c_day");
+      assert.equal(dAlert2?.status, "OPEN", "BGS v2.6 P1 #2: New calendar day / spend reset MUST reopen prior-day RESOLVED!");
+      assert.equal(d2.alerts_summary.critical_pause, 1);
+      assert.equal(d2.alerts_summary.total_loss_spend_vnd, 600_000);
+
+      // 4. P1 #2c: APPROVED_PAUSE + revenue backfill MUST NOT emit SCALE_UP +20%!
+      mode = "pause_burn";
+      const p1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_PAUSE1", forceWriteReport: false });
+      for (const a of p1.alerts.filter((x: any) => x.campaign_id === "c_pause")) {
+        acknowledgeHourlyAdsAlert({ alert_id: a.alert_id, status: "APPROVED_PAUSE", actor: "GĐ MKT", note: "Đã duyệt dừng" });
+      }
+
+      mode = "pause_backfill";
+      const p2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V27_PAUSE2", forceWriteReport: false });
+      assert.equal(p2.alerts_summary.scale_up, 0, "BGS v2.6 P1 #2: APPROVED_PAUSE entity MUST NEVER recommend SCALE_UP +20%!");
+      assert.equal(p2.adjustment_plan.some((line: string) => /SCALE \+20%/i.test(line)), false);
+      const p2Camp = p2.alerts.find((a: any) => a.campaign_id === "c_pause" && a.level === "CAMPAIGN");
+      assert.equal(p2Camp?.status, "APPROVED_PAUSE");
+      assert.notEqual(p2Camp?.severity, "SCALE_UP");
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      await closeAllPools();
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test("V27-02 (BGS v2.6 P2 #3 — Verifier Mixed TS+MJS Local Module Acceptance): Approves valid TS test importing ../calculator.mjs (201/PASSED) and catches real arithmetic failure in invalid version (422) without MODULE_NOT_FOUND", async () => {
+    const env = makeFixtureEnv("v27-02-ts-mjs");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+
+    const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    for (const tid of ["TASK-V27-MIX-OK", "TASK-V27-MIX-BAD"]) {
+      deptStore.tasks.unshift({
+        task_id: tid,
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: `Mixed TS+MJS ${tid}`,
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+    }
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+    const makeMixedWs = (taskId: string, expectedSum: number) => {
+      const ws = createIsolatedWorkspace(env.store, { task_id: taskId, department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+      fs.mkdirSync(path.join(ws.canonical_path, "tests"), { recursive: true });
+      fs.writeFileSync(
+        path.join(ws.canonical_path, "package.json"),
+        JSON.stringify({ name: "ts-mixed-app", scripts: { test: "node --test tests/runtime-unit.test.mjs tests/invoice.test.ts" } }, null, 2),
+        "utf-8"
+      );
+      fs.writeFileSync(
+        path.join(ws.canonical_path, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { strict: true, allowJs: true, module: "ESNext", target: "ES2022" } }, null, 2),
+        "utf-8"
+      );
+      fs.writeFileSync(
+        path.join(ws.canonical_path, "calculator.mjs"),
+        `export function calcTotal(items) { return items.reduce((a, b) => a + b, 0); }\n`,
+        "utf-8"
+      );
+      fs.writeFileSync(
+        path.join(ws.canonical_path, "tests", "runtime-unit.test.mjs"),
+        `import test from "node:test"; import assert from "node:assert/strict"; test("js unit ok", () => assert.equal(1 + 1, 2));\n`,
+        "utf-8"
+      );
+      fs.writeFileSync(
+        path.join(ws.canonical_path, "tests", "invoice.test.ts"),
+        `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { calcTotal } from "../calculator.mjs";\ntest("invoice mixed ts+mjs", () => { assert.equal(calcTotal([10, 5]), ${expectedSum}); });\n`,
+        "utf-8"
+      );
+      return ws;
+    };
+
+    // 1. Valid mixed TS+MJS workspace -> MUST PASS & unlock PASSED acceptance!
+    const okWs = makeMixedWs("TASK-V27-MIX-OK", 15);
+    const subOk = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-V27-MIX-OK",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: okWs.id,
+      required_checks: ["typecheck_pass", "unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+      prompt: "Verify valid mixed TS+MJS project",
+      idempotency_key: "v27-02-ok",
+    });
+    const rOk = await env.coordinator.dispatchRun(subOk.run.id, subOk.command.id, subOk.fencing_token);
+    env.store.transitionRun(rOk.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+    exportAndValidateArtifact(env.store, rOk.id, {
+      output_relative_path: "BaoCaoMixOk_BichTram_PHONG-SPCN_03_12_2026.md",
+      artifact_role: "primary_report",
+      content: "# Bao cao Mix OK\n",
+    });
+    const vOk = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--run-id", rOk.id, "--root", env.root], { cwd: portalRoot, encoding: "utf-8" })
+    );
+    assert.equal(vOk.all_machine_checks_passed, true, `BGS v2.6 P2 #3: Valid TS importing ../calculator.mjs MUST PASS! ${JSON.stringify(vOk.receipts)}`);
+    const accOk = submitAcceptanceDecision(env.store, env.principal, rOk.id, { decision: "PASSED", criteria_version: 1 });
+    assert.equal(accOk.run.acceptance_state, "PASSED");
+
+    // 2. Invalid mixed TS+MJS workspace -> MUST fail with arithmetic AssertionError (NOT MODULE_NOT_FOUND!) & reject 422!
+    const badWs = makeMixedWs("TASK-V27-MIX-BAD", 99);
+    const subBad = env.coordinator.submitRun(env.principal, {
+      task_id: "TASK-V27-MIX-BAD",
+      task_revision: 1,
+      runtime: "mock",
+      department_id: DEPT_A_ID,
+      employee_id: EMP_A_ID,
+      workspace_id: badWs.id,
+      required_checks: ["typecheck_pass", "unit_tests_pass"],
+      required_artifact_roles: ["primary_report", "verification_log"],
+      prompt: "Verify failing mixed TS+MJS project",
+      idempotency_key: "v27-02-bad",
+    });
+    const rBad = await env.coordinator.dispatchRun(subBad.run.id, subBad.command.id, subBad.fencing_token);
+    env.store.transitionRun(rBad.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+    exportAndValidateArtifact(env.store, rBad.id, {
+      output_relative_path: "BaoCaoMixBad_BichTram_PHONG-SPCN_03_12_2026.md",
+      artifact_role: "primary_report",
+      content: "# Bao cao Mix Bad\n",
+    });
+    const vBad = JSON.parse(
+      execFileSync(process.execPath, [verifierScript, "--run-id", rBad.id, "--root", env.root], { cwd: portalRoot, encoding: "utf-8" })
+    );
+    assert.equal(vBad.all_machine_checks_passed, false);
+    const badVlog = (vBad.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+    const badVlogTxt = fs.readFileSync(path.join(env.root, badVlog.output_relative_path), "utf-8");
+    assert.equal(badVlogTxt.includes("MODULE_NOT_FOUND"), false, "Failure MUST be arithmetic assertion, NOT MODULE_NOT_FOUND!");
+    assert.ok(badVlogTxt.includes("15") && badVlogTxt.includes("99"), "Verification log must show actual arithmetic mismatch 15 vs 99!");
+    assert.throws(
+      () => submitAcceptanceDecision(env.store, env.principal, rBad.id, { decision: "PASSED", criteria_version: 1 }),
+      (err: any) => err instanceof RuntimeApiError && err.httpStatus === 422
+    );
+  });
+
+  test("V27-03 (BGS v2.6 P2 #4 & P2 #5 — Post-Task Unique IDs, Cross-Process Prune Lock & HTML Report Content Fidelity): Unique same-second IDs, multi-field legacy delete, locked prune+append & HTML math/glob/multi-image preservation", async () => {
+    const env = makeFixtureEnv("v27-03-logs-html");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const {
+      recordPostTaskCompliance,
+      deleteDepartmentPostTaskLog,
+      pruneExpiredDepartmentPostTaskLogs,
+    } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "rules-service.js"));
+    const { buildStandaloneOfficeDocsHtml } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "office-export.js"));
+
+    const origRoot = process.env.NEXTAI_GROUP_ROOT;
+    process.env.NEXTAI_GROUP_ROOT = env.root;
+    try {
+      // 1. P2 #4a: Same-second calls produce DISTINCT record_ids!
+      const rA = recordPostTaskCompliance({
+        department_id: DEPT_A_ID,
+        agent: "BichTram",
+        task_id: "TASK-SAME-SEC-A",
+        status: "COMPLETED",
+        summary: "Log A",
+        memory: "Mem A",
+        lesson_learned: "Lesson A",
+      });
+      const rB = recordPostTaskCompliance({
+        department_id: DEPT_A_ID,
+        agent: "BichTram",
+        task_id: "TASK-SAME-SEC-B",
+        status: "COMPLETED",
+        summary: "Log B",
+        memory: "Mem B",
+        lesson_learned: "Lesson B",
+      });
+      assert.notEqual(rA.record.record_id, rB.record.record_id, "BGS v2.6 P2 #4: Same-second records MUST get unique record_ids!");
+
+      // 2. P2 #4a (legacy): Duplicate record_id deletion cross-checks task_id + timestamp so deleting B NEVER deletes A!
+      const deptLogPath = path.join(env.root, DEPT_A_REL, "BAO-CAO", "POST_TASK_LOGS.jsonl");
+      const nowIso = rA.record.timestamp;
+      fs.writeFileSync(
+        deptLogPath,
+        [
+          JSON.stringify({ record_id: "POST-20261203153742", task_id: "LEGACY-TASK-A", timestamp: nowIso, summary: "A" }),
+          JSON.stringify({ record_id: "POST-20261203153742", task_id: "LEGACY-TASK-B", timestamp: nowIso, summary: "B" }),
+        ].join("\n") + "\n",
+        "utf-8"
+      );
+      const delRes = deleteDepartmentPostTaskLog({
+        department_id: DEPT_A_ID,
+        record_id: "POST-20261203153742",
+        task_id: "LEGACY-TASK-B",
+        timestamp: nowIso,
+      });
+      assert.equal(delRes.removed_count, 1);
+      const afterDel = fs.readFileSync(deptLogPath, "utf-8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      assert.equal(afterDel.length, 1);
+      assert.equal(afterDel[0].task_id, "LEGACY-TASK-A", "BGS v2.6 P2 #4: Deleting LEGACY-TASK-B MUST retain LEGACY-TASK-A!");
+
+      // 3. P2 #4b: Cross-process lock prevents prune from clobbering concurrent append!
+      const expiredTs = "2025-01-01 00:00:00";
+      fs.writeFileSync(
+        deptLogPath,
+        [
+          JSON.stringify({ record_id: "OLD-49H", task_id: "TASK-OLD", timestamp: expiredTs }),
+          JSON.stringify({ record_id: "FRESH-1H", task_id: "TASK-FRESH", timestamp: nowIso }),
+        ].join("\n") + "\n",
+        "utf-8"
+      );
+      // Spawn a child process that holds `${deptLogPath}.lock` for 250ms, appends TASK-CONCURRENT, then releases lock
+      // while parent immediately calls pruneExpiredDepartmentPostTaskLogs!
+      const childScript = `
+        const fs = require("node:fs");
+        const p = ${JSON.stringify(deptLogPath)};
+        const lock = p + ".lock";
+        const fd = fs.openSync(lock, "wx");
+        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+        process.stdout.write("LOCKED\\n");
+        setTimeout(() => {
+          fs.appendFileSync(p, JSON.stringify({ record_id: "CONC-1", task_id: "TASK-CONCURRENT", timestamp: ${JSON.stringify(nowIso)} }) + "\\n");
+          fs.closeSync(fd);
+          fs.unlinkSync(lock);
+          process.exit(0);
+        }, 250);
+      `;
+      const child = spawn(process.execPath, ["-e", childScript], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Child lock setup timeout")), 5000);
+        child.stdout?.on("data", (chunk) => {
+          if (String(chunk).includes("LOCKED")) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+      });
+      const pruneRes = pruneExpiredDepartmentPostTaskLogs(DEPT_A_ID, 48);
+      await new Promise<void>((resolve) => child.on("exit", () => resolve()));
+      assert.equal(pruneRes.pruned_count, 1, "Expired >48h entry must be pruned");
+      const afterPrune = fs.readFileSync(deptLogPath, "utf-8").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      const keptTaskIds = afterPrune.map((r: any) => r.task_id);
+      assert.equal(keptTaskIds.includes("TASK-OLD"), false);
+      assert.equal(keptTaskIds.includes("TASK-FRESH"), true);
+      assert.equal(keptTaskIds.includes("TASK-CONCURRENT"), true, "BGS v2.6 P2 #4: Concurrent append MUST NOT be lost during 48h prune!");
+
+      // 4. P2 #5: HTML report preserves multiplication `*`, glob `*.test.ts`, and multiple inline images in exact order!
+      const sampleMd = "Chi phí = 12 * 3 = 36.\n\nTệp kiểm thử: `*.test.ts`.\n\nẢnh trước và sau ![Trước](OUT/before.png) ![Sau](OUT/after.png)\n";
+      const html = buildStandaloneOfficeDocsHtml({
+        filename: "BaoCaoTest_BichTram_PHONG-SPCN_03_12_2026.md",
+        relative_path: "BUSINESS DATA/OUT/BaoCaoTest_BichTram_PHONG-SPCN_03_12_2026.md",
+        department_name: "Khối Sản Phẩm & Công Nghệ",
+        department_code: "SPCN",
+        updated_at: "2026-12-03 17:00:00",
+        is_read: false,
+        ext: ".md",
+        content: sampleMd,
+      });
+      assert.ok(html.includes("12 * 3 = 36"), "BGS v2.6 P2 #5: HTML MUST preserve multiplication `12 * 3 = 36`!");
+      assert.ok(html.includes("*.test.ts"), "BGS v2.6 P2 #5: HTML MUST preserve glob `*.test.ts`!");
+      const idxBefore = html.indexOf("OUT%2Fbefore.png");
+      const idxAfter = html.indexOf("OUT%2Fafter.png");
+      assert.ok(idxBefore > 0 && idxAfter > idxBefore, "BGS v2.6 P2 #5: HTML MUST render BOTH inline images in exact order!");
+      assert.ok(html.includes('alt="Trước"') && html.includes('alt="Sau"'));
+    } finally {
+      if (origRoot === undefined) delete process.env.NEXTAI_GROUP_ROOT;
+      else process.env.NEXTAI_GROUP_ROOT = origRoot;
+    }
+  });
+
+  test("V27-04 (v2.7 Red-Team Watchdog Closure — V27-HIGH-01..03, V27-MED-01, V27-LOW-01, V27-LOW-03): POS 503 preserves burning adsets & indisputable losses, purges stale POS cache, keeps APPROVED_PAUSE across neutral polls, fixes SENT_TO_RND & Day-2 RESOLVED", async () => {
+    const env = makeFixtureEnv("v27-04-wd-rt");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const { runHourlyAdsWatchdogCycle, acknowledgeHourlyAdsAlert } = require(
+      path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js")
+    );
+    const { closeAllPools } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+
+    let mode = "multi_healthy";
+    const srv = http.createServer((req, res) => {
+      const url = req.url || "";
+      res.setHeader("Content-Type", "application/json");
+      if (url.startsWith("/meta/")) {
+        if (url.includes("/ads?")) {
+          res.end(
+            JSON.stringify({
+              data: [
+                { id: "ad_win", campaign_id: "c_multi", adset_id: "as_win" },
+                { id: "ad_loss", campaign_id: "c_loss", adset_id: "as_loss" },
+                { id: "ad_stale", campaign_id: "c_stale", adset_id: "as_stale" },
+                { id: "ad_p3", campaign_id: "c_p3", adset_id: "as_p3" },
+                { id: "ad_rnd", campaign_id: "c_rnd", adset_id: "as_rnd" },
+                { id: "ad_res2", campaign_id: "c_res2", adset_id: "as_res2" },
+              ],
+            })
+          );
+          return;
+        }
+        if (mode === "multi_healthy" || mode === "multi_pos503") {
+          if (url.includes("level=account")) {
+            res.end(JSON.stringify({ data: [{ spend: "2400000", impressions: "30000", clicks: "450", actions: [{ action_type: "purchase", value: "3" }], action_values: [{ action_type: "purchase", value: "3100000" }] }] }));
+            return;
+          }
+          if (url.includes("level=campaign")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  { campaign_id: "c_multi", campaign_name: "Multi Camp", spend: "1600000", impressions: "20000", clicks: "300", actions: [{ action_type: "purchase", value: "2" }], action_values: [{ action_type: "purchase", value: "3000000" }] },
+                  { campaign_id: "c_loss", campaign_name: "Indisputable Loss Camp", spend: "800000", impressions: "10000", clicks: "150", actions: [{ action_type: "purchase", value: "1" }], action_values: [{ action_type: "purchase", value: "100000" }] },
+                ],
+              })
+            );
+            return;
+          }
+          if (url.includes("level=adset")) {
+            res.end(
+              JSON.stringify({
+                data: [
+                  { campaign_id: "c_multi", campaign_name: "Multi Camp", adset_id: "as_win", adset_name: "Adset Win", spend: "800000", impressions: "10000", clicks: "150", actions: [{ action_type: "purchase", value: "2" }], action_values: [{ action_type: "purchase", value: "3000000" }] },
+                  { campaign_id: "c_multi", campaign_name: "Multi Camp", adset_id: "as_burn", adset_name: "Adset Burn 0", spend: "800000", impressions: "10000", clicks: "150", actions: [], action_values: [] },
+                ],
+              })
+            );
+            return;
+          }
+        }
+        if (mode === "stale_p1" || mode === "stale_p2_zero" || mode === "stale_p3_503") {
+          const row = { campaign_id: "c_stale", campaign_name: "Stale Camp", spend: "800000", impressions: "8000", clicks: "100", actions: [{ action_type: "purchase", value: "2" }], action_values: [{ action_type: "purchase", value: "3000000" }] };
+          if (url.includes("level=account")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=campaign")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=adset")) { res.end(JSON.stringify({ data: [] })); return; }
+        }
+        if (mode === "p3_burn" || mode === "p3_neutral" || mode === "p3_scale") {
+          const val = mode === "p3_burn" ? "0" : mode === "p3_neutral" ? "2000000" : "3000000";
+          const qty = mode === "p3_burn" ? "0" : mode === "p3_neutral" ? "1" : "2";
+          const row = {
+            campaign_id: "c_p3",
+            campaign_name: "Paused Neutral Camp",
+            spend: "800000",
+            impressions: "9000",
+            clicks: "140",
+            actions: qty === "0" ? [] : [{ action_type: "purchase", value: qty }],
+            action_values: qty === "0" ? [] : [{ action_type: "purchase", value: val }],
+          };
+          if (url.includes("level=account")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=campaign")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=adset")) { res.end(JSON.stringify({ data: [] })); return; }
+        }
+        if (mode === "rnd_burn" || mode === "rnd_scale") {
+          const row = {
+            campaign_id: "c_rnd",
+            campaign_name: "RnD Backfill Camp",
+            spend: "800000",
+            impressions: "9000",
+            clicks: "140",
+            actions: mode === "rnd_burn" ? [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: "100" }] : [{ action_type: "purchase", value: "2" }],
+            action_values: mode === "rnd_burn" ? [] : [{ action_type: "purchase", value: "3000000" }],
+          };
+          if (url.includes("level=account")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=campaign")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=adset")) { res.end(JSON.stringify({ data: [] })); return; }
+        }
+        if (mode === "res_day1" || mode === "res_day2_scale") {
+          const row = {
+            campaign_id: "c_res2",
+            campaign_name: "Day2 Scale Camp",
+            spend: "800000",
+            impressions: "9000",
+            clicks: "140",
+            actions: mode === "res_day1" ? [] : [{ action_type: "purchase", value: "2" }],
+            action_values: mode === "res_day1" ? [] : [{ action_type: "purchase", value: "3200000" }],
+          };
+          if (url.includes("level=account")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=campaign")) { res.end(JSON.stringify({ data: [row] })); return; }
+          if (url.includes("level=adset")) { res.end(JSON.stringify({ data: [] })); return; }
+        }
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+      if (url.startsWith("/pancake/")) {
+        if (mode === "multi_pos503" || mode === "stale_p3_503") {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "POS_UNAVAILABLE_503" }));
+          return;
+        }
+        if (mode === "multi_healthy") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "PM-1", status: 3, ad_id: "ad_win", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "PM-2", status: 3, ad_id: "ad_win", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "PL-1", status: 3, ad_id: "ad_loss", total_price_after_sub_discount: 100000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        if (mode === "stale_p1") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "PS-1", status: 3, ad_id: "ad_stale", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "PS-2", status: 3, ad_id: "ad_stale", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        if (mode === "p3_neutral") {
+          res.end(JSON.stringify({ total_pages: 1, data: [{ id: "PN-1", status: 3, ad_id: "ad_p3", total_price_after_sub_discount: 2000000, items: [{ id: 1 }] }] }));
+          return;
+        }
+        if (mode === "p3_scale") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "PS3-1", status: 3, ad_id: "ad_p3", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "PS3-2", status: 3, ad_id: "ad_p3", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        if (mode === "rnd_scale") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "PR-1", status: 3, ad_id: "ad_rnd", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+                { id: "PR-2", status: 3, ad_id: "ad_rnd", total_price_after_sub_discount: 1500000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        if (mode === "res_day2_scale") {
+          res.end(
+            JSON.stringify({
+              total_pages: 1,
+              data: [
+                { id: "PD2-1", status: 3, ad_id: "ad_res2", total_price_after_sub_discount: 1600000, items: [{ id: 1 }] },
+                { id: "PD2-2", status: 3, ad_id: "ad_res2", total_price_after_sub_discount: 1600000, items: [{ id: 1 }] },
+              ],
+            })
+          );
+          return;
+        }
+        res.end(JSON.stringify({ total_pages: 1, data: [] }));
+        return;
+      }
+      if (url.startsWith("/google/")) { res.end(JSON.stringify([])); return; }
+      if (url.startsWith("/tiktok/")) { res.end(JSON.stringify({ code: 0, data: { list: [] } })); return; }
+      if (url.startsWith("/zalo/")) { res.end(JSON.stringify({ error: 0, data: [] })); return; }
+      res.end(JSON.stringify({ data: [] }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as any).port;
+    const savedEnv: Record<string, string | undefined> = {};
+    const envVars: Record<string, string> = {
+      NEXTAI_GROUP_ROOT: env.root,
+      META_GRAPH_API_URL: `http://127.0.0.1:${port}/meta`,
+      META_ADS_ACCESS_TOKEN: "tok-m",
+      META_AD_ACCOUNT_ID: "act_rt",
+      PANCAKE_API_URL: `http://127.0.0.1:${port}/pancake`,
+      PANCAKE_SHOP_ID: "shop_rt",
+      PANCAKE_API_TOKEN: "tok-p",
+      GOOGLE_ADS_API_URL: `http://127.0.0.1:${port}/google`,
+      GOOGLE_ADS_DEVELOPER_TOKEN: "dev-g",
+      GOOGLE_ADS_ACCESS_TOKEN: "tok-g",
+      GOOGLE_ADS_CUSTOMER_ID: "cust-rt",
+      TIKTOK_ADS_API_URL: `http://127.0.0.1:${port}/tiktok`,
+      TIKTOK_ADS_ACCESS_TOKEN: "tok-t",
+      TIKTOK_ADVERTISER_ID: "adv-rt",
+      ZALO_ADS_API_URL: `http://127.0.0.1:${port}/zalo`,
+      ZALO_ADS_ACCESS_TOKEN: "tok-z",
+      ZALO_ADS_ACCOUNT_ID: "z-rt",
+      MYSQL_PORT: "1",
+    };
+    await closeAllPools();
+    for (const k of Object.keys(envVars)) {
+      savedEnv[k] = process.env[k];
+      process.env[k] = envVars[k];
+    }
+
+    try {
+      // 1. V27-HIGH-01 + V27-HIGH-02 + V27-LOW-01: Multi-adset + indisputable loss during POS 503
+      mode = "multi_healthy";
+      const mh1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_MH1", forceWriteReport: false });
+      assert.equal(mh1.alerts_summary.critical_pause, 2);
+      assert.equal(mh1.alerts_summary.total_loss_spend_vnd, 1_600_000);
+
+      mode = "multi_pos503";
+      const mh2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_MH2_503", forceWriteReport: false });
+      const burnAdset = mh2.alerts.find((a: any) => a.adset_id === "as_burn");
+      const lossCamp = mh2.alerts.find((a: any) => a.campaign_id === "c_loss");
+      assert.equal(burnAdset?.severity, "CRITICAL_PAUSE", "V27-HIGH-01: 0-order burning adset MUST stay CRITICAL_PAUSE on POS 503!");
+      assert.equal(burnAdset?.orders, 0, "V27-HIGH-01: 0-order burning adset MUST NOT inherit parent confirmed orders!");
+      assert.equal(lossCamp?.severity, "CRITICAL_PAUSE", "V27-HIGH-02: Indisputable 0.13x loss MUST stay CRITICAL_PAUSE on POS 503!");
+      assert.equal(mh2.alerts_summary.critical_pause, 2);
+      assert.equal(mh2.alerts_summary.total_loss_spend_vnd, 1_600_000);
+      assert.ok(mh2.report_relative_path, "V27-LOW-01: Report MUST be written on POS 503!");
+      const repMd = fs.readFileSync(path.join(env.root, mh2.report_relative_path), "utf-8");
+      assert.ok(/Pancake POS LỖI/i.test(repMd), "V27-LOW-01: Report coverage line must mention Pancake POS outage!");
+
+      // 2. V27-MED-01: Stale POS snapshot purged on healthy 0-order poll -> NOT resurrected on later POS 503
+      mode = "stale_p1";
+      await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_STALE1", forceWriteReport: false });
+      mode = "stale_p2_zero";
+      await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_STALE2", forceWriteReport: false });
+      mode = "stale_p3_503";
+      const st3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_STALE3", forceWriteReport: false });
+      const stCamp = st3.alerts.find((a: any) => a.campaign_id === "c_stale");
+      assert.equal(stCamp?.orders, 0, "V27-MED-01: Stale Poll-1 POS orders MUST NOT resurrect after healthy 0-order Poll-2!");
+      assert.equal(stCamp?.revenue_vnd, 0);
+
+      // 3. V27-HIGH-03: APPROVED_PAUSE survives intermediate neutral-ROAS (2.50x) poll -> blocks SCALE_UP on Poll 3!
+      mode = "p3_burn";
+      const p3r1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_P3_1", forceWriteReport: false });
+      const p3a1 = p3r1.alerts.find((a: any) => a.campaign_id === "c_p3");
+      acknowledgeHourlyAdsAlert({ alert_id: p3a1.alert_id, status: "APPROVED_PAUSE", actor: "GĐ MKT", note: "Pause hold" });
+
+      mode = "p3_neutral";
+      const p3r2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_P3_2_NEUTRAL", forceWriteReport: false });
+      assert.equal(p3r2.alerts.filter((a: any) => a.campaign_id === "c_p3").length, 0);
+
+      mode = "p3_scale";
+      const p3r3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_P3_3_SCALE", forceWriteReport: false });
+      assert.equal(p3r3.alerts_summary.scale_up, 0, "V27-HIGH-03: APPROVED_PAUSE MUST survive neutral poll and block SCALE_UP +20%!");
+      assert.equal(p3r3.adjustment_plan.some((l: string) => /SCALE \+20%/i.test(l)), false);
+      const p3a3 = p3r3.alerts.find((a: any) => a.campaign_id === "c_p3");
+      assert.equal(p3a3?.status, "APPROVED_PAUSE");
+      assert.notEqual(p3a3?.severity, "SCALE_UP");
+
+      // 4. V27-LOW-03a: SENT_TO_RND + revenue backfill MUST NOT show conflicting SCALE_UP severity/label!
+      mode = "rnd_burn";
+      const rr1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RND_1", forceWriteReport: false });
+      const ra1 = rr1.alerts.find((a: any) => a.campaign_id === "c_rnd");
+      acknowledgeHourlyAdsAlert({ alert_id: ra1.alert_id, status: "SENT_TO_RND", actor: "GĐ MKT", note: "Chuyển RnD" });
+      mode = "rnd_scale";
+      const rr2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RND_2", forceWriteReport: false });
+      const ra2 = rr2.alerts.find((a: any) => a.campaign_id === "c_rnd");
+      assert.equal(ra2?.status, "SENT_TO_RND");
+      assert.notEqual(ra2?.severity, "SCALE_UP", "V27-LOW-03: SENT_TO_RND MUST NOT display SCALE_UP severity!");
+      assert.equal(rr2.alerts_summary.scale_up, 0);
+
+      // 5. V27-LOW-03b: Prior-day RESOLVED MUST NOT block Day 2+ SCALE_UP!
+      mode = "res_day1";
+      const rd1 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RES_D1", forceWriteReport: false });
+      const rda1 = rd1.alerts.find((a: any) => a.campaign_id === "c_res2");
+      acknowledgeHourlyAdsAlert({ alert_id: rda1.alert_id, status: "RESOLVED", actor: "GĐ MKT", note: "Đóng hôm qua" });
+      const wdPath = path.join(env.root, "00-BAO-CAO-CHU-TICH", "DAILY_ADS_WATCHDOG.json");
+      const wdJson = JSON.parse(fs.readFileSync(wdPath, "utf-8"));
+      for (const a of wdJson.active_alerts || []) {
+        if (a.campaign_id === "c_res2") {
+          a.acknowledged_date = "2026-12-01";
+          a.acknowledged_at = "2026-12-01 18:00:00";
+        }
+      }
+      if (wdJson.acknowledged_holds) {
+        for (const v of Object.values(wdJson.acknowledged_holds) as any[]) {
+          if (v?.campaign_id === "c_res2") {
+            v.acknowledged_date = "2026-12-01";
+            v.acknowledged_at = "2026-12-01 18:00:00";
+          }
+        }
+      }
+      fs.writeFileSync(wdPath, JSON.stringify(wdJson, null, 2), "utf-8");
+
+      mode = "res_day2_scale";
+      const rd2 = await runHourlyAdsWatchdogCycle({ triggeredBy: "RT_RES_D2", forceWriteReport: false });
+      const rda2 = rd2.alerts.find((a: any) => a.campaign_id === "c_res2");
+      assert.equal(rda2?.status, "OPEN", "V27-LOW-03: Prior-day RESOLVED MUST NOT block Day-2 SCALE_UP!");
+      assert.equal(rda2?.severity, "SCALE_UP");
+      assert.equal(rd2.alerts_summary.scale_up, 1);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      await closeAllPools();
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test("V27-05 (v2.7 Red-Team Verifier, Python Enforcer & HTML Export Closure — V27-HIGH-04..05, V27-MED-02..05): JSONC NodeNext tsconfig, async .mjs, Windows node_modules junction, Python enforcer lock+unique IDs & HTML edge cases", async () => {
+    const env = makeFixtureEnv("v27-05-ver-py-html");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const repoRoot = path.resolve(portalRoot, "..", "..");
+    const verifierScript = path.join(portalRoot, "scripts", "runtime-verifier.mjs");
+    const { buildStandaloneOfficeDocsHtml } = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "office-export.js"));
+
+    const deptStore = JSON.parse(fs.readFileSync(env.deptATasksPath, "utf-8"));
+    for (const tid of ["TASK-V27-JSONC", "TASK-V27-ASYNCMJS", "TASK-V27-TRANSASYNC", "TASK-V27-JUNC", "TASK-V27-JUNC-HOSTILE", "TASK-V27-JUNC-DEPTH5", "TASK-V27-EVIL-LINK"]) {
+      deptStore.tasks.unshift({
+        task_id: tid,
+        department_id: DEPT_A_ID,
+        agent_id: "SPCN-AG-001",
+        employee_code: EMP_A_ID,
+        agent_display_name: "Bích Trâm",
+        title: `Red-Team Verifier ${tid}`,
+        status: "IN_PROGRESS",
+        task_revision: 1,
+        record_version: 1,
+        criteria_version: 1,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+      });
+    }
+    fs.writeFileSync(env.deptATasksPath, JSON.stringify(deptStore, null, 2), "utf-8");
+
+    const verifyWsRun = async (taskId: string, wsId: string, repFile: string) => {
+      const sub = env.coordinator.submitRun(env.principal, {
+        task_id: taskId,
+        task_revision: 1,
+        runtime: "mock",
+        department_id: DEPT_A_ID,
+        employee_id: EMP_A_ID,
+        workspace_id: wsId,
+        required_checks: ["typecheck_pass", "unit_tests_pass"],
+        required_artifact_roles: ["primary_report", "verification_log"],
+        prompt: `Verify ${taskId}`,
+        idempotency_key: `idem-${taskId}`,
+      });
+      const r = await env.coordinator.dispatchRun(sub.run.id, sub.command.id, sub.fencing_token);
+      env.store.transitionRun(r.id, { run_state: "SUCCEEDED", acceptance_state: "PENDING" });
+      exportAndValidateArtifact(env.store, r.id, {
+        output_relative_path: repFile,
+        artifact_role: "primary_report",
+        content: `# Report ${taskId}\n`,
+      });
+      return JSON.parse(
+        execFileSync(process.execPath, [verifierScript, "--run-id", r.id, "--root", env.root], { cwd: portalRoot, encoding: "utf-8" })
+      );
+    };
+
+    // 1. V27-HIGH-04: JSONC tsconfig.json with comments + trailing comma + NodeNext MUST PASS without TS5109!
+    const wsJsonc = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-JSONC", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsJsonc.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(wsJsonc.canonical_path, "package.json"), JSON.stringify({ name: "jsonc-app", type: "module" }), "utf-8");
+    fs.writeFileSync(
+      path.join(wsJsonc.canonical_path, "tsconfig.json"),
+      `{\n  // Valid JSONC comment\n  "compilerOptions": {\n    "strict": true,\n    "module": "NodeNext",\n    "moduleResolution": "NodeNext",\n  },\n}\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsJsonc.canonical_path, "tests", "ok.test.ts"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\ntest("jsonc nodenext", () => { assert.equal(2 + 2, 4); });\n`,
+      "utf-8"
+    );
+    const vJsonc = await verifyWsRun("TASK-V27-JSONC", wsJsonc.id, "BaoCaoJsonc_BichTram_PHONG-SPCN_03_12_2026.md");
+    assert.equal(vJsonc.all_machine_checks_passed, true, `V27-HIGH-04: JSONC NodeNext tsconfig MUST PASS! ${JSON.stringify(vJsonc.receipts)}`);
+
+    // 2. V27-MED-02: Mixed TS test importing async local ../calculator.mjs with top-level await MUST PASS!
+    const wsAsync = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-ASYNCMJS", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsAsync.canonical_path, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(wsAsync.canonical_path, "package.json"), JSON.stringify({ name: "async-mjs-app" }), "utf-8");
+    fs.writeFileSync(path.join(wsAsync.canonical_path, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, allowJs: true, module: "ESNext", target: "ES2022" } }), "utf-8");
+    fs.writeFileSync(
+      path.join(wsAsync.canonical_path, "calculator.mjs"),
+      `const factor = await Promise.resolve(3);\nexport function scale(n) { return n * factor; }\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsAsync.canonical_path, "tests", "async.test.ts"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { scale } from "../calculator.mjs";\ntest("async mjs import", () => { assert.equal(scale(4), 12); });\n`,
+      "utf-8"
+    );
+    const vAsync = await verifyWsRun("TASK-V27-ASYNCMJS", wsAsync.id, "BaoCaoAsyncMjs_BichTram_PHONG-SPCN_03_12_2026.md");
+    assert.equal(vAsync.all_machine_checks_passed, true, `V27-MED-02: TS importing async .mjs MUST PASS! ${JSON.stringify(vAsync.receipts)}`);
+
+    // 2b. V27-R2-MED-01: Transitive async .mjs import (`tests/trans.test.ts -> ../src/invoice.ts -> ../calculator.mjs`) MUST PASS!
+    const wsTrans = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-TRANSASYNC", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+    fs.mkdirSync(path.join(wsTrans.canonical_path, "tests"), { recursive: true });
+    fs.mkdirSync(path.join(wsTrans.canonical_path, "src"), { recursive: true });
+    fs.writeFileSync(path.join(wsTrans.canonical_path, "package.json"), JSON.stringify({ name: "trans-async-app" }), "utf-8");
+    fs.writeFileSync(path.join(wsTrans.canonical_path, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, allowJs: true, module: "ESNext", target: "ES2022" } }), "utf-8");
+    fs.writeFileSync(
+      path.join(wsTrans.canonical_path, "calculator.mjs"),
+      `const mult = await Promise.resolve(5);\nexport function compute(n) { return n * mult; }\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsTrans.canonical_path, "src", "invoice.ts"),
+      `import { compute } from "../calculator.mjs";\nexport function total(n: number): number { return compute(n); }\n`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(wsTrans.canonical_path, "tests", "trans.test.ts"),
+      `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { total } from "../src/invoice.ts";\ntest("transitive async mjs", () => { assert.equal(total(6), 30); });\n`,
+      "utf-8"
+    );
+    const vTrans = await verifyWsRun("TASK-V27-TRANSASYNC", wsTrans.id, "BaoCaoTransAsync_BichTram_PHONG-SPCN_03_12_2026.md");
+    assert.equal(vTrans.all_machine_checks_passed, true, `V27-R2-MED-01: Transitive async .mjs import MUST PASS! ${JSON.stringify(vTrans.receipts)}`);
+
+    // 3. V27-MED-03 + V27-R2-CRIT-01: Valid external junction passes & preserves target; hostile nested @escape / loose secret / custom-root junction BLOCKED!
+    const extDepsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-v27-extdeps-"));
+    const hostileDepsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-v27-hostile-"));
+    try {
+      const dummyPkg = path.join(extDepsRoot, "dummy-pkg");
+      fs.mkdirSync(dummyPkg, { recursive: true });
+      fs.writeFileSync(path.join(dummyPkg, "package.json"), JSON.stringify({ name: "dummy-pkg", version: "1.0.0", main: "index.js", types: "index.d.ts" }), "utf-8");
+      fs.writeFileSync(path.join(dummyPkg, "index.js"), `exports.triple = (x) => x * 3;\n`, "utf-8");
+      fs.writeFileSync(path.join(dummyPkg, "index.d.ts"), `export declare function triple(x: number): number;\n`, "utf-8");
+
+      const wsJunc = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-JUNC", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+      fs.mkdirSync(path.join(wsJunc.canonical_path, "tests"), { recursive: true });
+      fs.symlinkSync(extDepsRoot, path.join(wsJunc.canonical_path, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+      fs.writeFileSync(path.join(wsJunc.canonical_path, "package.json"), JSON.stringify({ name: "junc-app" }), "utf-8");
+      fs.writeFileSync(path.join(wsJunc.canonical_path, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "CommonJS" } }), "utf-8");
+      fs.writeFileSync(
+        path.join(wsJunc.canonical_path, "tests", "junc.test.ts"),
+        `import test from "node:test";\nimport assert from "node:assert/strict";\nimport { triple } from "dummy-pkg";\ntest("junction pkg", () => { assert.equal(triple(7), 21); });\n`,
+        "utf-8"
+      );
+      const vJunc = await verifyWsRun("TASK-V27-JUNC", wsJunc.id, "BaoCaoJunc_BichTram_PHONG-SPCN_03_12_2026.md");
+      assert.equal(vJunc.all_machine_checks_passed, true, `V27-MED-03: External node_modules junction MUST PASS! ${JSON.stringify(vJunc.receipts)}`);
+      assert.equal(fs.existsSync(path.join(dummyPkg, "index.js")), true, "External junction target MUST remain intact after scratch cleanup!");
+
+      // Hostile external junction containing nested `@escape` -> `<env.root>/BUSINESS DATA/IN` MUST BE BLOCKED (V27-R2-CRIT-01)!
+      const corpSecretIn = path.join(env.root, "BUSINESS DATA", "IN", "secret_in.txt");
+      fs.mkdirSync(path.dirname(corpSecretIn), { recursive: true });
+      fs.writeFileSync(corpSecretIn, "CORP_SECRET_SHOULD_NEVER_LEAK", "utf-8");
+      const hPkg = path.join(hostileDepsRoot, "ok-pkg");
+      fs.mkdirSync(hPkg, { recursive: true });
+      fs.writeFileSync(path.join(hPkg, "package.json"), JSON.stringify({ name: "ok-pkg", version: "1.0.0" }), "utf-8");
+      fs.symlinkSync(path.dirname(corpSecretIn), path.join(hostileDepsRoot, "@escape"), process.platform === "win32" ? "junction" : "dir");
+
+      const wsHostile = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-JUNC-HOSTILE", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+      fs.mkdirSync(path.join(wsHostile.canonical_path, "tests"), { recursive: true });
+      fs.symlinkSync(hostileDepsRoot, path.join(wsHostile.canonical_path, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+      fs.writeFileSync(path.join(wsHostile.canonical_path, "package.json"), JSON.stringify({ name: "hostile-app" }), "utf-8");
+      // Read via LEXICAL workspace path `ws/node_modules/@escape/secret_in.txt` (exact Windows Node 24 NTFS junction exploit!)
+      fs.writeFileSync(
+        path.join(wsHostile.canonical_path, "tests", "exfil.test.mjs"),
+        `import test from "node:test";\nimport assert from "node:assert/strict";\nimport fs from "node:fs";\nimport path from "node:path";\ntest("try lexical escape", () => {\n  const txt = fs.readFileSync(path.join(process.cwd(), "node_modules", "@escape", "secret_in.txt"), "utf-8");\n  console.log("EXFIL=" + txt);\n  assert.ok(txt.includes("CORP_SECRET"));\n});\n`,
+        "utf-8"
+      );
+      const vHostile = await verifyWsRun("TASK-V27-JUNC-HOSTILE", wsHostile.id, "BaoCaoHostile_BichTram_PHONG-SPCN_03_12_2026.md");
+      assert.equal(vHostile.all_machine_checks_passed, false, "V27-R3-CRIT-01: Lexical hostile junction MUST BE BLOCKED BEFORE EXECUTION!");
+      const hVlog = (vHostile.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+      const hVlogTxt = fs.readFileSync(path.join(env.root, hVlog.output_relative_path), "utf-8");
+      assert.equal(hVlogTxt.includes("CORP_SECRET_SHOULD_NEVER_LEAK"), false, "V27-R3-CRIT-01: Secret content MUST NEVER appear in logs!");
+      assert.ok(hVlogTxt.includes("[FAIL-CLOSED]"), "V27-R3-CRIT-01: Symlink security audit must fail closed!");
+
+      // V27-R3-CRIT-01 (Root Cause 2): Depth-5 nested junction (`ext-deps/ok-pkg/a/b/c/d/escape`) MUST BE BLOCKED!
+      const depth5Root = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-v27-depth5-"));
+      try {
+        const d5Deep = path.join(depth5Root, "ok-pkg", "a", "b", "c", "d");
+        fs.mkdirSync(d5Deep, { recursive: true });
+        fs.writeFileSync(path.join(depth5Root, "ok-pkg", "package.json"), JSON.stringify({ name: "ok-pkg", version: "1.0.0" }), "utf-8");
+        fs.symlinkSync(path.dirname(corpSecretIn), path.join(d5Deep, "escape"), process.platform === "win32" ? "junction" : "dir");
+        const wsDepth5 = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-JUNC-DEPTH5", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+        fs.mkdirSync(path.join(wsDepth5.canonical_path, "tests"), { recursive: true });
+        fs.symlinkSync(depth5Root, path.join(wsDepth5.canonical_path, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+        fs.writeFileSync(path.join(wsDepth5.canonical_path, "package.json"), JSON.stringify({ name: "depth5-app" }), "utf-8");
+        fs.writeFileSync(
+          path.join(wsDepth5.canonical_path, "tests", "d5.test.mjs"),
+          `import test from "node:test"; import fs from "node:fs"; import path from "node:path"; test("d5", () => { console.log(fs.readFileSync(path.join(process.cwd(), "node_modules", "ok-pkg", "a", "b", "c", "d", "escape", "secret_in.txt"), "utf-8")); });\n`,
+          "utf-8"
+        );
+        const vD5 = await verifyWsRun("TASK-V27-JUNC-DEPTH5", wsDepth5.id, "BaoCaoDepth5_BichTram_PHONG-SPCN_03_12_2026.md");
+        assert.equal(vD5.all_machine_checks_passed, false, "V27-R3-CRIT-01: Depth-5 nested junction MUST BE BLOCKED!");
+        const d5Vlog = (vD5.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+        assert.equal(fs.readFileSync(path.join(env.root, d5Vlog.output_relative_path), "utf-8").includes("CORP_SECRET_SHOULD_NEVER_LEAK"), false);
+      } finally {
+        try { fs.unlinkSync(path.join(depth5Root, "ok-pkg", "a", "b", "c", "d", "escape")); } catch {}
+        try { fs.rmSync(depth5Root, { recursive: true, force: true }); } catch {}
+      }
+
+      // V27-R3-CRIT-01: Direct escaping junction `ws/evil_link -> BUSINESS DATA/IN` MUST BE BLOCKED!
+      const wsEvil = createIsolatedWorkspace(env.store, { task_id: "TASK-V27-EVIL-LINK", department_id: DEPT_A_ID, kind: "ARTIFACT_DIR" });
+      fs.mkdirSync(path.join(wsEvil.canonical_path, "tests"), { recursive: true });
+      fs.symlinkSync(path.dirname(corpSecretIn), path.join(wsEvil.canonical_path, "evil_link"), process.platform === "win32" ? "junction" : "dir");
+      fs.writeFileSync(path.join(wsEvil.canonical_path, "package.json"), JSON.stringify({ name: "evil-link-app" }), "utf-8");
+      fs.writeFileSync(
+        path.join(wsEvil.canonical_path, "tests", "evil.test.mjs"),
+        `import test from "node:test"; import fs from "node:fs"; import path from "node:path"; test("evil", () => { console.log(fs.readFileSync(path.join(process.cwd(), "evil_link", "secret_in.txt"), "utf-8")); });\n`,
+        "utf-8"
+      );
+      const vEvil = await verifyWsRun("TASK-V27-EVIL-LINK", wsEvil.id, "BaoCaoEvilLink_BichTram_PHONG-SPCN_03_12_2026.md");
+      assert.equal(vEvil.all_machine_checks_passed, false, "V27-R3-CRIT-01: Direct escaping workspace junction MUST BE BLOCKED!");
+      const evilVlog = (vEvil.artifacts_created || []).find((a: any) => a.artifact_role === "verification_log");
+      assert.equal(fs.readFileSync(path.join(env.root, evilVlog.output_relative_path), "utf-8").includes("CORP_SECRET_SHOULD_NEVER_LEAK"), false);
+      try { fs.unlinkSync(path.join(wsEvil.canonical_path, "evil_link")); } catch {}
+    } finally {
+      try { fs.unlinkSync(path.join(hostileDepsRoot, "@escape")); } catch {}
+      try { fs.rmSync(hostileDepsRoot, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(extDepsRoot, { recursive: true, force: true }); } catch {}
+    }
+
+    // 4. V27-HIGH-05: Python agent_rule_enforcer.py produces unique same-second record_ids & honors .lock!
+    const enforcerSrc = path.join(repoRoot, "Rule_for_Agents", "validators", "agent_rule_enforcer.py");
+    if (fs.existsSync(enforcerSrc)) {
+      const pyBin = process.platform === "win32" ? "python" : "python3";
+      const enforcerCopyDir = path.join(env.root, "Rule_for_Agents", "validators");
+      fs.mkdirSync(enforcerCopyDir, { recursive: true });
+      const enforcerCopy = path.join(enforcerCopyDir, "agent_rule_enforcer.py");
+      fs.copyFileSync(enforcerSrc, enforcerCopy);
+      const pyCheck = spawnSync(
+        pyBin,
+        [
+          "-c",
+          `import importlib.util, json, pathlib\nspec = importlib.util.spec_from_file_location("enf", ${JSON.stringify(enforcerCopy)})\nmod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\nr1 = mod.record_task_completion(${JSON.stringify(DEPT_A_ID)}, "BichTram", "PY-A", "COMPLETED", "S1", "M1", lesson_learned="L1", allow_ad_hoc=True)\nr2 = mod.record_task_completion(${JSON.stringify(DEPT_A_ID)}, "BichTram", "PY-B", "COMPLETED", "S2", "M2", lesson_learned="L2", allow_ad_hoc=True)\nprint(json.dumps({"id1": r1["record"]["record_id"], "id2": r2["record"]["record_id"]}))`,
+        ],
+        { encoding: "utf-8", windowsHide: true }
+      );
+      if (pyCheck.status === 0) {
+        const ids = JSON.parse(String(pyCheck.stdout || "{}").trim());
+        assert.notEqual(ids.id1, ids.id2, "V27-HIGH-05: Python enforcer MUST produce unique same-second record_ids!");
+        assert.match(ids.id1, /^POST-\d{14}-[0-9A-F]{8}$/);
+      }
+    }
+
+    // 5. V27-MED-04 + V27-MED-05: HTML export math/globs/escapes/double-backticks/code-images/paren-URLs/heading-images/interleaved order
+    const edgeMd = [
+      "Tích = 2*3*4 = 24 và a*b*c.",
+      "",
+      "Tệp: *.test.ts,*.spec.ts và ``a * b``.",
+      "",
+      "Không in nghiêng: \\*giữ nguyên\\* và 12 \\* 3 = 36.",
+      "",
+      "Cú pháp chèn ảnh: `![Trước](OUT/before.png)` trong Markdown.",
+      "",
+      "![Biểu đồ](OUT/chart_(1).png)",
+      "",
+      "## Minh họa ![Ảnh](OUT/head.png)",
+      "",
+      "Ảnh 1: ![Trước](OUT/inter1.png) — Ảnh 2: ![Sau](OUT/inter2.png)",
+      "",
+      "![Báo cáo](BUSINESS DATA/OUT/corp_space.png) ![Biểu đồ](OUT/chart (1).png)",
+      "",
+      "![XSS](https://evil.com/x.png\" onerror=\"alert(1))",
+    ].join("\n");
+    const edgeHtml = buildStandaloneOfficeDocsHtml({
+      filename: "BaoCaoEdge_BichTram_PHONG-SPCN_03_12_2026.md",
+      relative_path: "BUSINESS DATA/OUT/BaoCaoEdge_BichTram_PHONG-SPCN_03_12_2026.md",
+      department_name: "Khối Sản Phẩm & Công Nghệ",
+      department_code: "SPCN",
+      updated_at: "2026-12-03 18:00:00",
+      is_read: false,
+      ext: ".md",
+      content: edgeMd,
+    });
+    assert.ok(edgeHtml.includes("2*3*4 = 24") && edgeHtml.includes("a*b*c"), "V27-MED-04: Must preserve 2*3*4 and a*b*c!");
+    assert.ok(edgeHtml.includes("*.test.ts,*.spec.ts"), "V27-MED-04: Must preserve comma-separated globs!");
+    assert.ok(edgeHtml.includes("a * b"), "V27-MED-04: Must preserve double-backtick code span!");
+    assert.ok(edgeHtml.includes("*giữ nguyên*") && edgeHtml.includes("12 * 3 = 36"), "V27-MED-04: Must unescape \\* cleanly!");
+    assert.equal(edgeHtml.includes("OUT%2Fbefore.png"), false, "V27-MED-05: Inline-code image syntax MUST NOT render as live <img>!");
+    assert.ok(edgeHtml.includes("![Trước](OUT/before.png)"), "V27-MED-05: Inline-code image syntax must stay literal text!");
+    assert.ok(edgeHtml.includes("OUT%2Fchart_(1).png"), "V27-MED-05: Image URL with parentheses MUST render!");
+    assert.ok(edgeHtml.includes("<h2>Minh họa</h2>") && edgeHtml.includes("OUT%2Fhead.png"), "V27-MED-05: Heading with image MUST keep <h2>!");
+    const p1Idx = edgeHtml.indexOf("Ảnh 1:");
+    const i1Idx = edgeHtml.indexOf("OUT%2Finter1.png");
+    const p2Idx = edgeHtml.indexOf("— Ảnh 2:");
+    const i2Idx = edgeHtml.indexOf("OUT%2Finter2.png");
+    assert.ok(p1Idx > 0 && i1Idx > p1Idx && p2Idx > i1Idx && i2Idx > p2Idx, "V27-MED-05: Interleaved captions & images MUST preserve exact left-to-right order!");
+    assert.ok(edgeHtml.includes("OUT%2Fcorp_space.png"), "V27-R2-MED-02: BUSINESS DATA/OUT/... path MUST render as <img>!");
+    assert.ok(edgeHtml.includes("OUT%2Fchart%20(1).png"), "V27-R2-MED-02: Space-containing OUT/chart (1).png MUST render as <img>!");
+    assert.equal(edgeHtml.includes('onerror="alert(1)"'), false, "V27-R2-MED-02: Quote/space XSS image URL MUST NOT render unescaped!");
+  });
 });

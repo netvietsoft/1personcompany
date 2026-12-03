@@ -284,11 +284,20 @@ export default function AdsWatchdogPanel({
                 Phiên gần nhất ({latestHourly.executed_at}) · {latestHourly.agent_name} ({latestHourly.employee_code})
                 {latestHourly.data_coverage && (
                   <span
-                    className={`pill ${latestHourly.data_coverage.error_networks > 0 ? "pill-danger" : "pill-ok"}`}
+                    className={`pill ${
+                      latestHourly.data_coverage.error_networks > 0 ||
+                      (latestHourly.data_coverage.pos_configured && latestHourly.data_coverage.pos_ok === false) ||
+                      !latestHourly.data_coverage.safe_to_evaluate_all
+                        ? "pill-danger"
+                        : "pill-ok"
+                    }`}
                     style={{ marginLeft: 8, fontSize: "0.68rem" }}
                   >
                     Độ phủ: {latestHourly.data_coverage.connected_networks}/{latestHourly.data_coverage.total_networks} LIVE
                     {latestHourly.data_coverage.error_networks > 0 ? ` · ${latestHourly.data_coverage.error_networks} lỗi API` : ""}
+                    {latestHourly.data_coverage.pos_configured && latestHourly.data_coverage.pos_ok === false
+                      ? " · Lỗi đối soát POS"
+                      : ""}
                   </span>
                 )}
               </div>

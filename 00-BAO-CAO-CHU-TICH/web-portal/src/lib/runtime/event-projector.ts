@@ -208,11 +208,13 @@ function projectHrAndPostTaskLedgers(
 
       if (dept?.path) {
         const deptLogPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
-        fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
-        const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
-        if (!hasEntry(deptText)) {
-          fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
-        }
+        withFileLock(deptLogPath, () => {
+          fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
+          const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
+          if (!hasEntry(deptText)) {
+            fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
+          }
+        });
       }
 
       const lessonsStore = readJsonSafe<{ schema_version: string; lessons: any[] }>(lessonsPath, {

@@ -97,9 +97,60 @@ function readJsonlSafe<T>(filePath: string, limit = 40): T[] {
   return out;
 }
 
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * BGS v2.6 P2 #4: Cross-process exclusive file lock (`wx` lockfile) serializing ALL writers
+ * (recordPostTaskCompliance, deleteDepartmentPostTaskLog, pruneExpiredDepartmentPostTaskLogs,
+ * event-projector, runtime-coordinator) on `POST_TASK_LOGS.jsonl` so concurrent prune + append
+ * can NEVER lose newly appended log lines!
+ */
+export function withPostTaskLogLockSync<T>(logPath: string, fn: () => T, timeoutMs = 5000): T {
+  const lockPath = `${logPath}.lock`;
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  let fd: number | null = null;
+
+  while (true) {
+    try {
+      fd = fs.openSync(lockPath, "wx");
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), "utf-8");
+      break;
+    } catch (err: any) {
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > 15_000) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) {
+        throw new Error(`Hết thời gian chờ khóa tệp hậu kiểm '${path.basename(logPath)}'.`);
+      }
+      Atomics.wait(LOCK_SLEEP_BUF, 0, 0, 15);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {}
+  }
+}
+
 function appendJsonl(filePath: string, obj: any): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.appendFileSync(filePath, JSON.stringify(obj) + "\n", "utf-8");
+  withPostTaskLogLockSync(filePath, () => {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.appendFileSync(filePath, JSON.stringify(obj) + "\n", "utf-8");
+  });
 }
 
 export function getRuleHubOverview() {
@@ -219,7 +270,8 @@ export function recordPostTaskCompliance(payload: {
   }
 
   const record: PostTaskRecord = {
-    record_id: `POST-${stamp}`,
+    // BGS v2.6 P2 #4: Unique per-record suffix prevents same-second `POST-${stamp}` collisions!
+    record_id: `POST-${stamp}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
     timestamp: iso,
     date_dmy: dmy,
     department_id: deptId,
@@ -301,9 +353,30 @@ export function parsePostTaskTimestampMs(ts: unknown): number | null {
 function writeJsonlAtomic(filePath: string, records: any[]): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const content = records.length > 0 ? records.map((r) => JSON.stringify(r)).join("\n") + "\n" : "";
-  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmp, content, "utf-8");
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString("hex")}`;
+  const sab = new SharedArrayBuffer(4);
+  const ia = new Int32Array(sab);
+  try {
+    fs.writeFileSync(tmp, content, "utf-8");
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        fs.renameSync(tmp, filePath);
+        return;
+      } catch (e: any) {
+        lastErr = e;
+        if (e?.code !== "EPERM" && e?.code !== "EBUSY" && e?.code !== "EACCES") throw e;
+        try {
+          Atomics.wait(ia, 0, 0, 20 * (attempt + 1));
+        } catch {}
+      }
+    }
+    throw lastErr;
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
+  }
 }
 
 export function pruneExpiredDepartmentPostTaskLogs(
@@ -324,30 +397,35 @@ export function pruneExpiredDepartmentPostTaskLogs(
     const logsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
     if (!fs.existsSync(logsPath)) continue;
 
-    const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
-    const kept: any[] = [];
-    let removedHere = 0;
+    // BGS v2.6 P2 #4: Hold exclusive cross-process lock across read -> filter -> atomic rename
+    // so concurrent appends from API / event-projector / Coordinator can NEVER be clobbered!
+    withPostTaskLogLockSync(logsPath, () => {
+      if (!fs.existsSync(logsPath)) return;
+      const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+      const kept: any[] = [];
+      let removedHere = 0;
 
-    for (const line of lines) {
-      try {
-        const obj = JSON.parse(line);
-        const tsMs = parsePostTaskTimestampMs(obj?.timestamp);
-        if (tsMs !== null && tsMs < cutoffMs) {
+      for (const line of lines) {
+        try {
+          const obj = JSON.parse(line);
+          const tsMs = parsePostTaskTimestampMs(obj?.timestamp);
+          if (tsMs !== null && tsMs < cutoffMs) {
+            removedHere++;
+            continue;
+          }
+          kept.push(obj);
+        } catch {
+          // Drop malformed blank/broken lines safely
           removedHere++;
-          continue;
         }
-        kept.push(obj);
-      } catch {
-        // Drop malformed blank/broken lines safely
-        removedHere++;
       }
-    }
 
-    if (removedHere > 0) {
-      writeJsonlAtomic(logsPath, kept);
-      prunedCount += removedHere;
-    }
-    remainingCount += kept.length;
+      if (removedHere > 0) {
+        writeJsonlAtomic(logsPath, kept);
+        prunedCount += removedHere;
+      }
+      remainingCount += kept.length;
+    });
   }
 
   return {
@@ -378,46 +456,54 @@ export function deleteDepartmentPostTaskLog(params: {
     return { removed_count: 0, remaining_count: 0 };
   }
 
-  const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
-  const all: any[] = [];
-  for (const line of lines) {
-    try {
-      all.push(JSON.parse(line));
-    } catch {}
-  }
-
-  if (params.delete_all) {
-    writeJsonlAtomic(logsPath, []);
-    return { removed_count: all.length, remaining_count: 0 };
-  }
-
   const targetRecId = String(params.record_id || "").trim();
   const targetTaskId = String(params.task_id || "").trim();
   const targetTs = String(params.timestamp || "").trim();
-  if (!targetRecId && !targetTaskId) {
+  if (!params.delete_all && !targetRecId && !targetTaskId) {
     throw new Error("Thiếu record_id hoặc task_id để xóa bản ghi hậu kiểm.");
   }
 
-  let removed = 0;
-  const kept: any[] = [];
-  for (const item of all) {
-    const matchByRecordId = targetRecId && String(item?.record_id || "").trim() === targetRecId;
-    const matchByTaskAndTs =
-      !targetRecId &&
-      targetTaskId &&
-      String(item?.task_id || "").trim() === targetTaskId &&
-      (!targetTs || String(item?.timestamp || "").trim() === targetTs);
-    if ((matchByRecordId || matchByTaskAndTs) && removed === 0) {
-      removed++;
-      continue;
+  return withPostTaskLogLockSync(logsPath, () => {
+    if (!fs.existsSync(logsPath)) {
+      return { removed_count: 0, remaining_count: 0 };
     }
-    kept.push(item);
-  }
 
-  if (removed > 0) {
-    writeJsonlAtomic(logsPath, kept);
-  }
-  return { removed_count: removed, remaining_count: kept.length };
+    const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+    const all: any[] = [];
+    for (const line of lines) {
+      try {
+        all.push(JSON.parse(line));
+      } catch {}
+    }
+
+    if (params.delete_all) {
+      writeJsonlAtomic(logsPath, []);
+      return { removed_count: all.length, remaining_count: 0 };
+    }
+
+    // BGS v2.6 P2 #4: Cross-check ALL supplied identity fields (record_id + task_id + timestamp)
+    // so legacy records that share a same-second `POST-YYYYMMDDHHMMSS` ID NEVER delete the wrong task!
+    let removed = 0;
+    const kept: any[] = [];
+    for (const item of all) {
+      const itemRecId = String(item?.record_id || "").trim();
+      const itemTaskId = String(item?.task_id || "").trim();
+      const itemTs = String(item?.timestamp || "").trim();
+      const recMatch = !targetRecId || itemRecId === targetRecId;
+      const taskMatch = !targetTaskId || itemTaskId === targetTaskId;
+      const tsMatch = !targetTs || itemTs === targetTs;
+      if (recMatch && taskMatch && tsMatch && removed === 0) {
+        removed++;
+        continue;
+      }
+      kept.push(item);
+    }
+
+    if (removed > 0) {
+      writeJsonlAtomic(logsPath, kept);
+    }
+    return { removed_count: removed, remaining_count: kept.length };
+  });
 }
 
 // ============================================================================

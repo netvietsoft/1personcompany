@@ -242,21 +242,28 @@ export function getDepartmentEmployeeReports(departmentId: string): DepartmentEm
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
   // Auto-prune department POST_TASK_LOGS.jsonl entries older than 48 hours before reading
+  let withLogLock: (<T>(p: string, fn: () => T) => T) | null = null;
   try {
-    const { pruneExpiredDepartmentPostTaskLogs } = require("./rules-service");
+    const { pruneExpiredDepartmentPostTaskLogs, withPostTaskLogLockSync } = require("./rules-service");
+    withLogLock = withPostTaskLogLockSync;
     pruneExpiredDepartmentPostTaskLogs(departmentId, 48);
   } catch {}
 
-  // Read department-specific POST_TASK_LOGS.jsonl if present
+  // Read department-specific POST_TASK_LOGS.jsonl under the shared cross-process lock (V27-LOW-02)
   const deptLogsPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
   const deptPostLogs: any[] = [];
   if (fs.existsSync(deptLogsPath)) {
-    for (const line of fs.readFileSync(deptLogsPath, "utf-8").split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      try {
-        deptPostLogs.push(JSON.parse(line));
-      } catch {}
-    }
+    const readLogs = () => {
+      if (!fs.existsSync(deptLogsPath)) return;
+      for (const line of fs.readFileSync(deptLogsPath, "utf-8").split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          deptPostLogs.push(JSON.parse(line));
+        } catch {}
+      }
+    };
+    if (withLogLock) withLogLock(deptLogsPath, readLogs);
+    else readLogs();
   }
   deptPostLogs.reverse();
 

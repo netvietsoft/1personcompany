@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,18 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORTAL_ROOT_DEFAULT = path.resolve(__dirname, "..");
+const GROUP_ROOT_DEFAULT = path.resolve(PORTAL_ROOT_DEFAULT, "..", "..");
+let _cachedTrustedTs = undefined;
+function getTrustedTypeScriptModule() {
+  if (_cachedTrustedTs !== undefined) return _cachedTrustedTs;
+  try {
+    const req = createRequire(path.join(PORTAL_ROOT_DEFAULT, "package.json"));
+    _cachedTrustedTs = req("typescript");
+  } catch {
+    _cachedTrustedTs = null;
+  }
+  return _cachedTrustedTs;
+}
 
 function utcIso() {
   return new Date().toISOString();
@@ -581,28 +594,488 @@ function findTrustedTscBinary() {
   return fs.existsSync(trusted) ? trusted : "";
 }
 
-function buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realScratchTmp) {
+/**
+ * v2.7 Red-Team (V27-MED-03 + V27-R2-CRIT-01): Strictly validate & resolve a Windows junction / symlinked workspace
+ * `node_modules` directory pointing outside `realVerifyCwd`:
+ * - Active `groupRoot` AND default `GROUP_ROOT_DEFAULT` AND `PORTAL_ROOT_DEFAULT` are ALL rejected (only exact
+ *   canonical trusted `realTscNodeModules` is fast-pathed!).
+ * - ZERO basename short-circuits (even dirs named `node_modules` undergo full strict auditing!).
+ * - Strict top-level dot-entry allowlist (rejects `.npmrc`, `.env*`, `.git*`, `.ssh`, `.aws`, etc.).
+ * - Recursively audits symlinks/junctions & secret files inside `realWsNm`, failing CLOSED if ANY symlink/junction
+ *   escapes `realWsNm` (closes Windows NTFS junction `--permission` escape!).
+ */
+const ALLOWED_NM_DOT_ENTRIES = new Set([
+  ".bin",
+  ".cache",
+  ".pnpm",
+  ".vite",
+  ".package-lock.json",
+  ".modules.yaml",
+  ".yarn-integrity",
+  ".yarn-state.yml",
+]);
+const FORBIDDEN_NM_SECRET_RE = /^(\.env(\..+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.aws|\.ssh|id_rsa|id_ed25519|RUNTIME_ATTESTATION\.key)$/i;
+
+function auditExternalNodeModulesSubtree(dirAbs, rootReal, depth, budget) {
+  // V27-R3-CRIT-01: FAIL CLOSED on excessive nesting depth OR entry budget overflow (NEVER `return true`!).
+  if (depth > 20) return false;
+  if (budget.count > 20000) return false;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dirAbs, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const ent of entries) {
+    budget.count += 1;
+    if (budget.count > 20000) return false;
+    if (FORBIDDEN_NM_SECRET_RE.test(ent.name)) return false;
+    const childAbs = path.join(dirAbs, ent.name);
+    let lst;
+    try {
+      lst = fs.lstatSync(childAbs);
+    } catch {
+      return false;
+    }
+    if (lst.isSymbolicLink()) {
+      // Every symlink/junction inside an external node_modules tree MUST resolve strictly within `rootReal`!
+      let targetReal = "";
+      try {
+        targetReal = realpathNative(childAbs);
+      } catch {
+        return false; // broken symlink -> fail closed
+      }
+      if (!isPathContainedReal(rootReal, targetReal)) return false;
+      continue;
+    }
+    if (lst.isDirectory()) {
+      if (!auditExternalNodeModulesSubtree(childAbs, rootReal, depth + 1, budget)) return false;
+    }
+  }
+  return true;
+}
+
+function resolveSafeWorkspaceNodeModulesReadDir(realVerifyCwd, realTscNodeModules = "", groupRoot = GROUP_ROOT_DEFAULT) {
+  const wsNm = path.join(realVerifyCwd, "node_modules");
+  let wsNmLstat;
+  try {
+    wsNmLstat = fs.lstatSync(wsNm);
+  } catch {
+    return null;
+  }
+  if (!wsNmLstat.isSymbolicLink() && !wsNmLstat.isDirectory()) return null;
+  let realWsNm = "";
+  try {
+    realWsNm = realpathNative(wsNm);
+    if (!fs.statSync(realWsNm).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  if (isPathContainedReal(realVerifyCwd, realWsNm)) return null; // Already covered by --allow-fs-read=realVerifyCwd
+
+  const normCmp = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  if (realTscNodeModules && normCmp(realWsNm) === normCmp(realTscNodeModules)) {
+    return realWsNm;
+  }
+
+  // Reject ANY path inside OR ancestor of active `groupRoot`, `GROUP_ROOT_DEFAULT`, `PORTAL_ROOT_DEFAULT`, or `os.homedir()`!
+  const realPortalRoot = realpathNative(PORTAL_ROOT_DEFAULT);
+  const realGroupRootDefault = fs.existsSync(GROUP_ROOT_DEFAULT) ? realpathNative(GROUP_ROOT_DEFAULT) : GROUP_ROOT_DEFAULT;
+  const activeGroupRoot = groupRoot ? path.resolve(groupRoot) : realGroupRootDefault;
+  const realActiveGroupRoot = fs.existsSync(activeGroupRoot) ? realpathNative(activeGroupRoot) : activeGroupRoot;
+  const realHomeDir = (() => {
+    try { return realpathNative(os.homedir()); } catch { return ""; }
+  })();
+
+  const blockedRoots = [realActiveGroupRoot, realGroupRootDefault, realPortalRoot].filter(Boolean);
+  for (const bRoot of blockedRoots) {
+    if (isPathContainedReal(bRoot, realWsNm) || isPathContainedReal(realWsNm, bRoot)) {
+      return null;
+    }
+  }
+  if (isPathContainedReal(realWsNm, realVerifyCwd)) return null;
+  if (realHomeDir && (normCmp(realWsNm) === normCmp(realHomeDir) || isPathContainedReal(realWsNm, realHomeDir))) {
+    return null;
+  }
+
+  // Strict top-level + subtree audit (NO `basename === "node_modules"` short-circuit!)
+  let entries = [];
+  try {
+    entries = fs.readdirSync(realWsNm, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const budget = { count: 0 };
+  let pkgCount = 0;
+
+  for (const ent of entries) {
+    const childAbs = path.join(realWsNm, ent.name);
+    if (FORBIDDEN_NM_SECRET_RE.test(ent.name)) return null;
+
+    let lst;
+    try {
+      lst = fs.lstatSync(childAbs);
+    } catch {
+      return null;
+    }
+
+    if (ent.name.startsWith(".")) {
+      if (!ALLOWED_NM_DOT_ENTRIES.has(ent.name)) return null;
+      if (lst.isSymbolicLink()) {
+        try {
+          if (!isPathContainedReal(realWsNm, realpathNative(childAbs))) return null;
+        } catch {
+          return null;
+        }
+      } else if (lst.isDirectory()) {
+        if (!auditExternalNodeModulesSubtree(childAbs, realWsNm, 1, budget)) return null;
+      }
+      continue;
+    }
+
+    // Reject loose top-level regular files AND any top-level symlink/junction escaping realWsNm!
+    let targetDir = childAbs;
+    if (lst.isSymbolicLink()) {
+      try {
+        targetDir = realpathNative(childAbs);
+        if (!isPathContainedReal(realWsNm, targetDir)) return null;
+        if (!fs.statSync(targetDir).isDirectory()) return null;
+      } catch {
+        return null;
+      }
+    } else if (!lst.isDirectory()) {
+      return null;
+    }
+
+    if (ent.name.startsWith("@")) {
+      // Scoped namespace: every child MUST stay strictly inside realWsNm and be a valid package with package.json
+      let scopeKids = [];
+      try {
+        scopeKids = fs.readdirSync(targetDir, { withFileTypes: true });
+      } catch {
+        return null;
+      }
+      let scopePkgs = 0;
+      for (const sk of scopeKids) {
+        if (FORBIDDEN_NM_SECRET_RE.test(sk.name)) return null;
+        const skAbs = path.join(targetDir, sk.name);
+        let skLst;
+        try {
+          skLst = fs.lstatSync(skAbs);
+        } catch {
+          return null;
+        }
+        let skTarget = skAbs;
+        if (skLst.isSymbolicLink()) {
+          try {
+            skTarget = realpathNative(skAbs);
+            if (!isPathContainedReal(realWsNm, skTarget)) return null;
+            if (!fs.statSync(skTarget).isDirectory()) return null;
+          } catch {
+            return null;
+          }
+        } else if (!skLst.isDirectory()) {
+          return null;
+        }
+        if (!fs.existsSync(path.join(skTarget, "package.json"))) return null;
+        if (!auditExternalNodeModulesSubtree(skTarget, realWsNm, 2, budget)) return null;
+        scopePkgs += 1;
+      }
+      if (scopePkgs === 0) return null;
+      pkgCount += scopePkgs;
+    } else {
+      if (!fs.existsSync(path.join(targetDir, "package.json"))) return null;
+      if (!auditExternalNodeModulesSubtree(targetDir, realWsNm, 1, budget)) return null;
+      pkgCount += 1;
+    }
+  }
+
+  return pkgCount > 0 ? realWsNm : null;
+}
+
+/**
+ * v2.7 Red-Team (V27-R3-CRIT-01): Fail-closed pre-execution symlink/junction audit across the ENTIRE `realVerifyCwd`.
+ * On Windows Node.js 24, `--permission --allow-fs-read=<ws>` checks lexical path prefix BEFORE NTFS follows directory
+ * junctions inside `<ws>`. Therefore, ANY rejected `node_modules` junction OR ANY escaping/broken symlink/junction
+ * anywhere inside `realVerifyCwd` (including inside `.git`, `dist`, `node_modules`, etc.) MUST abort execution BEFORE
+ * `tsc` or any test process is spawned!
+ */
+function auditWorkspaceSymlinksBeforeExec(realVerifyCwd, realTscNodeModules = "", groupRoot = GROUP_ROOT_DEFAULT, excludePortalMetaSuite = false) {
+  const normCmp = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const budget = { count: 0 };
+  let safeWsNodeModules = null;
+
+  const walk = (dirAbs, relDir, depth) => {
+    if (depth > 20) {
+      return { ok: false, reason: `[FAIL-CLOSED] Workspace directory nesting exceeds safe audit depth (20) at '${relDir}'.` };
+    }
+    if (budget.count > 50000) {
+      return { ok: false, reason: `[FAIL-CLOSED] Workspace entry count exceeds safe symlink audit budget (50000).` };
+    }
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dirAbs, { withFileTypes: true });
+    } catch (err) {
+      return { ok: false, reason: `[FAIL-CLOSED] Unable to read workspace directory '${relDir || "."}' for symlink audit: ${err?.message || err}` };
+    }
+    for (const ent of entries) {
+      budget.count += 1;
+      if (budget.count > 50000) {
+        return { ok: false, reason: `[FAIL-CLOSED] Workspace entry count exceeds safe symlink audit budget (50000).` };
+      }
+      const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+      const childAbs = path.join(dirAbs, ent.name);
+      let lst;
+      try {
+        lst = fs.lstatSync(childAbs);
+      } catch {
+        return { ok: false, reason: `[FAIL-CLOSED] Unable to lstat workspace entry '${rel}'; refusing execution.` };
+      }
+
+      if (depth === 0 && ent.name === "node_modules") {
+        if (lst.isSymbolicLink()) {
+          let targetReal = "";
+          try {
+            targetReal = realpathNative(childAbs);
+          } catch {
+            return { ok: false, reason: `[FAIL-CLOSED] Workspace 'node_modules' symlink/junction is broken; refusing execution.` };
+          }
+          if (isPathContainedReal(realVerifyCwd, targetReal)) {
+            continue;
+          }
+          const safeNm = resolveSafeWorkspaceNodeModulesReadDir(realVerifyCwd, realTscNodeModules, groupRoot);
+          if (!safeNm) {
+            return {
+              ok: false,
+              reason: `[FAIL-CLOSED] Workspace 'node_modules' symlink/junction rejected by security policy (unsafe target, forbidden secret file, or escaping nested symlink).`,
+            };
+          }
+          safeWsNodeModules = safeNm;
+          continue;
+        }
+        if (lst.isDirectory() && excludePortalMetaSuite && realTscNodeModules) {
+          try {
+            if (normCmp(realpathNative(childAbs)) === normCmp(realTscNodeModules)) {
+              continue;
+            }
+          } catch {}
+        }
+      }
+
+      if (lst.isSymbolicLink()) {
+        let targetReal = "";
+        try {
+          targetReal = realpathNative(childAbs);
+        } catch {
+          return { ok: false, reason: `[FAIL-CLOSED] Workspace contains broken symlink/junction '${rel}'; refusing execution.` };
+        }
+        if (!isPathContainedReal(realVerifyCwd, targetReal)) {
+          if (!(realTscNodeModules && normCmp(targetReal) === normCmp(realTscNodeModules))) {
+            return {
+              ok: false,
+              reason: `[FAIL-CLOSED] Workspace contains escaping symlink/junction '${rel}' pointing outside workspace; refusing execution.`,
+            };
+          }
+        }
+        continue;
+      }
+
+      if (lst.isDirectory()) {
+        if (excludePortalMetaSuite && depth === 0 && (ent.name === ".next" || ent.name === ".git" || ent.name === "backups")) {
+          continue;
+        }
+        const sub = walk(childAbs, rel, depth + 1);
+        if (!sub.ok) return sub;
+      }
+    }
+    return { ok: true };
+  };
+
+  const res = walk(realVerifyCwd, "", 0);
+  if (!res.ok) return res;
+  return { ok: true, safeWsNodeModules };
+}
+
+/**
+ * v2.7 Red-Team (V27-HIGH-04): Parse JSONC `tsconfig.json` (line/block comments, trailing commas, and local
+ * `extends` chains strictly inside `realVerifyCwd`) using trusted TypeScript's own `parseConfigFileTextToJson` so
+ * valid JSONC configs (e.g. `"module": "NodeNext"` + `"moduleResolution": "NodeNext"`) NEVER trigger `TS5109`!
+ */
+function stripJsoncFallback(raw) {
+  let out = "";
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const nxt = raw[i + 1];
+    if (inStr) {
+      out += ch;
+      if (esc) {
+        esc = false;
+      } else if (ch === "\\") {
+        esc = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && nxt === "/") {
+      while (i < raw.length && raw[i] !== "\n") i++;
+      out += "\n";
+      continue;
+    }
+    if (ch === "/" && nxt === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
+function parseTsconfigJsoncFile(filePath) {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const ts = getTrustedTypeScriptModule();
+  if (ts && typeof ts.parseConfigFileTextToJson === "function") {
+    const parsed = ts.parseConfigFileTextToJson(filePath, raw);
+    if (parsed && !parsed.error && parsed.config && typeof parsed.config === "object") {
+      return parsed.config;
+    }
+  }
+  return JSON.parse(stripJsoncFallback(raw));
+}
+
+function resolveWorkspaceTsconfigCompilerOptions(tsconfigPath, realVerifyCwd, depth = 0, visited = new Set()) {
+  if (depth > 5 || !fs.existsSync(tsconfigPath)) return {};
+  const realCfg = realpathNative(tsconfigPath);
+  if (visited.has(realCfg) || !isPathContainedReal(realVerifyCwd, realCfg)) return {};
+  visited.add(realCfg);
+  let cfg = null;
+  try {
+    cfg = parseTsconfigJsoncFile(realCfg);
+  } catch {
+    return {};
+  }
+  let merged = {};
+  const extSpec = cfg?.extends;
+  const extList = Array.isArray(extSpec) ? extSpec : typeof extSpec === "string" ? [extSpec] : [];
+  for (const spec of extList) {
+    if (typeof spec !== "string" || !spec.startsWith(".")) continue;
+    const baseCand = path.resolve(path.dirname(realCfg), spec);
+    const cand = fs.existsSync(baseCand) && fs.statSync(baseCand).isFile()
+      ? baseCand
+      : fs.existsSync(`${baseCand}.json`)
+      ? `${baseCand}.json`
+      : "";
+    if (cand) {
+      merged = { ...merged, ...resolveWorkspaceTsconfigCompilerOptions(cand, realVerifyCwd, depth + 1, visited) };
+    }
+  }
+  if (cfg?.compilerOptions && typeof cfg.compilerOptions === "object") {
+    merged = { ...merged, ...cfg.compilerOptions };
+  }
+  return merged;
+}
+
+const TOP_LEVEL_AWAIT_RE = /^\s*(?:export\s+)?(?:const|let|var)\s+[^=\n]+=\s*await\b|^\s*await\s+|^\s*for\s+await\s*\(/m;
+function workspaceHasAsyncMjsModules(realVerifyCwd, relDir = "", depth = 0) {
+  if (depth > 5) return false;
+  const absDir = relDir ? path.join(realVerifyCwd, relDir) : realVerifyCwd;
+  if (!fs.existsSync(absDir)) return false;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name) || ent.isSymbolicLink()) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    if (ent.isDirectory()) {
+      if (workspaceHasAsyncMjsModules(realVerifyCwd, rel, depth + 1)) return true;
+    } else if (ent.isFile() && /\.mjs$/i.test(ent.name)) {
+      try {
+        const src = fs.readFileSync(path.join(realVerifyCwd, rel), "utf-8");
+        if (TOP_LEVEL_AWAIT_RE.test(src)) return true;
+      } catch {}
+    }
+  }
+  return false;
+}
+
+function buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realScratchTmp, groupRoot = GROUP_ROOT_DEFAULT) {
   const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
   const realPortalRoot = realpathNative(PORTAL_ROOT_DEFAULT);
+  const realTscBin = realpathNative(tscBin);
+  // Support Windows junction / symlinked `node_modules` pointing outside checkout while still restricting reads strictly
+  // to trusted Portal root, real `node_modules` hosting trusted `tsc`, validated workspace `node_modules` junction,
+  // workspace, and scratch dir!
+  const realTscNodeModules = path.resolve(realTscBin, "..", "..", "..");
+  const safeWsNodeModules = resolveSafeWorkspaceNodeModulesReadDir(realVerifyCwd, realTscNodeModules, groupRoot);
   if (nodeMajor >= 22) {
+    const readDirs = Array.from(
+      new Set([realPortalRoot, realTscNodeModules, safeWsNodeModules, realVerifyCwd, realScratchTmp].filter(Boolean))
+    );
     return [
       "--permission",
-      `--allow-fs-read=${realPortalRoot}`,
-      `--allow-fs-read=${realVerifyCwd}`,
-      `--allow-fs-read=${realScratchTmp}`,
+      ...readDirs.map((d) => `--allow-fs-read=${d}`),
       `--allow-fs-write=${realScratchTmp}`,
-      tscBin,
+      realTscBin,
       ...tscArgs,
     ];
   }
-  return [tscBin, ...tscArgs];
+  return [realTscBin, ...tscArgs];
+}
+
+/**
+ * BGS v2.6 P2 #3: Mirror local workspace JS/MJS/CJS/JSON support modules (e.g. `../calculator.mjs`, local helpers,
+ * JSON fixtures) into `tsOutDir` WITHOUT overwriting freshly emitted `.js` from `tsc` or root `package.json`,
+ * so compiled TypeScript tests importing local JavaScript/ESM modules resolve cleanly inside the sandbox!
+ */
+const WORKSPACE_SUPPORT_FILE_RE = /\.(m|c)?js$|\.json$/i;
+function mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, relDir = "") {
+  const absDir = relDir ? path.join(realVerifyCwd, relDir) : realVerifyCwd;
+  if (!fs.existsSync(absDir)) return;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (VERIFIER_IGNORED_DIRS.has(ent.name) || ent.isSymbolicLink()) continue;
+    const rel = relDir ? path.join(relDir, ent.name) : ent.name;
+    const srcAbs = path.join(realVerifyCwd, rel);
+    const dstAbs = path.join(tsOutDir, rel);
+    if (ent.isDirectory()) {
+      mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, rel);
+    } else if (ent.isFile() && WORKSPACE_SUPPORT_FILE_RE.test(ent.name)) {
+      // Never clobber root `_ts_compiled/package.json` or any JS freshly emitted by `tsc`
+      if (!relDir && ent.name.toLowerCase() === "package.json") continue;
+      if (!relDir && /^tsconfig.*\.json$/i.test(ent.name)) continue;
+      if (fs.existsSync(dstAbs)) continue;
+      try {
+        const st = fs.statSync(srcAbs);
+        if (st.size > 4 * 1024 * 1024) continue;
+        fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+        fs.copyFileSync(srcAbs, dstAbs);
+      } catch {}
+    }
+  }
 }
 
 /**
  * Compiles discovered/locked TypeScript test files into `scratchTmp/_ts_compiled` using TRUSTED sandboxed `tsc`
  * without mutating `verifyCwd`, enforcing `noCheck: false` & `composite: false` (V26-CRIT-01, V26-HIGH-02, V26-MED-01).
  */
-function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, excludePortalMetaSuite, sandboxEnv) {
+function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, excludePortalMetaSuite, sandboxEnv, groupRoot = GROUP_ROOT_DEFAULT) {
   const tscBin = findTrustedTscBinary();
   if (!tscBin) {
     return {
@@ -616,24 +1089,50 @@ function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, exc
   const tsOutDir = path.join(realScratchTmp, "_ts_compiled");
   fs.mkdirSync(tsOutDir, { recursive: true });
 
-  // Detect whether any TS test file uses ESM-only `import.meta`, `.mts`, or top-level `await`
+  // Detect whether workspace or any TS file (including transitive `src/*.ts -> .mjs` imports — V27-R2-MED-01)
+  // requires ESM (`"type": "module"`, `.mts`, `import.meta`, top-level `await`, or async local `.mjs` modules)!
   let usesEsmSyntax = false;
-  for (const rel of tsTestFiles) {
-    if (/\.mts$/i.test(rel)) {
-      usesEsmSyntax = true;
-      break;
-    }
+  const wsPkgPath = path.join(realVerifyCwd, "package.json");
+  if (fs.existsSync(wsPkgPath)) {
     try {
-      const src = fs.readFileSync(path.join(realVerifyCwd, rel), "utf-8");
-      if (/\bimport\.meta\b/.test(src) || /^\s*(?:export\s+)?(?:const|let|var)\s+[^=\n]+=\s*await\b|^\s*await\s+/m.test(src)) {
+      const wsPkg = JSON.parse(fs.readFileSync(wsPkgPath, "utf-8"));
+      if (String(wsPkg?.type || "").toLowerCase() === "module") {
         usesEsmSyntax = true;
-        break;
       }
     } catch {}
   }
+  if (!usesEsmSyntax) {
+    let referencesLocalMjs = false;
+    const allWsTsFiles = [];
+    collectTsFilesRecursive(realVerifyCwd, "", allWsTsFiles);
+    const scanFiles = Array.from(new Set([...tsTestFiles, ...allWsTsFiles]));
+    for (const rel of scanFiles) {
+      if (/\.mts$/i.test(rel)) {
+        usesEsmSyntax = true;
+        break;
+      }
+      try {
+        const fileAbs = path.isAbsolute(rel) ? rel : path.join(realVerifyCwd, rel);
+        const src = fs.readFileSync(fileAbs, "utf-8");
+        if (/\bimport\.meta\b/.test(src) || TOP_LEVEL_AWAIT_RE.test(src)) {
+          usesEsmSyntax = true;
+          break;
+        }
+        if (/(?:from\s+["'][^"']+\.mjs["']|import\s*\(\s*["'][^"']+\.mjs["']\s*\))/.test(src)) {
+          referencesLocalMjs = true;
+        }
+      } catch {}
+    }
+    if (!usesEsmSyntax && referencesLocalMjs && workspaceHasAsyncMjsModules(realVerifyCwd)) {
+      usesEsmSyntax = true;
+    }
+  }
 
-  const moduleMode = usesEsmSyntax ? "NodeNext" : "CommonJS";
-  const moduleResMode = usesEsmSyntax ? "NodeNext" : "Node";
+  // Use `ESNext` + `Bundler` when ESM is required so `tsc` ALWAYS emits pure ESM `import` statements
+  // into `tsOutDir` (whose `package.json` has `"type": "module"`) even when `realVerifyCwd/package.json`
+  // omits `"type": "module"` (prevents NodeNext emitting CJS `require()` into an ESM scratch dir!).
+  const moduleMode = usesEsmSyntax ? "ESNext" : "CommonJS";
+  const moduleResMode = usesEsmSyntax ? "Bundler" : "Node";
   fs.writeFileSync(
     path.join(tsOutDir, "package.json"),
     JSON.stringify({ type: usesEsmSyntax ? "module" : "commonjs" }),
@@ -646,8 +1145,11 @@ function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, exc
   const typeRoots = [];
   const wsTypes = path.join(realVerifyCwd, "node_modules", "@types");
   const portalTypes = path.join(PORTAL_ROOT_DEFAULT, "node_modules", "@types");
-  if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(wsTypes));
-  if (fs.existsSync(portalTypes) && !typeRoots.includes(toPosix(portalTypes))) typeRoots.push(toPosix(portalTypes));
+  if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(realpathNative(wsTypes)));
+  if (fs.existsSync(portalTypes)) {
+    const realPortalTypes = toPosix(realpathNative(portalTypes));
+    if (!typeRoots.includes(realPortalTypes)) typeRoots.push(realPortalTypes);
+  }
 
   const wsTsconfigPath = path.join(realVerifyCwd, "tsconfig.json");
   const hasWsTsconfig = fs.existsSync(wsTsconfigPath);
@@ -663,10 +1165,13 @@ function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, exc
     excludeList.push(`${realVerifyPosix}/tests/runtime-v2.test.ts`);
   }
 
-  // V26-HIGH-02 & V26-MED-01: Explicitly force `noCheck: false` and `composite: false` so tsconfig.json cannot disable typechecking or break emit!
+  // V26-HIGH-02 & V26-MED-01 + BGS v2.6 P2 #3:
+  // Explicitly force `noCheck: false`, `composite: false`, and `allowJs: true` so strict TS projects importing local
+  // `.mjs`/`.js`/`.cjs` modules (e.g. `../calculator.mjs`) compile & mirror cleanly into `tsOutDir`!
   const compilerOptions = {
     noCheck: false,
     composite: false,
+    allowJs: true,
     noEmit: false,
     emitDeclarationOnly: false,
     declaration: false,
@@ -705,7 +1210,7 @@ function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, exc
 
   const compileRes = spawnSync(
     process.execPath,
-    buildTscSpawnArgs(tscBin, ["-p", verifierTsconfigPath], realVerifyCwd, realScratchTmp),
+    buildTscSpawnArgs(tscBin, ["-p", verifierTsconfigPath], realVerifyCwd, realScratchTmp, groupRoot),
     {
       cwd: realVerifyCwd,
       env: sandboxEnv,
@@ -726,6 +1231,29 @@ function compileTsTestsToScratch(realVerifyCwd, realScratchTmp, tsTestFiles, exc
       stdout: compileStdout,
       stderr: `[FAIL-CLOSED] TypeScript test compilation failed (exit ${compileExit}):\n${compileStdout}\n${compileStderr}`.trim(),
     };
+  }
+
+  // Mirror local JS/MJS/CJS/JSON modules into tsOutDir AFTER `tsc` emit (never overwriting emitted JS files)
+  mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir);
+
+  // v2.7 Red-Team (V27-MED-03 + V27-R2-CRIT-01): Link workspace `node_modules` into `tsOutDir/node_modules` so ESM compiled TS tests
+  // (which ignore `NODE_PATH`) resolve workspace dependencies cleanly (normal OR validated Windows junctioned `node_modules`)!
+  const wsNodeModulesDir = path.join(realVerifyCwd, "node_modules");
+  if (fs.existsSync(wsNodeModulesDir)) {
+    const realTscNodeModules = path.resolve(realpathNative(tscBin), "..", "..", "..");
+    const wsNmReal = realpathNative(wsNodeModulesDir);
+    const allowedWsNm =
+      isPathContainedReal(realVerifyCwd, wsNmReal)
+        ? wsNmReal
+        : resolveSafeWorkspaceNodeModulesReadDir(realVerifyCwd, realTscNodeModules, groupRoot);
+    if (allowedWsNm) {
+      const scratchNmLink = path.join(tsOutDir, "node_modules");
+      if (!fs.existsSync(scratchNmLink)) {
+        try {
+          fs.symlinkSync(allowedWsNm, scratchNmLink, process.platform === "win32" ? "junction" : "dir");
+        } catch {}
+      }
+    }
   }
 
   const compiledFiles = [];
@@ -798,7 +1326,7 @@ function resolveVerifyCwd(db, groupRoot, run, explicitCwd, policySnap = {}) {
   return PORTAL_ROOT_DEFAULT;
 }
 
-function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
+function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}, groupRoot = GROUP_ROOT_DEFAULT) {
   const startedMs = Date.now();
   const normalized = String(checkName || "").trim().toLowerCase();
   const childEnv = buildSanitizedChildEnv();
@@ -808,6 +1336,19 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
     const tsconfigPath = path.join(verifyCwd, "tsconfig.json");
     const tscBin = findTrustedTscBinary();
     const realVerifyCwd = realpathNative(verifyCwd);
+    const realTscNodeModules = tscBin ? path.resolve(realpathNative(tscBin), "..", "..", "..") : "";
+    const wsSymlinkAudit = auditWorkspaceSymlinksBeforeExec(realVerifyCwd, realTscNodeModules, groupRoot, excludePortalMetaSuite);
+    if (!wsSymlinkAudit.ok) {
+      return {
+        check_name: checkName,
+        command: "tsc --noEmit (blocked by symlink security audit)",
+        exit_code: 1,
+        passed: false,
+        duration_ms: Date.now() - startedMs,
+        stdout: "",
+        stderr: wsSymlinkAudit.reason,
+      };
+    }
     const tsFiles = [];
     collectTsFilesRecursive(realVerifyCwd, "", tsFiles);
     const jsFiles = [];
@@ -859,10 +1400,37 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
           const typeRoots = [];
           const wsTypes = path.join(realVerifyCwd, "node_modules", "@types");
           const portalTypes = path.join(PORTAL_ROOT_DEFAULT, "node_modules", "@types");
-          if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(wsTypes));
-          if (fs.existsSync(portalTypes) && !typeRoots.includes(toPosix(portalTypes))) typeRoots.push(toPosix(portalTypes));
+          if (fs.existsSync(wsTypes)) typeRoots.push(toPosix(realpathNative(wsTypes)));
+          if (fs.existsSync(portalTypes)) {
+            const realPortalTypes = toPosix(realpathNative(portalTypes));
+            if (!typeRoots.includes(realPortalTypes)) typeRoots.push(realPortalTypes);
+          }
+
+          // v2.7 Red-Team (V27-HIGH-04): Parse JSONC `tsconfig.json` (comments, trailing commas, local extends)
+          // using trusted TypeScript parser so valid NodeNext/Node16 configs NEVER hit `TS5109`!
+          let wsHasModuleResolution = false;
+          let wsHasEsModuleInterop = false;
+          let wsHasAllowSynthetic = false;
+          let wsHasAllowImportingTsExtensions = false;
+          let wsModuleLower = "";
+          if (fs.existsSync(tsconfigPath)) {
+            const wsOpts = resolveWorkspaceTsconfigCompilerOptions(tsconfigPath, realVerifyCwd);
+            wsHasModuleResolution = wsOpts.moduleResolution !== undefined;
+            wsHasEsModuleInterop = wsOpts.esModuleInterop !== undefined;
+            wsHasAllowSynthetic = wsOpts.allowSyntheticDefaultImports !== undefined;
+            wsHasAllowImportingTsExtensions = wsOpts.allowImportingTsExtensions !== undefined;
+            wsModuleLower = String(wsOpts.module || "").toLowerCase();
+          }
 
           const tcCfgPath = path.join(realTcScratch, "tsconfig.typecheck.json");
+          const fallbackModuleResolution =
+            wsModuleLower === "nodenext" || wsModuleLower === "node18" || wsModuleLower === "node20"
+              ? "NodeNext"
+              : wsModuleLower === "node16"
+              ? "Node16"
+              : wsModuleLower === "preserve"
+              ? "Bundler"
+              : "Node";
           const tcCfg = {
             ...(fs.existsSync(tsconfigPath) ? { extends: toPosix(path.join(realVerifyCwd, "tsconfig.json")) } : {}),
             compilerOptions: {
@@ -875,10 +1443,18 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
                     target: "ES2022",
                     module: "CommonJS",
                     moduleResolution: "Node",
+                    allowJs: true,
+                    allowImportingTsExtensions: true,
                     esModuleInterop: true,
+                    allowSyntheticDefaultImports: true,
                     skipLibCheck: true,
                   }
-                : {}),
+                : {
+                    ...(!wsHasModuleResolution ? { moduleResolution: fallbackModuleResolution } : {}),
+                    ...(!wsHasEsModuleInterop ? { esModuleInterop: true } : {}),
+                    ...(!wsHasAllowSynthetic ? { allowSyntheticDefaultImports: true } : {}),
+                    ...(!wsHasAllowImportingTsExtensions ? { allowImportingTsExtensions: true } : {}),
+                  }),
               ...(typeRoots.length > 0 ? { typeRoots } : {}),
             },
             include: [
@@ -903,7 +1479,7 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
 
         const res = spawnSync(
           process.execPath,
-          buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realTcScratch),
+          buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realTcScratch, groupRoot),
           {
             cwd: realVerifyCwd,
             env: tcEnv,
@@ -1112,18 +1688,37 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
       };
     }
 
-    // V25-MED-03 + v2.6 + Red-Team Fix (V26-CRIT-01, V26-HIGH-04, V26-R2-HIGH-01):
-    // Sandbox ALL untrusted workspace tests (JS + compiled TS), executing EACH file in its own isolated `--permission` child:
+    // V25-MED-03 + v2.6 + v2.7 Red-Team Fix (V26-CRIT-01, V26-HIGH-04, V26-R2-HIGH-01, V27-R3-CRIT-01):
+    // 1. Fail-closed pre-execution symlink/junction audit across ENTIRE `realVerifyCwd` BEFORE spawning any child!
+    const realVerifyCwd = realpathNative(verifyCwd);
+    const trustedTscBin = findTrustedTscBinary();
+    const realTscNodeModules = trustedTscBin ? path.resolve(realpathNative(trustedTscBin), "..", "..", "..") : "";
+    const wsSymlinkAudit = auditWorkspaceSymlinksBeforeExec(realVerifyCwd, realTscNodeModules, groupRoot, excludePortalMetaSuite);
+    if (!wsSymlinkAudit.ok) {
+      return {
+        check_name: checkName,
+        command: "node --test (blocked by symlink security audit)",
+        exit_code: 1,
+        passed: false,
+        duration_ms: Date.now() - startedMs,
+        stdout: "",
+        stderr: wsSymlinkAudit.reason,
+      };
+    }
+
+    // 2. Sandbox ALL untrusted workspace tests (JS + compiled TS), executing EACH file in its own isolated `--permission` child:
     // - Pass the per-file cryptographic random nonce strictly via stdin (NEVER in execArgv/argv/env/disk!)
     // - Capture bound OS-level `fs.writeSync(1, ...)`, `process.exit`, and `JSON.stringify` BEFORE loading untrusted test code
     //   so neither `process.execArgv` scraping nor `process.stdout.write`/`process.exitCode` monkey-patching can forge PASS!
     const scratchTmp = fs.mkdtempSync(path.join(os.tmpdir(), "nextai-verify-sandbox-"));
-    const realVerifyCwd = realpathNative(verifyCwd);
     const realScratchTmp = realpathNative(scratchTmp);
     const sandboxEnv = buildSanitizedChildEnv(realScratchTmp);
     const nodeMajor = Number(String(process.versions.node || "0").split(".")[0] || 0);
+    const safeWsNodeModules = wsSymlinkAudit.safeWsNodeModules;
     const wsNodeModules = path.join(realVerifyCwd, "node_modules");
-    if (fs.existsSync(wsNodeModules)) {
+    if (safeWsNodeModules) {
+      sandboxEnv.NODE_PATH = safeWsNodeModules;
+    } else if (fs.existsSync(wsNodeModules) && isPathContainedReal(realVerifyCwd, wsNodeModules)) {
       sandboxEnv.NODE_PATH = wsNodeModules;
     }
 
@@ -1148,7 +1743,8 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
           realScratchTmp,
           tsTestFiles,
           excludePortalMetaSuite,
-          sandboxEnv
+          sandboxEnv,
+          groupRoot
         );
         if (!comp.ok) {
           return {
@@ -1195,12 +1791,14 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
           "})();",
         ].join("\n");
 
+        const unitReadDirs = Array.from(
+          new Set([realVerifyCwd, realScratchTmp, safeWsNodeModules].filter(Boolean))
+        );
         const nodeArgs =
           nodeMajor >= 22
             ? [
                 "--permission",
-                `--allow-fs-read=${realVerifyCwd}`,
-                `--allow-fs-read=${realScratchTmp}`,
+                ...unitReadDirs.map((d) => `--allow-fs-read=${d}`),
                 `--allow-fs-write=${realScratchTmp}`,
                 "-e",
                 inlineRunner,
@@ -1254,6 +1852,10 @@ function runMachineCheckCommand(checkName, verifyCwd, policySnap = {}) {
         }
       }
     } finally {
+      try {
+        const scratchNmLink = path.join(realScratchTmp, "_ts_compiled", "node_modules");
+        if (fs.existsSync(scratchNmLink)) fs.unlinkSync(scratchNmLink);
+      } catch {}
       try {
         fs.rmSync(scratchTmp, { recursive: true, force: true });
       } catch {}
@@ -1474,7 +2076,7 @@ export async function verifyCompletedRun(opts) {
     // 1. Execute all required machine checks on the actual workspace code!
     const checkResults = [];
     for (const chk of machineChecks) {
-      const res = runMachineCheckCommand(chk, verifyCwd, policySnap);
+      const res = runMachineCheckCommand(chk, verifyCwd, policySnap, groupRoot);
       checkResults.push(res);
     }
 

@@ -145,19 +145,41 @@ function escapeHtml(str: string): string {
 }
 
 function stripMdInline(line: string): string {
-  let s = String(line || "");
+  // BGS v2.6 P2 #5 + v2.7 Red-Team (V27-MED-04):
+  // 1. Protect multi-backtick & single-backtick inline code spans FIRST (`*.test.ts`, ``a * b``).
+  // 2. Protect backslash-escaped Markdown punctuation (`\*`, `\_`, etc.) so `\*giữ nguyên\*` -> `*giữ nguyên*`.
+  // 3. Unwrap ONLY well-formed flanking Markdown emphasis with strict boundary guards so arithmetic
+  //    (`12 * 3 = 36`, `2*3*4`, `a*b*c`) and comma-separated globs (`*.test.ts,*.spec.ts`) are NEVER mangled!
+  const protectedTokens: string[] = [];
+  const stash = (val: string) => {
+    const idx = protectedTokens.length;
+    protectedTokens.push(val);
+    return `\u0000TOK_${idx}\u0000`;
+  };
+
+  let s = String(line || "").replace(/(`+)([\s\S]*?)\1/g, (_m, _ticks, inner) => {
+    let text = String(inner);
+    if (text.length >= 2 && text.startsWith(" ") && text.endsWith(" ") && text.trim().length > 0) {
+      text = text.slice(1, -1);
+    }
+    return stash(text);
+  });
+
+  s = s.replace(/\\([\\`*_{}[\]()#+\-.!|])/g, (_m, ch) => stash(String(ch)));
+
   for (let pass = 0; pass < 4; pass++) {
     const next = s
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
-      .replace(/\*\*\*([\s\S]+?)\*\*\*/g, "$1")
-      .replace(/\*\*([\s\S]+?)\*\*/g, "$1")
-      .replace(/__([^_]+)__/g, "$1")
-      .replace(/`([^`]+)`/g, "$1")
-      .replace(/\*([^*]+)\*/g, "$1");
+      .replace(/\[([^\]]+)\]\((?:<([^>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+))\)/g, (_m, txt, u1, u2) => `${txt} (${u1 || u2})`)
+      .replace(/\*\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*\*/g, "$1")
+      .replace(/\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*/g, "$1")
+      .replace(/(^|[^\w])__([^\s_](?:[\s\S]*?[^\s_])?)__(?=$|[^\w])/g, "$1$2")
+      .replace(/(^|[\s(\[{"'—–-])\*([^\s*.](?:[^*]*?[^\s*])?)\*(?=$|[\s.,;:!?)\]}"'—–-])/g, "$1$2");
     if (next === s) break;
     s = next;
   }
-  return s.replace(/[*`]/g, "").replace(/""+/g, "").trim();
+
+  s = s.replace(/\u0000TOK_(\d+)\u0000/g, (_m, idxStr) => protectedTokens[Number(idxStr)] ?? "");
+  return s.trim();
 }
 
 function isMdTableDivider(line: string): boolean {
@@ -167,8 +189,9 @@ function isMdTableDivider(line: string): boolean {
 
 function normalizeReportImageSrc(rawSrc: string): string | null {
   const s = String(rawSrc || "").trim().replace(/^<|>$/g, "");
-  if (!s) return null;
+  if (!s || /["'<>\r\n]/.test(s)) return null;
   if (s.startsWith("/api/") || s.startsWith("https://") || s.startsWith("http://") || s.startsWith("data:image/")) {
+    if (/\s/.test(s)) return null;
     return s;
   }
   const clean = s.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
@@ -334,28 +357,77 @@ function parseReportBlocks(ext: string, content: string): ParsedBlock[] {
       continue;
     }
 
-    // Standalone or bulleted Markdown image: ![alt](url) or - ![alt](url)
-    const imgMatch = trimmed.match(/^(?:[-*+]\s+)?!\[([^\]]*)\]\(([^)]+)\)$/);
-    if (imgMatch) {
-      const src = normalizeReportImageSrc(imgMatch[2]);
-      if (src) {
-        blocks.push({ type: "image", alt: stripMdInline(imgMatch[1]) || "Hình ảnh báo cáo", src });
-        i++;
-        continue;
+    // BGS v2.6 P2 #5 + v2.7 Red-Team (V27-MED-05):
+    // 1. Detect heading/bullet/blockquote structure FIRST so `## Minh họa ![Ảnh](...)` preserves H2!
+    // 2. Mask inline code spans & escaped `\!` BEFORE scanning for Markdown images so `` `![Alt](OUT/x.png)` `` stays text!
+    // 3. Support balanced parentheses (`OUT/chart_(1).png`) and `<...>` wrapped URLs!
+    // 4. Emit text and image blocks in EXACT left-to-right interleaved order (never scrambling captions)!
+    const preHeading = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    const preBullet = !preHeading ? trimmed.match(/^(?:[-*+]|\d+\.)\s+(.+)$/) : null;
+    const preKind: "heading" | "bullet" | "paragraph" = preHeading ? "heading" : preBullet ? "bullet" : "paragraph";
+    const preHeadingLevel = (preHeading ? Math.min(3, preHeading[1].length) : 2) as 1 | 2 | 3;
+    const preBody = preHeading ? preHeading[2] : preBullet ? preBullet[1] : trimmed.replace(/^>\s*/, "");
+
+    const maskedSpans: string[] = [];
+    const maskedBody = preBody
+      .replace(/(`+)([\s\S]*?)\1/g, (m) => {
+        const idx = maskedSpans.length;
+        maskedSpans.push(m);
+        return `\u0000ICODE_${idx}\u0000`;
+      })
+      .replace(/\\!/g, (m) => {
+        const idx = maskedSpans.length;
+        maskedSpans.push(m);
+        return `\u0000ICODE_${idx}\u0000`;
+      });
+    const restoreMasked = (txt: string) =>
+      txt.replace(/\u0000ICODE_(\d+)\u0000/g, (_m, idxStr) => maskedSpans[Number(idxStr)] ?? "");
+
+    const imgRegex = /!\[([^\]]*)\]\((?:<([^>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+))\)/g;
+    const matchedImages: Array<{ start: number; end: number; alt: string; src: string }> = [];
+    let mImg: RegExpExecArray | null;
+    while ((mImg = imgRegex.exec(maskedBody)) !== null) {
+      const rawUrl = restoreMasked(mImg[2] || mImg[3] || "");
+      const normSrc = normalizeReportImageSrc(rawUrl);
+      if (normSrc) {
+        matchedImages.push({
+          start: mImg.index,
+          end: mImg.index + mImg[0].length,
+          alt: stripMdInline(restoreMasked(mImg[1])) || "Hình ảnh báo cáo",
+          src: normSrc,
+        });
       }
     }
-
-    // Inline Markdown image embedded inside a line/bullet: extract image block cleanly!
-    const inlineImgMatch = trimmed.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-    if (inlineImgMatch) {
-      const src = normalizeReportImageSrc(inlineImgMatch[2]);
-      if (src) {
-        const textOnly = stripMdInline(trimmed.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/^(?:[-*+]\s+|>\s*)/, ""));
-        if (textOnly) blocks.push({ type: "paragraph", text: textOnly });
-        blocks.push({ type: "image", alt: stripMdInline(inlineImgMatch[1]) || "Hình ảnh báo cáo", src });
-        i++;
-        continue;
+    if (matchedImages.length > 0) {
+      let cursor = 0;
+      let emittedLead = false;
+      for (const im of matchedImages) {
+        const segText = stripMdInline(restoreMasked(maskedBody.slice(cursor, im.start)));
+        if (segText) {
+          if (!emittedLead && preKind === "heading") {
+            blocks.push({ type: "heading", level: preHeadingLevel, text: segText });
+          } else if (!emittedLead && preKind === "bullet") {
+            blocks.push({ type: "bullet", text: segText });
+          } else {
+            blocks.push({ type: "paragraph", text: segText });
+          }
+          emittedLead = true;
+        }
+        blocks.push({ type: "image", alt: im.alt, src: im.src });
+        cursor = im.end;
       }
+      const tailText = stripMdInline(restoreMasked(maskedBody.slice(cursor)));
+      if (tailText) {
+        if (!emittedLead && preKind === "heading") {
+          blocks.push({ type: "heading", level: preHeadingLevel, text: tailText });
+        } else if (!emittedLead && preKind === "bullet") {
+          blocks.push({ type: "bullet", text: tailText });
+        } else {
+          blocks.push({ type: "paragraph", text: tailText });
+        }
+      }
+      i++;
+      continue;
     }
 
     // Headings (H1 to H4)

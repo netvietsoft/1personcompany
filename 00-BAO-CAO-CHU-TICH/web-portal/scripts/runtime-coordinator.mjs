@@ -1444,11 +1444,13 @@ function projectHrAndPostTaskLedgersInWorker(root, operationId, task, payload, d
 
       if (dept?.path) {
         const deptLogPath = path.join(root, dept.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
-        fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
-        const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
-        if (!hasEntry(deptText)) {
-          fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
-        }
+        withFileLock(deptLogPath, () => {
+          fs.mkdirSync(path.dirname(deptLogPath), { recursive: true });
+          const deptText = fs.existsSync(deptLogPath) ? fs.readFileSync(deptLogPath, "utf-8") : "";
+          if (!hasEntry(deptText)) {
+            fs.appendFileSync(deptLogPath, JSON.stringify(record) + "\n", "utf-8");
+          }
+        });
       }
 
       const lessonsStore = readJsonSafe(lessonsPath, { schema_version: "1.0.0", lessons: [] });
@@ -1541,33 +1543,54 @@ function pruneExpiredDeptPostTaskLogsBestEffort() {
       if (!d?.path) continue;
       const logsPath = path.join(GROUP_ROOT, d.path, "BAO-CAO", "POST_TASK_LOGS.jsonl");
       if (!fs.existsSync(logsPath)) continue;
-      const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
-      const kept = [];
-      let removed = 0;
-      for (const line of lines) {
-        try {
-          const obj = JSON.parse(line);
-          const rawTs = String(obj?.timestamp || "").trim();
-          let tsMs = NaN;
-          if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(rawTs)) {
-            tsMs = Date.parse(rawTs.replace(" ", "T") + "+07:00");
-          } else if (rawTs) {
-            tsMs = Date.parse(rawTs);
-          }
-          if (Number.isFinite(tsMs) && tsMs < cutoffMs) {
+      withFileLock(logsPath, () => {
+        if (!fs.existsSync(logsPath)) return;
+        const lines = fs.readFileSync(logsPath, "utf-8").split(/\r?\n/).filter((l) => l.trim());
+        const kept = [];
+        let removed = 0;
+        for (const line of lines) {
+          try {
+            const obj = JSON.parse(line);
+            const rawTs = String(obj?.timestamp || "").trim();
+            let tsMs = NaN;
+            if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(rawTs)) {
+              tsMs = Date.parse(rawTs.replace(" ", "T") + "+07:00");
+            } else if (rawTs) {
+              tsMs = Date.parse(rawTs);
+            }
+            if (Number.isFinite(tsMs) && tsMs < cutoffMs) {
+              removed++;
+              continue;
+            }
+            kept.push(obj);
+          } catch {
             removed++;
-            continue;
           }
-          kept.push(obj);
-        } catch {
-          removed++;
         }
-      }
-      if (removed > 0) {
-        const tmp = `${logsPath}.tmp.${process.pid}.${Date.now()}`;
-        fs.writeFileSync(tmp, kept.length > 0 ? kept.map((r) => JSON.stringify(r)).join("\n") + "\n" : "", "utf-8");
-        fs.renameSync(tmp, logsPath);
-      }
+        if (removed > 0) {
+          const tmp = `${logsPath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString("hex")}`;
+          const sab = new SharedArrayBuffer(4);
+          const ia = new Int32Array(sab);
+          try {
+            fs.writeFileSync(tmp, kept.length > 0 ? kept.map((r) => JSON.stringify(r)).join("\n") + "\n" : "", "utf-8");
+            for (let attempt = 0; attempt < 6; attempt++) {
+              try {
+                fs.renameSync(tmp, logsPath);
+                break;
+              } catch (e) {
+                if ((e?.code !== "EPERM" && e?.code !== "EBUSY" && e?.code !== "EACCES") || attempt === 5) throw e;
+                try {
+                  Atomics.wait(ia, 0, 0, 20 * (attempt + 1));
+                } catch {}
+              }
+            }
+          } finally {
+            try {
+              if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+            } catch {}
+          }
+        }
+      });
     }
   } catch {}
 }

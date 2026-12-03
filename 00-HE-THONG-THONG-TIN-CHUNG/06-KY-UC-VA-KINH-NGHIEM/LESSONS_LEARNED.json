@@ -2,6 +2,83 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-067",
+      "timestamp": "2026-12-03 18:53:15",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "NEXTAI-V27-AUDIT-CLOSURE",
+      "lesson": "Tren Windows Node 24, --permission kiem tra prefix truoc khi NTFS giai junction, nen bat buoc chay tien kiem lstatSync fail-closed toan workspace truoc khi spawn tsc/node; moi writer JSONL (ke ca Python enforcer) phai dung chung giao thuc .lock va ID co hau to ngau nhien.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-066",
+      "timestamp": "2026-12-03 18:33:15",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-18H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-065",
+      "timestamp": "2026-12-03 17:33:14",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-17H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-064",
+      "timestamp": "2026-12-03 16:33:13",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-16H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-063",
+      "timestamp": "2026-12-03 16:19:38",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "BichTram",
+      "task_id": "PORTAL-KNOWLEDGE-INWEB-EDIT",
+      "lesson": "Khi nhieu cong ty dung chung MySQL database (nextai_corp), khoa doc_key trong bang mirror phai gan prefix company_id de tach biet lich su phien ban va tranh ghi de cheo.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-062",
+      "timestamp": "2026-12-03 15:43:27",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-ADHOC-RECHECK-V26-A92E8FC-20261203",
+      "lesson": "Kiểm hai lượt kế tiếp khi chất lượng dữ liệu thay đổi, thử cả dự án đúng trong verifier, và kiểm sổ hậu kiểm khi hai writer cùng thao tác.",
+      "related_error": "Watchdog đề xuất SCALE khi mất POS và giữ RESOLVED sau khi dữ liệu đổi sang mức nghiêm trọng. Verifier thiếu module MJS của test TS hợp lệ. Hậu kiểm sổ phòng xóa nhầm entry cùng giây hoặc mất append mới khi prune. Xuất HTML làm mất dấu và ảnh.",
+      "distilled_error_id": "ERR-031"
+    },
+    {
+      "lesson_id": "LSN-061",
+      "timestamp": "2026-12-03 15:32:39",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-03-15H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
       "lesson_id": "LSN-060",
       "timestamp": "2026-12-03 15:09:02",
       "department_id": "orch-san-pham-cong-nghe",

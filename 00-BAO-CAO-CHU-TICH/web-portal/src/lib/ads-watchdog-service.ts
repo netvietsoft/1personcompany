@@ -183,6 +183,8 @@ export interface HourlyAdsAlert {
   ack_note?: string;
   acknowledged_spend_vnd?: number;
   acknowledged_severity?: AdsAlertSeverity;
+  acknowledged_date?: string;
+  acknowledged_revenue_missing?: boolean;
   stale_due_to_api_error?: boolean;
   pending_reconciliation?: boolean;
   reconciliation_note?: string;
@@ -213,6 +215,10 @@ export interface HourlyAdsDataCoverage {
   missing_token_network_ids: AdsNetworkId[];
   last_success_by_network: Record<AdsNetworkId, string>;
   safe_to_evaluate_all: boolean;
+  pos_configured?: boolean;
+  pos_ok?: boolean;
+  pos_error?: string;
+  last_pos_success_at?: string;
 }
 
 export interface HourlyAdsPosStoreSummary {
@@ -312,6 +318,21 @@ export interface AdsWatchdogStore {
   hourly_runs?: HourlyAdsWatchdogRun[];
   active_alerts?: HourlyAdsAlert[];
   last_success_by_network?: Partial<Record<AdsNetworkId, string>>;
+  last_pos_success_at?: string;
+  last_pos_by_entity?: Record<
+    string,
+    {
+      confirmed_orders: number;
+      confirmed_revenue_vnd: number;
+      cancelled_orders: number;
+      cancelled_revenue_vnd: number;
+      returned_orders: number;
+      returned_revenue_vnd: number;
+      date: string;
+      updated_at: string;
+    }
+  >;
+  acknowledged_holds?: Record<string, HourlyAdsAlert>;
   watchdog_logs: Array<{
     timestamp: string;
     level: "INFO" | "WARN" | "ACTION";
@@ -2493,16 +2514,34 @@ export function evaluateAdsLossAndAdjustmentAlerts(
     let reconciliationNote = "";
 
     if (e.pos_meta_conflict) {
-      // v2.6 Fix (P1 #3): NEVER fall back to Meta Pixel to recommend SCALE_UP when POS contradicts Meta (e.g. cancelled/returned orders)!
-      severity = "WARN_ADJUST";
-      actionLabel = "LỆCH META × POS — CHỜ ĐỐI SOÁT";
+      // v2.6 Fix (P1 #3) + v2.7 Red-Team (V27-HIGH-02):
+      // NEVER fall back to Meta Pixel to recommend SCALE_UP when POS contradicts Meta or is unavailable!
+      // AND NEVER downgrade an indisputable CRITICAL_PAUSE loss (where BOTH confirmed POS and optimistic Meta Pixel
+      // ceiling are STILL below min_roas_pause / zero-order burn) to WARN_ADJUST during a POS outage!
       pendingReconciliation = true;
       reconciliationNote =
         e.pos_conflict_note ||
         `Đối soát lệch Meta Pixel (${e.meta_pixel_orders ?? 0} đơn / ${fmtVnd(e.meta_pixel_revenue_vnd ?? 0)}) vs Pancake POS (${e.pos_confirmed_orders ?? 0} đơn xác nhận / ${fmtVnd(e.pos_confirmed_revenue_vnd ?? 0)}, ${e.pos_cancelled_orders ?? 0} đơn hủy / ${fmtVnd(e.pos_cancelled_revenue_vnd ?? 0)}).`;
-      reason = `Chi ${fmtVnd(e.spend_vnd)} — ${reconciliationNote}`;
-      recommendedAction =
-        "CHẶN TĂNG NGÂN SÁCH (SCALE_UP): giữ nguyên hoặc giảm nhẹ ngân sách, kiểm tra đối soát ngay nguyên nhân hủy/hoàn đơn trên Pancake POS với Meta Pixel trước khi quyết định tắt hoặc tăng ngân sách.";
+      const ceilingOrders = Math.max(e.orders, e.meta_pixel_orders ?? 0);
+      const ceilingRev = Math.max(e.revenue_vnd, e.meta_pixel_revenue_vnd ?? 0);
+      const ceilingRoas = e.spend_vnd > 0 ? Number((ceilingRev / e.spend_vnd).toFixed(2)) : 0;
+      const indisputableCriticalLoss =
+        (e.spend_vnd >= thresholds.burn_zero_order_spend_vnd && (ceilingOrders === 0 || ceilingRev <= 0)) ||
+        (e.spend_vnd >= thresholds.loss_min_spend_vnd && ceilingRoas < thresholds.min_roas_pause);
+
+      if (indisputableCriticalLoss) {
+        severity = "CRITICAL_PAUSE";
+        actionLabel = "ROAS LỖ (CHỜ ĐỐI SOÁT POS) — TẮT NGAY";
+        reason = `Chi ${fmtVnd(e.spend_vnd)} — cả số POS xác nhận (${fmtVnd(e.revenue_vnd)}, ROAS ${e.roas}x) lẫn trần Meta Pixel (${fmtVnd(ceilingRev)}, ROAS ${ceilingRoas}x) đều dưới ngưỡng cắt lỗ ${thresholds.min_roas_pause}x. ${reconciliationNote}`;
+        recommendedAction =
+          "Tạm tắt hoặc hạ ngay 50% ngân sách (lỗ chắc chắn theo cả Meta lẫn POS), đồng thời đối soát lại Pancake POS khi kết nối phục hồi.";
+      } else {
+        severity = "WARN_ADJUST";
+        actionLabel = "LỆCH META × POS — CHỜ ĐỐI SOÁT";
+        reason = `Chi ${fmtVnd(e.spend_vnd)} — ${reconciliationNote}`;
+        recommendedAction =
+          "CHẶN TĂNG NGÂN SÁCH (SCALE_UP): giữ nguyên hoặc giảm nhẹ ngân sách, kiểm tra đối soát ngay nguyên nhân hủy/hoàn đơn trên Pancake POS với Meta Pixel trước khi quyết định tắt hoặc tăng ngân sách.";
+      }
       assignedTeam = "Nhóm Quảng Cáo";
     } else if (e.revenue_missing || (e.revenue_field_present === false && e.orders > 0)) {
       // v2.6 Fix (P1 #4): Distinguish missing provider revenue field from explicit 0 revenue — flag pending reconciliation instead of silently passing!
@@ -2692,6 +2731,8 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     const cfg = normalizeHourlyConfig(store.hourly_config);
     const prevLastSuccess: Partial<Record<AdsNetworkId, string>> = { ...(store.last_success_by_network || {}) };
     const prevActiveAlerts: HourlyAdsAlert[] = Array.isArray(store.active_alerts) ? store.active_alerts : [];
+    const prevLastPosSuccess = String(store.last_pos_success_at || "");
+    const prevPosByEntity = store.last_pos_by_entity || {};
     const leads = resolveMarketingTeamLeads();
     const adsLead = leads.ads_lead;
     const director = leads.director;
@@ -2726,6 +2767,22 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         adsCfgForPos.pancakeToken &&
         adsCfgForPos.pancakeToken !== "PASTE_YOUR_PANCAKE_TOKEN_HERE"
     );
+    // BGS v2.6 P1 #1 + v2.7 Red-Team (V27-MED-01, V27-HIGH-01):
+    // When Pancake POS is configured but returns HTTP 503/error, NEVER fall back to unverified Meta Pixel purchases
+    // to recommend SCALE_UP! Carry forward same-day last known POS snapshot ONLY when POS is unavailable.
+    // When POS IS healthy (`livePancake.ok`), rebuild `updatedPosByEntity` strictly from live POS so cleared/0-order
+    // campaigns NEVER keep stale snapshots that could resurrect on a later POS 503!
+    const posReconcileUnavailable = Boolean(pancakeConfigured && !livePancake.ok);
+    const updatedLastPosSuccess = livePancake.ok ? vn.fullStr : prevLastPosSuccess;
+    const priorPosSameDay: NonNullable<AdsWatchdogStore["last_pos_by_entity"]> = {};
+    for (const [k, snap] of Object.entries(prevPosByEntity)) {
+      if (snap && snap.date === vn.dateStr) {
+        priorPosSameDay[k] = snap;
+      }
+    }
+    const updatedPosByEntity: NonNullable<AdsWatchdogStore["last_pos_by_entity"]> = livePancake.ok
+      ? {}
+      : { ...priorPosSameDay };
     const campPosConflictMap = new Map<
       string,
       {
@@ -2740,24 +2797,61 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     >();
 
     for (const c of liveMeta.campaigns) {
+      const posKey = `CAMPAIGN:${c.campaign_id}`;
+      const priorPos = livePancake.ok ? undefined : priorPosSameDay[posKey];
       const p = livePancake.ok ? livePancake.byCampaign[c.campaign_id] : undefined;
-      const posReturnedOrders = p?.returned || 0;
-      const posReturnedRev = p?.rev_returned || 0;
-      const posConfirmedOrders = Math.max(0, (p?.confirmed_orders || 0) - posReturnedOrders);
-      const posConfirmedRev = Math.max(0, (p?.rev_confirmed || 0) - posReturnedRev);
-      const posCancelledOrders = p?.cancelled || 0;
-      const posCancelledRev = p?.rev_cancelled || 0;
+      const posReturnedOrders = livePancake.ok ? p?.returned || 0 : priorPos?.returned_orders || 0;
+      const posReturnedRev = livePancake.ok ? p?.rev_returned || 0 : priorPos?.returned_revenue_vnd || 0;
+      const posConfirmedOrders = livePancake.ok
+        ? Math.max(0, (p?.confirmed_orders || 0) - posReturnedOrders)
+        : priorPos?.confirmed_orders || 0;
+      const posConfirmedRev = livePancake.ok
+        ? Math.max(0, (p?.rev_confirmed || 0) - posReturnedRev)
+        : priorPos?.confirmed_revenue_vnd || 0;
+      const posCancelledOrders = livePancake.ok ? p?.cancelled || 0 : priorPos?.cancelled_orders || 0;
+      const posCancelledRev = livePancake.ok ? p?.rev_cancelled || 0 : priorPos?.cancelled_revenue_vnd || 0;
       const posLostOrders = posCancelledOrders + posReturnedOrders;
       const posLostRev = posCancelledRev + posReturnedRev;
-      const posMatchedAny = Boolean(p && (posConfirmedOrders > 0 || posLostOrders > 0));
+      const posMatchedAny = Boolean(livePancake.ok && p && (posConfirmedOrders > 0 || posLostOrders > 0));
+
+      if (livePancake.ok && p) {
+        updatedPosByEntity[posKey] = {
+          confirmed_orders: posConfirmedOrders,
+          confirmed_revenue_vnd: posConfirmedRev,
+          cancelled_orders: posCancelledOrders,
+          cancelled_revenue_vnd: posCancelledRev,
+          returned_orders: posReturnedOrders,
+          returned_revenue_vnd: posReturnedRev,
+          date: vn.dateStr,
+          updated_at: vn.fullStr,
+        };
+      }
 
       const adMapBlockedPosReconcile = Boolean(
         metaAdMapFailed && (livePancake.ok || pancakeConfigured) && (c.purchases > 0 || c.purchase_value > 0)
       );
-      const orders = livePancake.ok && posMatchedAny ? posConfirmedOrders : adMapBlockedPosReconcile ? 0 : c.purchases;
-      const rev = livePancake.ok && posMatchedAny ? posConfirmedRev : adMapBlockedPosReconcile ? 0 : c.purchase_value;
+      const posOutageBlockedReconcile = Boolean(
+        posReconcileUnavailable && (c.purchases > 0 || c.purchase_value > 0 || Boolean(priorPos))
+      );
+      const orders =
+        livePancake.ok && posMatchedAny
+          ? posConfirmedOrders
+          : posOutageBlockedReconcile
+          ? posConfirmedOrders
+          : adMapBlockedPosReconcile
+          ? 0
+          : c.purchases;
+      const rev =
+        livePancake.ok && posMatchedAny
+          ? posConfirmedRev
+          : posOutageBlockedReconcile
+          ? posConfirmedRev
+          : adMapBlockedPosReconcile
+          ? 0
+          : c.purchase_value;
       const posMetaConflict = Boolean(
         adMapBlockedPosReconcile ||
+          posOutageBlockedReconcile ||
           (livePancake.ok &&
             posMatchedAny &&
             ((posConfirmedOrders === 0 && posLostOrders > 0) ||
@@ -2765,7 +2859,9 @@ export async function runHourlyAdsWatchdogCycle(opts: {
                 (c.purchases > posConfirmedOrders || c.purchase_value > posConfirmedRev) &&
                 (posLostOrders >= posConfirmedOrders || (c.purchase_value > 0 && posConfirmedRev < c.purchase_value * 0.5)))))
       );
-      const posConflictNote = adMapBlockedPosReconcile
+      const posConflictNote = posOutageBlockedReconcile
+        ? `Mất kết nối đối soát Pancake POS (${livePancake.error || "API_ERROR"}) trong khi Meta Pixel báo ${c.purchases} đơn (${fmtVnd(c.purchase_value)})${priorPos ? `; giữ số POS xác nhận gần nhất lúc ${priorPos.updated_at} (${posConfirmedOrders} xác nhận ${fmtVnd(posConfirmedRev)}, ${posCancelledOrders} hủy, ${posReturnedOrders} hoàn)` : ""}. Treo đề xuất SCALE_UP chờ POS phục hồi.`
+        : adMapBlockedPosReconcile
         ? `Lỗi Meta API cấp ad (không đối chiếu được ad_id với Pancake POS) trong khi Meta Pixel báo ${c.purchases} đơn (${fmtVnd(c.purchase_value)}). Chặn SCALE_UP chờ đối soát.`
         : posMetaConflict
         ? `Meta Pixel báo ${c.purchases} đơn (${fmtVnd(c.purchase_value)}), nhưng Pancake POS khớp ${posConfirmedOrders} đơn xác nhận thuần (${fmtVnd(posConfirmedRev)}), ${posCancelledOrders} đơn hủy (${fmtVnd(posCancelledRev)})${posReturnedOrders > 0 ? ` và ${posReturnedOrders} đơn hoàn (${fmtVnd(posReturnedRev)})` : ""}. Chặn SCALE_UP chờ đối soát.`
@@ -2782,7 +2878,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       });
 
       const revFieldPresent =
-        livePancake.ok && posMatchedAny ? true : c.purchases > 0 ? Boolean(c.has_purchase_value_field) : true;
+        livePancake.ok && posMatchedAny ? true : posOutageBlockedReconcile ? true : c.purchases > 0 ? Boolean(c.has_purchase_value_field) : true;
 
       metaAttributedOrders += orders;
       metaAttributedRev += rev;
@@ -2805,7 +2901,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         roas: c.spend > 0 ? Number((rev / c.spend).toFixed(2)) : 0,
         meta_pixel_orders: c.purchases,
         meta_pixel_revenue_vnd: c.purchase_value,
-        ...(livePancake.ok
+        ...(livePancake.ok || (posOutageBlockedReconcile && Boolean(priorPos))
           ? {
               pos_confirmed_orders: posConfirmedOrders,
               pos_confirmed_revenue_vnd: posConfirmedRev,
@@ -2820,34 +2916,108 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       });
     }
     for (const a of liveMeta.adsets) {
+      const posKey = `ADSET:${a.adset_id || `${a.campaign_id}:${a.adset_name}`}`;
+      const priorPos = livePancake.ok ? undefined : priorPosSameDay[posKey];
       const pa = livePancake.ok && a.adset_id ? livePancake.byAdset[a.adset_id] : undefined;
       const parentInfo = campPosConflictMap.get(a.campaign_id);
-      const paReturnedOrders = pa?.returned_orders || 0;
-      const paReturnedRev = pa?.rev_returned || 0;
-      const paConfirmedOrders = Math.max(0, (pa?.confirmed_orders || 0) - paReturnedOrders);
-      const paConfirmedRev = Math.max(0, (pa?.rev_confirmed || 0) - paReturnedRev);
-      const paCancelledOrders = pa?.cancelled_orders || 0;
-      const paCancelledRev = pa?.rev_cancelled || 0;
-      const paMatchedAny = Boolean(pa && (paConfirmedOrders > 0 || paCancelledOrders > 0 || paReturnedOrders > 0));
-      const inheritParentConflict = Boolean(!paMatchedAny && parentInfo?.conflict);
+      const paReturnedOrders = livePancake.ok ? pa?.returned_orders || 0 : priorPos?.returned_orders || 0;
+      const paReturnedRev = livePancake.ok ? pa?.rev_returned || 0 : priorPos?.returned_revenue_vnd || 0;
+      const paConfirmedOrders = livePancake.ok
+        ? Math.max(0, (pa?.confirmed_orders || 0) - paReturnedOrders)
+        : priorPos?.confirmed_orders || 0;
+      const paConfirmedRev = livePancake.ok
+        ? Math.max(0, (pa?.rev_confirmed || 0) - paReturnedRev)
+        : priorPos?.confirmed_revenue_vnd || 0;
+      const paCancelledOrders = livePancake.ok ? pa?.cancelled_orders || 0 : priorPos?.cancelled_orders || 0;
+      const paCancelledRev = livePancake.ok ? pa?.rev_cancelled || 0 : priorPos?.cancelled_revenue_vnd || 0;
+      const paMatchedAny = Boolean(livePancake.ok && pa && (paConfirmedOrders > 0 || paCancelledOrders > 0 || paReturnedOrders > 0));
+      // v2.7 Red-Team (V27-HIGH-01): Only inherit campaign-level POS conflict onto an unmapped child adset
+      // when POS is live AND this child adset actually claims Meta purchases (NEVER onto a 0-order burning adset!).
+      const inheritParentConflict = Boolean(
+        livePancake.ok && !paMatchedAny && parentInfo?.conflict && (a.purchases > 0 || a.purchase_value > 0)
+      );
 
-      const posConfirmedOrders = paMatchedAny ? paConfirmedOrders : 0;
-      const posConfirmedRev = paMatchedAny ? paConfirmedRev : 0;
-      const posCancelledOrders = paMatchedAny ? paCancelledOrders : inheritParentConflict ? parentInfo!.cancelledOrders : 0;
-      const posCancelledRev = paMatchedAny ? paCancelledRev : inheritParentConflict ? parentInfo!.cancelledRev : 0;
-      const posReturnedOrders = paMatchedAny ? paReturnedOrders : inheritParentConflict ? parentInfo!.returnedOrders : 0;
-      const posReturnedRev = paMatchedAny ? paReturnedRev : inheritParentConflict ? parentInfo!.returnedRev : 0;
+      if (livePancake.ok && pa) {
+        updatedPosByEntity[posKey] = {
+          confirmed_orders: paConfirmedOrders,
+          confirmed_revenue_vnd: paConfirmedRev,
+          cancelled_orders: paCancelledOrders,
+          cancelled_revenue_vnd: paCancelledRev,
+          returned_orders: paReturnedOrders,
+          returned_revenue_vnd: paReturnedRev,
+          date: vn.dateStr,
+          updated_at: vn.fullStr,
+        };
+      }
+
+      // v2.7 Red-Team (V27-HIGH-01): NEVER fabricate parent campaign confirmed orders onto a child adset during POS 503!
+      const posConfirmedOrders = paMatchedAny
+        ? paConfirmedOrders
+        : posReconcileUnavailable && priorPos
+        ? priorPos.confirmed_orders
+        : 0;
+      const posConfirmedRev = paMatchedAny
+        ? paConfirmedRev
+        : posReconcileUnavailable && priorPos
+        ? priorPos.confirmed_revenue_vnd
+        : 0;
+      const posCancelledOrders = paMatchedAny
+        ? paCancelledOrders
+        : posReconcileUnavailable && priorPos
+        ? priorPos.cancelled_orders
+        : inheritParentConflict
+        ? parentInfo!.cancelledOrders
+        : 0;
+      const posCancelledRev = paMatchedAny
+        ? paCancelledRev
+        : posReconcileUnavailable && priorPos
+        ? priorPos.cancelled_revenue_vnd
+        : inheritParentConflict
+        ? parentInfo!.cancelledRev
+        : 0;
+      const posReturnedOrders = paMatchedAny
+        ? paReturnedOrders
+        : posReconcileUnavailable && priorPos
+        ? priorPos.returned_orders
+        : inheritParentConflict
+        ? parentInfo!.returnedOrders
+        : 0;
+      const posReturnedRev = paMatchedAny
+        ? paReturnedRev
+        : posReconcileUnavailable && priorPos
+        ? priorPos.returned_revenue_vnd
+        : inheritParentConflict
+        ? parentInfo!.returnedRev
+        : 0;
       const posLostOrders = posCancelledOrders + posReturnedOrders;
       const posMatchedAny = paMatchedAny || inheritParentConflict;
 
       const adMapBlockedPosReconcile = Boolean(
         metaAdMapFailed && (livePancake.ok || pancakeConfigured) && (a.purchases > 0 || a.purchase_value > 0)
       );
+      const posOutageBlockedReconcile = Boolean(
+        posReconcileUnavailable && (a.purchases > 0 || a.purchase_value > 0 || Boolean(priorPos))
+      );
       const msgs = a.msg_started_7d || a.msg_connections;
-      const orders = livePancake.ok && posMatchedAny ? posConfirmedOrders : adMapBlockedPosReconcile ? 0 : a.purchases;
-      const rev = livePancake.ok && posMatchedAny ? posConfirmedRev : adMapBlockedPosReconcile ? 0 : a.purchase_value;
+      const orders =
+        livePancake.ok && posMatchedAny
+          ? posConfirmedOrders
+          : posOutageBlockedReconcile
+          ? posConfirmedOrders
+          : adMapBlockedPosReconcile
+          ? 0
+          : a.purchases;
+      const rev =
+        livePancake.ok && posMatchedAny
+          ? posConfirmedRev
+          : posOutageBlockedReconcile
+          ? posConfirmedRev
+          : adMapBlockedPosReconcile
+          ? 0
+          : a.purchase_value;
       const posMetaConflict = Boolean(
         adMapBlockedPosReconcile ||
+          posOutageBlockedReconcile ||
           inheritParentConflict ||
           (livePancake.ok &&
             posMatchedAny &&
@@ -2856,13 +3026,15 @@ export async function runHourlyAdsWatchdogCycle(opts: {
                 (a.purchases > posConfirmedOrders || a.purchase_value > posConfirmedRev) &&
                 (posLostOrders >= posConfirmedOrders || (a.purchase_value > 0 && posConfirmedRev < a.purchase_value * 0.5)))))
       );
-      const posConflictNote = adMapBlockedPosReconcile
+      const posConflictNote = posOutageBlockedReconcile
+        ? `Mất kết nối đối soát Pancake POS (${livePancake.error || "API_ERROR"}) trong khi Meta Pixel báo ${a.purchases} đơn (${fmtVnd(a.purchase_value)})${priorPos ? `; giữ số POS xác nhận gần nhất lúc ${priorPos.updated_at} (${posConfirmedOrders} xác nhận ${fmtVnd(posConfirmedRev)}, ${posCancelledOrders} hủy, ${posReturnedOrders} hoàn)` : ""}. Treo đề xuất SCALE_UP chờ POS phục hồi.`
+        : adMapBlockedPosReconcile
         ? `Lỗi Meta API cấp ad (không đối chiếu được ad_id với Pancake POS) trong khi Meta Pixel báo ${a.purchases} đơn (${fmtVnd(a.purchase_value)}). Chặn SCALE_UP chờ đối soát.`
         : posMetaConflict
         ? `Meta Pixel báo ${a.purchases} đơn (${fmtVnd(a.purchase_value)}), nhưng Pancake POS khớp ${posConfirmedOrders} đơn xác nhận thuần (${fmtVnd(posConfirmedRev)}), ${posCancelledOrders} đơn hủy (${fmtVnd(posCancelledRev)})${posReturnedOrders > 0 ? ` và ${posReturnedOrders} đơn hoàn (${fmtVnd(posReturnedRev)})` : ""}. Chặn SCALE_UP chờ đối soát.`
         : undefined;
       const revFieldPresent =
-        livePancake.ok && posMatchedAny ? true : a.purchases > 0 ? Boolean(a.has_purchase_value_field) : true;
+        livePancake.ok && posMatchedAny ? true : posOutageBlockedReconcile ? true : a.purchases > 0 ? Boolean(a.has_purchase_value_field) : true;
 
       allEntities.push({
         network: "meta",
@@ -2884,7 +3056,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         roas: a.spend > 0 ? Number((rev / a.spend).toFixed(2)) : 0,
         meta_pixel_orders: a.purchases,
         meta_pixel_revenue_vnd: a.purchase_value,
-        ...(livePancake.ok
+        ...(livePancake.ok || (posOutageBlockedReconcile && Boolean(priorPos))
           ? {
               pos_confirmed_orders: posConfirmedOrders,
               pos_confirmed_revenue_vnd: posConfirmedRev,
@@ -2899,7 +3071,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       });
     }
 
-    // If Meta connected with account totals but no campaign breakdown rows, fall back strictly to net Meta-attributed POS (honoring cancelled & returned orders!) or Meta purchases
+    // If Meta connected with account totals but no campaign breakdown rows, fall back strictly to net Meta-attributed POS (honoring cancelled & returned orders!) or Meta purchases (blocked when configured POS is down)
     if (liveMeta.ok && liveMeta.campaigns.length === 0) {
       const netPosMetaOrders = Math.max(
         0,
@@ -2914,8 +3086,8 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         (livePancake.meta_attributed_orders > 0 ||
           livePancake.meta_attributed_cancelled_orders > 0 ||
           (livePancake.meta_attributed_returned_orders || 0) > 0);
-      metaAttributedOrders = hasPosMetaActivity ? netPosMetaOrders : liveMeta.total.purchases;
-      metaAttributedRev = hasPosMetaActivity ? netPosMetaRev : liveMeta.total.purchase_value;
+      metaAttributedOrders = hasPosMetaActivity ? netPosMetaOrders : posReconcileUnavailable ? 0 : liveMeta.total.purchases;
+      metaAttributedRev = hasPosMetaActivity ? netPosMetaRev : posReconcileUnavailable ? 0 : liveMeta.total.purchase_value;
     }
 
     const metaMsgs = liveMeta.total.msg_started_7d || liveMeta.total.msg_connections;
@@ -3011,17 +3183,40 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     const latestPrevActiveAlerts: HourlyAdsAlert[] = Array.isArray(latestStoreSnapshot.active_alerts)
       ? latestStoreSnapshot.active_alerts
       : prevActiveAlerts;
+    const prevAckHoldsRaw =
+      latestStoreSnapshot.acknowledged_holds && typeof latestStoreSnapshot.acknowledged_holds === "object"
+        ? latestStoreSnapshot.acknowledged_holds
+        : {};
     const alertEntityKey = (a: HourlyAdsAlert) =>
       `${a.network}::${a.level}::${a.campaign_id || a.campaign_name}::${a.adset_id || a.adset_name || ""}`;
 
+    // v2.7 Red-Team (V27-HIGH-03): Seed `prevAlertByKey` with persisted `acknowledged_holds` FIRST so an
+    // intermediate neutral-ROAS or 0-spend poll can NEVER erase an `APPROVED_PAUSE` / `SENT_TO_RND` decision!
     const prevAlertByKey = new Map<string, HourlyAdsAlert>();
+    for (const [k, held] of Object.entries(prevAckHoldsRaw)) {
+      if (held && typeof held === "object" && held.status && held.status !== "OPEN") {
+        prevAlertByKey.set(k, held);
+      }
+    }
     for (const prev of latestPrevActiveAlerts) {
       const k = alertEntityKey(prev);
       const existing = prevAlertByKey.get(k);
-      if (!existing || (existing.status === "OPEN" && prev.status !== "OPEN")) {
+      if (!existing || (existing.status === "OPEN" && prev.status !== "OPEN") || prev.status !== "OPEN") {
         prevAlertByKey.set(k, prev);
       }
     }
+
+    const ALERT_SEVERITY_RANK: Record<AdsAlertSeverity, number> = {
+      SCALE_UP: 0,
+      RND_OPTIMIZE: 1,
+      WARN_ADJUST: 2,
+      CRITICAL_PAUSE: 3,
+    };
+    const extractAlertDate = (a: HourlyAdsAlert): string => {
+      const raw = String(a.acknowledged_date || a.acknowledged_at || a.detected_at || "").trim();
+      const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+      return m ? m[1] : "";
+    };
 
     const freshAlerts: HourlyAdsAlert[] = rawFreshAlerts.map((fa) => {
       const prev = prevAlertByKey.get(alertEntityKey(fa));
@@ -3034,17 +3229,59 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           ? prev.acknowledged_spend_vnd
           : prev.spend_vnd;
       const baselineSev = prev.acknowledged_severity || prev.severity;
+      const prevAckDate = extractAlertDate(prev);
+      const isNewCalendarDay = Boolean(prevAckDate && prevAckDate !== vn.dateStr);
+      const spendResetNewPeriod = baselineSpend > 0 && fa.spend_vnd > 0 && fa.spend_vnd < baselineSpend;
+      const severityEscalated = ALERT_SEVERITY_RANK[fa.severity] > ALERT_SEVERITY_RANK[baselineSev];
+      const missingRevTurnedToCriticalLoss =
+        Boolean(prev.acknowledged_revenue_missing || prev.revenue_missing) &&
+        !fa.revenue_missing &&
+        fa.severity === "CRITICAL_PAUSE";
 
       if (prev.status === "APPROVED_PAUSE") {
         const spendDelta = fa.spend_vnd - baselineSpend;
         const spendEscalatedAfterPause =
           baselineSpend > 0 && fa.spend_vnd >= Math.round(baselineSpend * 1.25) && spendDelta >= 200_000;
-        if (spendEscalatedAfterPause) {
+        if (isNewCalendarDay && fa.severity !== "SCALE_UP") {
+          return {
+            ...fa,
+            status: "OPEN",
+            previous_status: "APPROVED_PAUSE",
+            reopen_reason: `Sang ngày mới (${prevAckDate} -> ${vn.dateStr}) nhưng chiến dịch/nhóm vẫn tiếp tục phát sinh chi tiêu lỗ ${fmtVnd(fa.spend_vnd)} sau quyết định duyệt TẮT (${prev.alert_id}) — mở lại cảnh báo.`,
+            last_seen_at: vn.fullStr,
+            last_seen_run_id: runId,
+          };
+        }
+        if (spendEscalatedAfterPause && fa.severity !== "SCALE_UP") {
           return {
             ...fa,
             status: "OPEN",
             previous_status: "APPROVED_PAUSE",
             reopen_reason: `Chi tiêu tăng thêm ${fmtVnd(spendDelta)} so với mốc lúc duyệt TẮT (${fmtVnd(baselineSpend)} -> ${fmtVnd(fa.spend_vnd)}, ${prev.alert_id}) — mở lại cảnh báo để kiểm tra.`,
+            last_seen_at: vn.fullStr,
+            last_seen_run_id: runId,
+          };
+        }
+        // BGS v2.6 P1 #2 + v2.7 Red-Team (V27-HIGH-03): NEVER recommend SCALE_UP +20% on an entity already marked APPROVED_PAUSE!
+        if (fa.severity === "SCALE_UP") {
+          return {
+            ...fa,
+            alert_id: prev.alert_id,
+            detected_at: prev.detected_at,
+            severity: "WARN_ADJUST",
+            action_label: "ĐÃ DUYỆT TẮT · TREO SCALE",
+            reason: `Nhóm đã được duyệt TẮT (APPROVED_PAUSE lúc ${prev.acknowledged_at || prevAckDate || "trước đó"}) nhưng dữ liệu cập nhật ghi nhận ${fa.orders} đơn (${fmtVnd(fa.revenue_vnd)}, ROAS ${fa.roas}x). Giữ trạng thái tạm dừng và CHẶN đề xuất tăng +20% cho tới khi Giám đốc xác nhận lại.`,
+            recommended_action:
+              "Kiểm tra đối soát đơn thật và quyết định thủ công có mở lại chạy hay giữ nguyên lệnh TẮT; không tự động tăng +20% ngân sách.",
+            status: "APPROVED_PAUSE",
+            pending_reconciliation: true,
+            acknowledged_by: prev.acknowledged_by,
+            acknowledged_at: prev.acknowledged_at,
+            acknowledged_date: prevAckDate || vn.dateStr,
+            ack_note: prev.ack_note,
+            acknowledged_spend_vnd: baselineSpend,
+            acknowledged_severity: baselineSev,
+            acknowledged_revenue_missing: prev.acknowledged_revenue_missing,
             last_seen_at: vn.fullStr,
             last_seen_run_id: runId,
           };
@@ -3056,9 +3293,11 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           status: "APPROVED_PAUSE",
           acknowledged_by: prev.acknowledged_by,
           acknowledged_at: prev.acknowledged_at,
+          acknowledged_date: prevAckDate || vn.dateStr,
           ack_note: prev.ack_note,
           acknowledged_spend_vnd: baselineSpend,
           acknowledged_severity: baselineSev,
+          acknowledged_revenue_missing: prev.acknowledged_revenue_missing,
           last_seen_at: vn.fullStr,
           last_seen_run_id: runId,
         };
@@ -3072,14 +3311,40 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           baselineSpend > 0 &&
           fa.spend_vnd >= Math.round(baselineSpend * 1.5) &&
           spendDelta >= 400_000;
-        if (escalatedToCritical || criticalSpendEscalated) {
+        if ((isNewCalendarDay && fa.severity !== "SCALE_UP") || escalatedToCritical || criticalSpendEscalated) {
           return {
             ...fa,
             status: "OPEN",
             previous_status: "SENT_TO_RND",
-            reopen_reason: escalatedToCritical
+            reopen_reason: isNewCalendarDay
+              ? `Sang ngày mới (${prevAckDate} -> ${vn.dateStr}) tiếp tục phát sinh cảnh báo ${fa.severity} (${fmtVnd(fa.spend_vnd)}) sau khi chuyển RnD (${prev.alert_id}).`
+              : escalatedToCritical
               ? `Mức độ cảnh báo leo thang từ ${baselineSev} lên CRITICAL_PAUSE sau khi chuyển RnD (${prev.alert_id}).`
               : `Chi tiêu lỗ tiếp tục tăng mạnh (+${fmtVnd(spendDelta)}, từ ${fmtVnd(baselineSpend)} lên ${fmtVnd(fa.spend_vnd)}) sau khi chuyển RnD (${prev.alert_id}).`,
+            last_seen_at: vn.fullStr,
+            last_seen_run_id: runId,
+          };
+        }
+        // v2.7 Red-Team (V27-LOW-03): Prevent contradictory `SENT_TO_RND` + `SCALE_UP` label on revenue backfill
+        if (fa.severity === "SCALE_UP") {
+          return {
+            ...fa,
+            alert_id: prev.alert_id,
+            detected_at: prev.detected_at,
+            severity: "WARN_ADJUST",
+            action_label: "ĐÃ CHUYỂN RnD · CHỜ XÁC NHẬN SCALE",
+            reason: `Nhóm đang chờ Nhóm RnD tối ưu (SENT_TO_RND lúc ${prev.acknowledged_at || prevAckDate || "trước đó"}) nhưng dữ liệu cập nhật ghi nhận ${fa.orders} đơn (${fmtVnd(fa.revenue_vnd)}, ROAS ${fa.roas}x). Giữ trạng thái chờ RnD xác nhận trước khi tăng +20%.`,
+            recommended_action:
+              "Xác nhận kết quả tối ưu RnD và đối soát đơn trước khi chuyển sang chế độ SCALE +20%.",
+            status: "SENT_TO_RND",
+            pending_reconciliation: true,
+            acknowledged_by: prev.acknowledged_by,
+            acknowledged_at: prev.acknowledged_at,
+            acknowledged_date: prevAckDate || vn.dateStr,
+            ack_note: prev.ack_note,
+            acknowledged_spend_vnd: baselineSpend,
+            acknowledged_severity: baselineSev,
+            acknowledged_revenue_missing: prev.acknowledged_revenue_missing,
             last_seen_at: vn.fullStr,
             last_seen_run_id: runId,
           };
@@ -3091,21 +3356,41 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           status: "SENT_TO_RND",
           acknowledged_by: prev.acknowledged_by,
           acknowledged_at: prev.acknowledged_at,
+          acknowledged_date: prevAckDate || vn.dateStr,
           ack_note: prev.ack_note,
           acknowledged_spend_vnd: baselineSpend,
           acknowledged_severity: baselineSev,
+          acknowledged_revenue_missing: prev.acknowledged_revenue_missing,
           last_seen_at: vn.fullStr,
           last_seen_run_id: runId,
         };
       }
 
       if (prev.status === "RESOLVED") {
-        if (fa.spend_vnd > baselineSpend) {
+        // BGS v2.6 P1 #2 + v2.7 Red-Team (V27-LOW-03): Reopen RESOLVED immediately on:
+        // 1. New calendar day (for ANY severity including Day 2+ SCALE_UP — prior-day RESOLVED never blocks future days!)
+        // 2. Daily spend counter reset, severity escalation at constant spend (WARN_ADJUST missing-rev -> CRITICAL_PAUSE),
+        //    or new spend incurred after closing!
+        const shouldReopenResolved =
+          isNewCalendarDay ||
+          (fa.severity !== "SCALE_UP" &&
+            (spendResetNewPeriod ||
+              severityEscalated ||
+              missingRevTurnedToCriticalLoss ||
+              fa.spend_vnd > baselineSpend));
+        if (shouldReopenResolved) {
+          const reopenReason = isNewCalendarDay
+            ? `Sang ngày mới (${prevAckDate} -> ${vn.dateStr}) phát sinh cảnh báo ${fa.severity} mới (${fmtVnd(fa.spend_vnd)}, ROAS ${fa.roas}x) — không dùng quyết định đóng của ngày cũ (${prev.alert_id}).`
+            : spendResetNewPeriod
+            ? `Chu kỳ chi tiêu đã reset (${fmtVnd(baselineSpend)} -> ${fmtVnd(fa.spend_vnd)}) và phát sinh cảnh báo ${fa.severity} mới — mở lại từ ${prev.alert_id}.`
+            : severityEscalated || missingRevTurnedToCriticalLoss
+            ? `Mức độ cảnh báo tăng từ ${baselineSev} lên ${fa.severity} sau khi có dữ liệu doanh thu mới (${fmtVnd(fa.spend_vnd)}, DT ${fmtVnd(fa.revenue_vnd)}, ROAS ${fa.roas}x) — mở lại từ ${prev.alert_id}.`
+            : `Phát sinh thêm chi tiêu (${fmtVnd(baselineSpend)} -> ${fmtVnd(fa.spend_vnd)}) sau khi đã đóng cảnh báo ${prev.alert_id}.`;
           return {
             ...fa,
             status: "OPEN",
             previous_status: "RESOLVED",
-            reopen_reason: `Phát sinh thêm chi tiêu (${fmtVnd(baselineSpend)} -> ${fmtVnd(fa.spend_vnd)}) sau khi đã đóng cảnh báo ${prev.alert_id}.`,
+            reopen_reason: reopenReason,
             last_seen_at: vn.fullStr,
             last_seen_run_id: runId,
           };
@@ -3117,9 +3402,11 @@ export async function runHourlyAdsWatchdogCycle(opts: {
           status: "RESOLVED",
           acknowledged_by: prev.acknowledged_by,
           acknowledged_at: prev.acknowledged_at,
+          acknowledged_date: prevAckDate || vn.dateStr,
           ack_note: prev.ack_note,
           acknowledged_spend_vnd: baselineSpend,
           acknowledged_severity: baselineSev,
+          acknowledged_revenue_missing: prev.acknowledged_revenue_missing,
           last_seen_at: vn.fullStr,
           last_seen_run_id: runId,
         };
@@ -3127,6 +3414,30 @@ export async function runHourlyAdsWatchdogCycle(opts: {
 
       return { ...fa, last_seen_at: vn.fullStr, last_seen_run_id: runId };
     });
+
+    // Build persisted `acknowledged_holds` so APPROVED_PAUSE / SENT_TO_RND / RESOLVED decisions survive
+    // intermediate neutral-ROAS or zero-spend polls (V27-HIGH-03), while purging entries reopened to OPEN or > 7 days old.
+    const updatedAckHolds: Record<string, HourlyAdsAlert> = {};
+    const sevenDaysCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    for (const [k, prev] of prevAlertByKey.entries()) {
+      if (!prev || prev.status === "OPEN") continue;
+      const dStr = extractAlertDate(prev);
+      const dMs = dStr ? Date.parse(`${dStr}T00:00:00+07:00`) : Date.now();
+      if (Number.isFinite(dMs) && dMs < sevenDaysCutoffMs) continue;
+      // Only keep RESOLVED holds from the current day or recent days for cross-day reopen comparison;
+      // APPROVED_PAUSE / SENT_TO_RND holds always persist until explicitly reopened or expired (>7d).
+      if (prev.status === "APPROVED_PAUSE" || prev.status === "SENT_TO_RND" || dStr === vn.dateStr) {
+        updatedAckHolds[k] = prev;
+      }
+    }
+    for (const fa of freshAlerts) {
+      const k = alertEntityKey(fa);
+      if (fa.status === "OPEN") {
+        delete updatedAckHolds[k];
+      } else {
+        updatedAckHolds[k] = fa;
+      }
+    }
 
     const seenAlertKeys = new Set<string>(freshAlerts.map(alertEntityKey));
     const preservedErroredAlerts: HourlyAdsAlert[] = [];
@@ -3165,7 +3476,10 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     const warnAlerts = activeNonResolvedAlerts.filter((a) => a.severity === "WARN_ADJUST");
     const rndAlerts = activeNonResolvedAlerts.filter((a) => a.severity === "RND_OPTIMIZE");
     const freshRndAlerts = freshAlerts.filter((a) => a.severity === "RND_OPTIMIZE" && a.status === "OPEN");
-    const scaleAlerts = activeNonResolvedAlerts.filter((a) => a.severity === "SCALE_UP");
+    // BGS v2.6 P1 #1 & P1 #2: ONLY OPEN, verified, non-paused, non-conflicted alerts may recommend SCALE_UP +20%!
+    const scaleAlerts = activeNonResolvedAlerts.filter(
+      (a) => a.severity === "SCALE_UP" && a.status === "OPEN" && !a.pending_reconciliation && !a.pos_meta_conflict
+    );
     const totalLossSpend = computeDeduplicatedLossSpendVnd(critAlerts);
 
     const totalSpend = networks.reduce((s, n) => s + n.spend_vnd, 0);
@@ -3173,10 +3487,12 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     const totalOrders = networks.reduce((s, n) => s + n.orders, 0);
     const totalMsgs = networks.reduce((s, n) => s + n.messages, 0);
 
+    // BGS v2.6 P1 #1: Configured Pancake POS returning 503 MUST degrade coverage & set safe_to_evaluate_all = false!
+    const posDegraded = posReconcileUnavailable;
     const coverageStatus: HourlyAdsDataCoverage["status"] =
       errorNetworks.length > 0 && connectedNetworks === 0
         ? "NO_DATA_OUTAGE"
-        : errorNetworks.length > 0
+        : errorNetworks.length > 0 || posDegraded
         ? "PARTIAL_DEGRADED"
         : connectedNetworks === networks.length
         ? "COMPLETE"
@@ -3194,16 +3510,25 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       errored_network_ids: errorNetworks.map((n) => n.network),
       missing_token_network_ids: missingTokenNetworks.map((n) => n.network),
       last_success_by_network: updatedLastSuccess,
-      safe_to_evaluate_all: errorNetworks.length === 0 && connectedNetworks === networks.length,
+      safe_to_evaluate_all: errorNetworks.length === 0 && !posDegraded && connectedNetworks === networks.length,
+      pos_configured: pancakeConfigured,
+      pos_ok: livePancake.ok,
+      ...(livePancake.error ? { pos_error: livePancake.error } : {}),
+      last_pos_success_at: updatedLastPosSuccess,
     };
 
-    // 3. Build concrete hourly adjustment plan (NEVER claim safe when any channel has API_ERROR!)
+    // 3. Build concrete hourly adjustment plan (NEVER claim safe when any channel OR configured POS has API_ERROR!)
     const adjustmentPlan: string[] = [];
     if (errorNetworks.length > 0) {
       adjustmentPlan.push(
         `[MẤT DỮ LIỆU API — KHÔNG ĐỦ DỮ LIỆU ĐÁNH GIÁ AN TOÀN (${connectedNetworks}/${networks.length} kênh LIVE, ${errorNetworks.length}/${networks.length} kênh lỗi)]: ${errorNetworks
           .map((n) => `${n.label} (${n.error || "API_ERROR"}, thành công cuối: ${n.last_success_at || "chưa có"})`)
           .join("; ")}. Đã giữ nguyên ${preservedErroredAlerts.length} cảnh báo đang mở chờ đối soát khi API phục hồi.`
+      );
+    }
+    if (posDegraded) {
+      adjustmentPlan.push(
+        `[MẤT ĐỐI SOÁT PANCAKE POS — TREO ĐỀ XUẤT SCALE_UP]: Pancake POS lỗi (${livePancake.error || "API_ERROR"}, thành công cuối: ${updatedLastPosSuccess || "chưa có"}). Đã giữ số liệu POS xác nhận gần nhất và tạm treo mọi đề xuất tăng ngân sách chờ POS phục hồi.`
       );
     }
     if (critAlerts.length > 0) {
@@ -3249,7 +3574,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         `[KẾT NỐI ĐA KÊNH]: ${missingNetNames.join(", ")} chưa có API token trong .env.local — cần nạp token để Watchdog 1h quét đủ 4/4 mạng quảng cáo (hiện kết nối ${connectedNetworks}/4 kênh).`
       );
     }
-    if (adjustmentPlan.length === 0 && errorNetworks.length === 0 && connectedNetworks > 0 && preservedErroredAlerts.length === 0) {
+    if (adjustmentPlan.length === 0 && errorNetworks.length === 0 && !posDegraded && connectedNetworks > 0 && preservedErroredAlerts.length === 0) {
       adjustmentPlan.push(
         `Khung ${hourLabel}: Các chiến dịch trên ${connectedNetworks}/${networks.length} kênh đang kết nối chạy trong ngưỡng kiểm soát (chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, ROAS ${totalSpend > 0 ? (totalRev / totalSpend).toFixed(2) : "0.00"}x). Tiếp tục giám sát chu kỳ sau (${cfg.interval_minutes} phút).`
       );
@@ -3262,7 +3587,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     // 4. Write hard-naming compliant Markdown alert report with UNIQUE runSuffix (never overwrites same-hour reports!)
     let reportFilename = "";
     let reportRelativePath = "";
-    if (opts.forceWriteReport || critAlerts.length > 0 || warnAlerts.length > 0 || errorNetworks.length > 0) {
+    if (opts.forceWriteReport || critAlerts.length > 0 || warnAlerts.length > 0 || errorNetworks.length > 0 || posDegraded) {
       const agentAscii = asciiSafeName(adsLead?.display_name || "AdsWatchdog");
       reportFilename = `CanhBaoAdsTheoGio-${hourNum}h-${runSuffix}_${agentAscii}_PHONG-MKT_${vn.ddMmYyyy}.md`;
       const outDir = path.join(getGroupRoot(), "BUSINESS DATA", "OUT");
@@ -3279,7 +3604,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         `- **Giám đốc Marketing phụ trách:** ${director?.display_name || "Giám đốc Marketing"} (\`${director?.employee_code || "NV-AI"}\`)`,
         `- **Nhóm RnD tiếp nhận tối ưu:** ${rndLead?.display_name || "Trưởng nhóm RnD"} (\`${rndLead?.employee_code || "NV-AI"}\`)`,
         `- **Thời điểm quét:** \`${vn.fullStr}\` · Nguồn kích hoạt: \`${triggeredBy}\``,
-        `- **Độ phủ dữ liệu:** \`${dataCoverage.status}\` (${connectedNetworks}/${networks.length} kênh LIVE · ${errorNetworks.length} lỗi API · ${missingTokenNetworks.length} thiếu token)`,
+        `- **Độ phủ dữ liệu:** \`${dataCoverage.status}\` (${connectedNetworks}/${networks.length} kênh LIVE · ${errorNetworks.length} lỗi API · ${missingTokenNetworks.length} thiếu token${posDegraded ? ` · Pancake POS LỖI (${livePancake.error || "API_ERROR"})` : ""})`,
         "",
         "## 1. TỔNG HỢP REALTIME 4 ADS NETWORK (GOOGLE · FACEBOOK · TIKTOK · ZALO)",
         "",
@@ -3298,9 +3623,9 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       ];
 
       if (effectiveAlerts.length === 0) {
-        if (errorNetworks.length > 0 || connectedNetworks === 0) {
+        if (errorNetworks.length > 0 || connectedNetworks === 0 || posDegraded) {
           mdLines.push(
-            `- **KHÔNG ĐỦ DỮ LIỆU ĐỂ KẾT LUẬN AN TOÀN:** ${errorNetworks.length}/${networks.length} kênh đang lỗi API, ${connectedNetworks}/${networks.length} kênh LIVE. Cần kiểm tra kết nối trước khi ra quyết định ngân sách.`
+            `- **KHÔNG ĐỦ DỮ LIỆU ĐỂ KẾT LUẬN AN TOÀN:** ${errorNetworks.length}/${networks.length} kênh đang lỗi API, ${connectedNetworks}/${networks.length} kênh LIVE${posDegraded ? `, Pancake POS lỗi đối soát (${livePancake.error || "API_ERROR"})` : ""}. Cần kiểm tra kết nối trước khi ra quyết định ngân sách.`
           );
         } else {
           mdLines.push("- Không phát hiện chiến dịch/nhóm quảng cáo nào vượt ngưỡng cảnh báo lỗ trên các kênh đã kết nối trong giờ này.");
@@ -3449,12 +3774,15 @@ export async function runHourlyAdsWatchdogCycle(opts: {
       last_run_hour_key: hourKey,
     };
     freshStore.last_success_by_network = updatedLastSuccess;
+    freshStore.last_pos_success_at = updatedLastPosSuccess;
+    freshStore.last_pos_by_entity = updatedPosByEntity;
+    freshStore.acknowledged_holds = updatedAckHolds;
     freshStore.hourly_runs = [hourlyRun, ...(freshStore.hourly_runs || [])].slice(0, 48);
     freshStore.active_alerts = effectiveAlerts.slice(0, 60);
     pushWatchdogLog(
       freshStore,
-      critAlerts.length > 0 || errorNetworks.length > 0 ? "WARN" : "ACTION",
-      `[Watchdog 1h · ${hourLabel}] ${hourlyRun.agent_name} (${hourlyRun.employee_code}) quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API): Chi ${fmtVnd(totalSpend)} · ${totalOrders} đơn · ${critAlerts.length} TẮT NGAY (${fmtVnd(totalLossSpend)}) · ${preservedErroredAlerts.length} giữ chờ đối soát.`
+      critAlerts.length > 0 || errorNetworks.length > 0 || posDegraded ? "WARN" : "ACTION",
+      `[Watchdog 1h · ${hourLabel}] ${hourlyRun.agent_name} (${hourlyRun.employee_code}) quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API${posDegraded ? `, POS LỖI: ${livePancake.error || "API_ERROR"}` : ""}): Chi ${fmtVnd(totalSpend)} · ${totalOrders} đơn · ${critAlerts.length} TẮT NGAY (${fmtVnd(totalLossSpend)}) · ${preservedErroredAlerts.length} giữ chờ đối soát.`
     );
     saveWatchdogStore(freshStore);
 
@@ -3468,21 +3796,25 @@ export async function runHourlyAdsWatchdogCycle(opts: {
         department_name: leads.department_name,
         previous_status: "WORKING",
         new_status: "WORKING",
-        action_note: `[Watchdog Ads 1h · ${hourLabel}] Quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API): ${fmtVnd(totalSpend)} chi, ${critAlerts.length} cảnh báo lỗ (${fmtVnd(totalLossSpend)}), ${preservedErroredAlerts.length} giữ chờ đối soát.`,
+        action_note: `[Watchdog Ads 1h · ${hourLabel}] Quét ${connectedNetworks}/4 Ads LIVE (${errorNetworks.length} lỗi API${posDegraded ? ", POS lỗi đối soát" : ""}): ${fmtVnd(totalSpend)} chi, ${critAlerts.length} cảnh báo lỗ (${fmtVnd(totalLossSpend)}), ${preservedErroredAlerts.length} giữ chờ đối soát.`,
         actor: triggeredBy,
       });
     } catch {}
 
     try {
+      const postTaskErrorParts = [
+        ...errorNetworks.map((n) => `${n.label}: ${n.error}`),
+        ...(posDegraded ? [`Pancake POS: ${livePancake.error || "API_ERROR"}`] : []),
+      ];
       recordPostTaskCompliance({
         department_id: leads.department_id,
         agent: `${hourlyRun.employee_code}-${hourlyRun.agent_name}`,
         task_id: `WD-HOURLY-${vn.dateStr}-${hourNum}H`,
         status: "COMPLETED",
         output_file: reportRelativePath || undefined,
-        summary: `[Watchdog Ads 1h · ${hourLabel}] Quét realtime 4 mạng quảng cáo (${connectedNetworks}/4 LIVE, ${errorNetworks.length} lỗi API): ${critAlerts.length} cảnh báo tắt ngay (${fmtVnd(totalLossSpend)}), ${warnAlerts.length} điều chỉnh, ${preservedErroredAlerts.length} giữ chờ đối soát.`,
+        summary: `[Watchdog Ads 1h · ${hourLabel}] Quét realtime 4 mạng quảng cáo (${connectedNetworks}/4 LIVE, ${errorNetworks.length} lỗi API${posDegraded ? ", POS lỗi đối soát" : ""}): ${critAlerts.length} cảnh báo tắt ngay (${fmtVnd(totalLossSpend)}), ${warnAlerts.length} điều chỉnh, ${preservedErroredAlerts.length} giữ chờ đối soát.`,
         memory: `Khung ${hourLabel} ngày ${vn.dateStr}: tổng chi ${fmtVnd(totalSpend)}, ${totalOrders} đơn, DT ${fmtVnd(totalRev)}, ROAS ${hourlyRun.totals.roas}x, POS cửa hàng ${posStoreSummary.confirmed_orders} đơn.`,
-        error: errorNetworks.map((n) => `${n.label}: ${n.error}`).join(" | ") || "NONE",
+        error: postTaskErrorParts.join(" | ") || "NONE",
         lesson_learned: "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
       });
     } catch {}
@@ -3542,9 +3874,11 @@ export function acknowledgeHourlyAdsAlert(payload: {
       a.status = payload.status;
       a.acknowledged_by = actor;
       a.acknowledged_at = vn.fullStr;
+      a.acknowledged_date = vn.dateStr;
       a.ack_note = note;
       a.acknowledged_spend_vnd = a.spend_vnd;
       a.acknowledged_severity = a.severity;
+      a.acknowledged_revenue_missing = Boolean(a.revenue_missing);
       updated = a;
     }
   }
@@ -3554,14 +3888,24 @@ export function acknowledgeHourlyAdsAlert(payload: {
         a.status = payload.status;
         a.acknowledged_by = actor;
         a.acknowledged_at = vn.fullStr;
+        a.acknowledged_date = vn.dateStr;
         a.ack_note = note;
         a.acknowledged_spend_vnd = a.spend_vnd;
         a.acknowledged_severity = a.severity;
+        a.acknowledged_revenue_missing = Boolean(a.revenue_missing);
         if (!updated) updated = a;
       }
     }
   }
   if (!updated) throw new Error(`Không tìm thấy cảnh báo '${payload.alert_id}'.`);
+
+  // v2.7 Red-Team (V27-HIGH-03): Persist decision in `acknowledged_holds` so an intermediate neutral-ROAS
+  // or zero-spend poll NEVER erases an APPROVED_PAUSE / SENT_TO_RND / RESOLVED decision!
+  if (!store.acknowledged_holds || typeof store.acknowledged_holds !== "object") {
+    store.acknowledged_holds = {};
+  }
+  const ackEntityKey = `${updated.network}::${updated.level}::${updated.campaign_id || updated.campaign_name}::${updated.adset_id || updated.adset_name || ""}`;
+  store.acknowledged_holds[ackEntityKey] = { ...updated };
 
   pushWatchdogLog(
     store,
