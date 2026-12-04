@@ -396,6 +396,16 @@ function evaluateSupervisorStatusReport(params) {
   const startedMs = parseVnTimeToMs(lock?.started_at || savedStatus?.started_at || "");
   const withinStartupGrace = Number.isFinite(startedMs) && nowMs - startedMs < 90_000;
 
+  if (
+    supervisorAlive &&
+    lock?.pid &&
+    savedStatus?.supervisor_pid &&
+    Number(lock.pid) !== Number(savedStatus.supervisor_pid) &&
+    !withinStartupGrace
+  ) {
+    issues.push("SUPERVISOR_STATUS_PID_MISMATCH");
+  }
+
   // BGS BanDev1609 P2: Verify EACH portal's individual boot sync AND individual Watchdog heartbeat freshness
   // (NEVER let one healthy portal mask another portal whose Watchdog stalled for > 1 hour!)
   let watchdogHealthy = true;
@@ -415,7 +425,7 @@ function evaluateSupervisorStatusReport(params) {
       const portalSyncFlag = ps.synced_on_boot !== undefined && ps.synced_on_boot !== null
         ? ps.synced_on_boot
         : saved?.synced_on_boot;
-      if (portalSyncFlag === false && !withinStartupGrace) {
+      if (portalSyncFlag !== true && !withinStartupGrace) {
         bootSyncHealthy = false;
         issues.push(`BOOT_SYNC_INCOMPLETE:${ps.id}`);
       }
@@ -994,6 +1004,45 @@ function createSupervisorController(specs, deps = {}) {
   };
 }
 
+function acquireSupervisorLock(lockPath, opts = {}) {
+  const pid = Number(opts.pid ?? process.pid);
+  const startedAt = opts.startedAt || nowVnStr();
+  const startedUnixMs = Number(opts.startedUnixMs ?? Date.now());
+  const script = opts.script || __filename;
+  const pidAliveFn = opts.isPidAliveFn || isPidAlive;
+  const payload = JSON.stringify({ pid, started_at: startedAt, started_unix_ms: startedUnixMs, script }, null, 2);
+
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeFileSync(fd, payload, "utf-8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { acquired: true, pid, started_at: startedAt, started_unix_ms: startedUnixMs };
+    } catch (err) {
+      if (err?.code !== "EEXIST") throw err;
+      const existing = readJsonSafe(lockPath, null);
+      const holderPid = Number(existing?.pid || 0);
+      if (holderPid === pid) {
+        return { acquired: true, pid, started_at: existing?.started_at || startedAt, started_unix_ms: existing?.started_unix_ms || startedUnixMs };
+      }
+      if (holderPid > 0 && pidAliveFn(holderPid)) {
+        return { acquired: false, holderPid, existing };
+      }
+      // Existing lock holder is dead/stale — atomically unlink stale lock and retry wx create!
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {}
+    }
+  }
+  const finalHolder = readJsonSafe(lockPath, null);
+  return { acquired: false, holderPid: Number(finalHolder?.pid || 0) || null, existing: finalHolder };
+}
+
 async function runSupervisorLoop() {
   ensureDirs();
   // Ensure NORMAL process/I/O priority even when launched from Windows Task Scheduler (which defaults to BelowNormal/7!)
@@ -1001,14 +1050,13 @@ async function runSupervisorLoop() {
     os.setPriority(process.pid, os.constants.priority.PRIORITY_NORMAL);
   } catch {}
 
-  // Atomic single-instance lockfile check
-  const existing = readJsonSafe(LOCK_PATH, null);
-  if (existing?.pid && Number(existing.pid) !== process.pid && isPidAlive(Number(existing.pid))) {
-    logLine(`Another supervisor PID ${existing.pid} is already active; exiting duplicate PID ${process.pid}.`);
+  // Atomic OS-level exclusive single-instance lockfile (`O_CREAT | O_EXCL` via `wx`)
+  const lockRes = acquireSupervisorLock(LOCK_PATH, { pid: process.pid, script: __filename });
+  if (!lockRes.acquired) {
+    logLine(`Another supervisor PID ${lockRes.holderPid} is already active; exiting duplicate PID ${process.pid}.`);
     process.exit(0);
   }
-  const startedAt = nowVnStr();
-  writeJsonAtomic(LOCK_PATH, { pid: process.pid, started_at: startedAt, script: __filename });
+  const startedAt = lockRes.started_at;
   logLine(`=== NextAI OS Supervisor STARTED (PID ${process.pid}) ===`);
 
   const specs = buildServiceSpecs();
@@ -1153,6 +1201,7 @@ export {
   buildInternalAuthHeaders,
   matchesServiceIdentity,
   evaluateSupervisorStatusReport,
+  acquireSupervisorLock,
   createSupervisorController,
 };
 

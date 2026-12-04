@@ -160,6 +160,19 @@ export interface MonthlyPayrollEntry {
   updated_at: string;
 }
 
+export interface PayrollAdjustmentRecord {
+  adjustment_id: string;
+  source_entry_id: string;
+  period: string;
+  staff_id: string;
+  employee_code: string;
+  full_name: string;
+  delta_vnd: number;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+
 export interface HumanPayrollStore {
   schema_version: string;
   updated_at: string;
@@ -167,6 +180,7 @@ export interface HumanPayrollStore {
   policy: PayrollPolicyConfig;
   staff: HumanStaffMember[];
   payroll_entries: MonthlyPayrollEntry[];
+  adjustments?: PayrollAdjustmentRecord[];
 }
 
 export interface DepartmentPayrollSummary {
@@ -197,6 +211,7 @@ export interface HumanPayrollOverview {
   departments_meta: HumanDepartmentDef[];
   staff: HumanStaffMember[];
   entries: MonthlyPayrollEntry[];
+  adjustments: PayrollAdjustmentRecord[];
   summary: {
     total_staff: number;
     active_staff: number;
@@ -322,6 +337,7 @@ function readLedger(): HumanPayrollStore {
     policy: { ...DEFAULT_PAYROLL_POLICY, ...(raw.policy || {}) },
     staff,
     payroll_entries: payrollEntries,
+    adjustments: Array.isArray(raw.adjustments) ? raw.adjustments : [],
   };
   if (repaired) {
     try {
@@ -852,6 +868,7 @@ export async function getHumanPayrollOverview(periodInput?: string): Promise<Hum
     departments_meta: HUMAN_DEPARTMENTS,
     staff: store.staff,
     entries,
+    adjustments: (store.adjustments || []).filter((a) => a.period === period),
     summary,
   };
 }
@@ -1248,6 +1265,8 @@ export async function bulkUpdatePayrollPeriodStatus(
   for (let i = 0; i < store.payroll_entries.length; i++) {
     const e = store.payroll_entries[i];
     if (e.period !== period) continue;
+    // BGS BanDev1609 P1-02: Never unlock or alter already-PAID rows via bulk period status updates!
+    if (e.status === "PAID") continue;
     store.payroll_entries[i] = {
       ...e,
       status: nextStatus,
@@ -1277,6 +1296,39 @@ export async function bulkUpdatePayrollPeriodStatus(
   }
 
   return { ok: true, updated_count: count };
+}
+
+export async function createPayrollAdjustment(
+  sourceEntryId: string,
+  input: { delta_vnd: number; reason: string; actor?: string }
+): Promise<{ ok: boolean; adjustment?: PayrollAdjustmentRecord; error?: string }> {
+  const store = readLedger();
+  const src = store.payroll_entries.find((e) => e.entry_id === sourceEntryId);
+  if (!src) return { ok: false, error: "Không tìm thấy dòng bảng lương gốc để lập bút toán điều chỉnh." };
+  const delta = Math.round(Number(input.delta_vnd));
+  if (!Number.isFinite(delta) || delta === 0) {
+    return { ok: false, error: "Số tiền điều chỉnh (delta_vnd) phải là số khác 0." };
+  }
+  const reason = safeStr(input.reason, 260);
+  if (!reason) {
+    return { ok: false, error: "Bắt buộc ghi rõ lý do lập bút toán điều chỉnh lịch sử." };
+  }
+  const adj: PayrollAdjustmentRecord = {
+    adjustment_id: `ADJ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+    source_entry_id: src.entry_id,
+    period: src.period,
+    staff_id: src.staff_id,
+    employee_code: src.employee_code,
+    full_name: src.full_name,
+    delta_vnd: delta,
+    reason,
+    actor: safeStr(input.actor || "Kế toán trưởng / Chủ tịch", 120),
+    created_at: nowStr(),
+  };
+  if (!Array.isArray(store.adjustments)) store.adjustments = [];
+  store.adjustments.push(adj);
+  writeLedger(store);
+  return { ok: true, adjustment: adj };
 }
 
 export async function deletePayrollEntry(entryId: string): Promise<{ ok: boolean; deleted: boolean }> {
@@ -1433,6 +1485,39 @@ export function buildPayrollExcelWorkbook(periodInput?: string): {
       .map(csvCell)
       .join(",")
   );
+
+  // Append immutable adjustment audit trail rows if any adjustments exist for this period
+  const periodAdjustments = (store.adjustments || []).filter((a) => a.period === period);
+  for (const adj of periodAdjustments) {
+    rows.push(
+      [
+        adj.adjustment_id,
+        `${adj.employee_code} · ${adj.full_name}`,
+        "BÚT TOÁN ĐIỀU CHỈNH (LỊCH SỬ)",
+        `Gốc: ${adj.source_entry_id}`,
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        adj.delta_vnd,
+        adj.delta_vnd,
+        `${adj.created_at} · ${adj.reason}`,
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
 
   const csvContent = rows.join("\n");
   const filename = buildCompliantFileName({

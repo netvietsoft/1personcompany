@@ -414,6 +414,18 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-04 16:31:47"
+    },
+    {
+      "id": "ERR-036",
+      "title": "Canh bao pending_reconciliation con chua cum tu ha 20-30% va --ensure-once bi Job Object cua shell dong",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "BanDev1609 phat hien Payroll entry_id co the trung khi xoa/them lai nhan su, sua ghi chu tren dong PAID tinh lai tien, canh bao pending_reconciliation con chua cum tu ha 20-30%, va --ensure-once chay trong shell Job Object bi kill khi shell dong.",
+      "root_cause": "Chuoi thong diep pending_reconciliation viet 'CHUA de xuat tang/ha 20-30%' chua substring 'ha 20-30%'; con lenh --ensure-once chay trong PowerShell sub-shell bi Windows Job Object dong tien trinh con khi shell thoat.",
+      "guardrail": "Thong diep pending_reconciliation chi ghi 'Giu nguyen ngan sach, CHUA dieu chinh tang/cat ngan sach' va duoc chan bang regex test V28-01; khi reload OS Supervisor tu CLI luon kich hoat qua schtasks /run /tn \\NextAI_OS_AutoStart_Supervisor.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 16:58:32"
     }
   ]
 }

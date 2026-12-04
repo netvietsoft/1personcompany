@@ -3245,7 +3245,7 @@ export async function runHourlyAdsWatchdogCycle(opts: {
     // intermediate neutral-ROAS or 0-spend poll can NEVER erase an `APPROVED_PAUSE` / `SENT_TO_RND` decision!
     const prevAlertByKey = new Map<string, HourlyAdsAlert>();
     for (const [k, held] of Object.entries(prevAckHoldsRaw)) {
-      if (held && typeof held === "object" && held.status && held.status !== "OPEN") {
+      if (held && typeof held === "object" && held.status && held.status !== "OPEN" && !held.inherited_parent_pause) {
         prevAlertByKey.set(k, held);
       }
     }
@@ -4055,6 +4055,44 @@ export function acknowledgeHourlyAdsAlert(payload: {
   }
   const ackEntityKey = `${updated.network}::${updated.level}::${updated.campaign_id || updated.campaign_name}::${updated.adset_id || updated.adset_name || ""}`;
   store.acknowledged_holds[ackEntityKey] = { ...updated };
+
+  // BGS BanDev1609 P2: When a parent CAMPAIGN leaves APPROVED_PAUSE (e.g. moved to RESOLVED),
+  // IMMEDIATELY release any child ADSET alert whose pause was inherited from that parent campaign
+  // (while strictly preserving any child ADSET with its own independent APPROVED_PAUSE decision!).
+  if (updated.level === "CAMPAIGN" && payload.status !== "APPROVED_PAUSE") {
+    const parentCid = updated.campaign_id || updated.campaign_name;
+    if (Array.isArray(store.active_alerts)) {
+      store.active_alerts = store.active_alerts.map((a) => {
+        if (
+          a.level === "ADSET" &&
+          a.network === updated.network &&
+          (a.campaign_id || a.campaign_name) === parentCid &&
+          a.inherited_parent_pause
+        ) {
+          const released: HourlyAdsAlert = {
+            ...a,
+            status: "OPEN",
+            inherited_parent_pause: undefined,
+            parent_pause_alert_id: undefined,
+            ack_note: `Đã tự động mở khóa kế thừa khi chiến dịch cha (${updated.alert_id}) chuyển -> ${payload.status}`,
+          };
+          return released;
+        }
+        return a;
+      });
+    }
+    for (const [hk, hv] of Object.entries(store.acknowledged_holds)) {
+      if (
+        hv &&
+        hv.level === "ADSET" &&
+        hv.network === updated.network &&
+        (hv.campaign_id || hv.campaign_name) === parentCid &&
+        hv.inherited_parent_pause
+      ) {
+        delete store.acknowledged_holds[hk];
+      }
+    }
+  }
 
   pushWatchdogLog(
     store,

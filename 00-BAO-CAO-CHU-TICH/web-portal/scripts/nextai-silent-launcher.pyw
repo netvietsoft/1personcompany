@@ -25,7 +25,17 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 STILL_ACTIVE = 259
 
 
-def is_node_pid_alive(pid: int) -> bool:
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+
+def _filetime_to_unix_ms(ft: FILETIME) -> int:
+    # Windows FILETIME is 100-ns intervals since 1601-01-01; Unix epoch is 1970-01-01 (11644473600s later)
+    ticks = (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+    return int(ticks // 10_000 - 11644473600000)
+
+
+def is_node_pid_alive(pid: int, expected_started_unix_ms: int | None = None) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
     if os.name != "nt":
@@ -42,7 +52,26 @@ def is_node_pid_alive(pid: int) -> bool:
         code = ctypes.c_ulong(0)
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
             return False
-        return code.value == STILL_ACTIVE
+        if code.value != STILL_ACTIVE:
+            return False
+
+        # BGS BanDev1609 P2: Verify process executable is actually node.exe (guards against recycled Windows PIDs!)
+        buf_len = ctypes.c_uint32(1024)
+        buf = ctypes.create_unicode_buffer(1024)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
+            exe_name = Path(buf.value).name.lower()
+            if exe_name != "node.exe":
+                return False
+
+        # Also verify process creation time matches the lockfile start timestamp (within 120s tolerance)
+        if isinstance(expected_started_unix_ms, (int, float)) and expected_started_unix_ms > 0:
+            ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+            if kernel32.GetProcessTimes(handle, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+                created_ms = _filetime_to_unix_ms(ct)
+                if abs(created_ms - int(expected_started_unix_ms)) > 120_000:
+                    return False
+
+        return True
     finally:
         kernel32.CloseHandle(handle)
 
@@ -72,7 +101,8 @@ def main() -> int:
         try:
             lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
             pid = int(lock_data.get("pid") or 0)
-            if is_node_pid_alive(pid):
+            started_unix_ms = lock_data.get("started_unix_ms")
+            if is_node_pid_alive(pid, expected_started_unix_ms=started_unix_ms):
                 return 0
         except Exception:
             pass

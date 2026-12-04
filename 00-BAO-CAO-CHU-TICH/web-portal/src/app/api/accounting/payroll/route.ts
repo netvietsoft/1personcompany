@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   bulkUpdatePayrollPeriodStatus,
+  createPayrollAdjustment,
   deleteHumanStaff,
   deletePayrollEntry,
   generateMonthlyPayroll,
@@ -59,6 +60,17 @@ export async function POST(req: NextRequest) {
       if (!entryId) return NextResponse.json({ ok: false, error: "Thiếu entry_id." }, { status: 400 });
       const res = await updatePayrollEntry(entryId, body.patch || {});
       return NextResponse.json(res, { status: res.ok ? 200 : res.locked ? 409 : 400 });
+    }
+
+    if (action === "create_adjustment") {
+      const entryId = String(body.entry_id || "").trim();
+      if (!entryId) return NextResponse.json({ ok: false, error: "Thiếu entry_id." }, { status: 400 });
+      const res = await createPayrollAdjustment(entryId, {
+        delta_vnd: Number(body.delta_vnd),
+        reason: String(body.reason || ""),
+        actor: body.actor ? String(body.actor) : undefined,
+      });
+      return NextResponse.json(res, { status: res.ok ? 200 : 400 });
     }
 
     if (action === "bulk_status") {

@@ -9442,17 +9442,55 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       assert.equal(pRun2.adjustment_plan.some((l: string) => /Hạ 20–30%/i.test(l)), false, "P2-01: Plan MUST NOT suggest contradictory Hạ 20–30% on paused campaign!");
       assert.ok(pRun2.adjustment_plan.some((l: string) => /GIỮ TẠM DỪNG THEO QUYẾT ĐỊNH DUYỆT/i.test(l)));
 
-      // 3b. Reopening/resolving ONLY parent Campaign automatically unlocks child Adset on next poll!
+      // 3b. BanDev1609 P2: Reopening/resolving ONLY parent Campaign IMMEDIATELY releases inherited child pause
+      //     in active_alerts (even before the next poll!) AND unlocks child Adset to SCALE_UP on the next poll!
       acknowledgeHourlyAdsAlert({
         alert_id: parentCampAlert.alert_id,
         status: "RESOLVED",
         actor: "Giám đốc Marketing",
         note: "Mở lại chiến dịch sau khi xác nhận đơn thật",
       });
+      const storeImmediateAfterRelease = JSON.parse(fs.readFileSync(wdStorePath, "utf-8"));
+      const immediateChild = (storeImmediateAfterRelease.active_alerts || []).find(
+        (a: any) => a.level === "ADSET" && a.adset_id === "as_v28"
+      );
+      assert.equal(immediateChild?.status, "OPEN", "BanDev1609 P2: Inherited child adset MUST immediately release from APPROVED_PAUSE upon parent RESOLVED!");
       const pRun3 = await runHourlyAdsWatchdogCycle({ triggeredBy: "V28_P201_3_UNLOCK", forceWriteReport: false });
       const childAfterUnlock = pRun3.alerts.find((a: any) => a.level === "ADSET" && a.adset_id === "as_v28");
       assert.equal(childAfterUnlock?.severity, "SCALE_UP", "P2-01: Child adset MUST unlock once parent pause is resolved!");
       assert.equal(childAfterUnlock?.status, "OPEN");
+
+      // 3c. BanDev1609 P2 contrast check: Complete data with genuine high cost/msg WARN_ADJUST DOES emit Hạ 20–30%!
+      const genuineWarnAlerts = wdMod.evaluateAdsLossAndAdjustmentAlerts(
+        [
+          {
+            network: "meta",
+            network_label: "Facebook / Meta Ads",
+            level: "ADSET",
+            account_id: "act_v28",
+            campaign_id: "cmp_warn",
+            campaign_name: "Camp High Cost",
+            adset_id: "as_warn",
+            adset_name: "Adset Expensive Msg",
+            spend_vnd: 400_000,
+            impressions: 5000,
+            clicks: 120,
+            ctr_pct: 2.4,
+            messages: 10,
+            cost_per_msg_vnd: 40_000,
+            orders: 1,
+            revenue_vnd: 700_000,
+            roas: 1.75,
+            revenue_field_present: true,
+            revenue_missing: false,
+          },
+        ],
+        undefined,
+        "V28_WARN_CONTRAST"
+      );
+      assert.equal(genuineWarnAlerts[0]?.severity, "WARN_ADJUST");
+      assert.equal(Boolean(genuineWarnAlerts[0]?.pending_reconciliation), false);
+      assert.ok(/Hạ 20–30%/i.test(genuineWarnAlerts[0]?.recommended_action || ""), "Contrast: Complete high-cost WARN_ADJUST MUST keep Hạ 20–30% recommendation!");
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       try {
@@ -9676,11 +9714,12 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       assert.equal(onePortalStaleRep.all_healthy, false, "BanDev1609 P2: Stale Watchdog on ONE portal MUST fail all_healthy!");
       assert.ok(onePortalStaleRep.issues.includes("WATCHDOG_PORTAL_STALE:minhchau-portal"));
 
-      // Portal with synced_on_boot=false after startup grace MUST fail all_healthy!
+      // Portal with synced_on_boot=false OR undefined after startup grace MUST fail all_healthy!
       const unsyncedRep = sup.evaluateSupervisorStatusReport({
         supervisorAlive: true,
         lock: { pid: 123, started_at: "2026-12-04 10:00:00" },
         savedStatus: {
+          supervisor_pid: 123,
           last_watchdog_tick_at: "2026-12-04 16:00:30",
           services: [
             { id: "minhchau-portal", synced_on_boot: false, last_watchdog_ok: true, last_watchdog_tick_at: "2026-12-04 16:00:30" },
@@ -9692,6 +9731,34 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       });
       assert.equal(unsyncedRep.all_healthy, false, "BanDev1609 P2: Portal with synced_on_boot=false MUST fail all_healthy!");
       assert.ok(unsyncedRep.issues.includes("BOOT_SYNC_INCOMPLETE:minhchau-portal"));
+
+      // saved_pid_mismatch (lock.pid !== savedStatus.supervisor_pid) MUST fail all_healthy!
+      const pidMismatchRep = sup.evaluateSupervisorStatusReport({
+        supervisorAlive: true,
+        lock: { pid: 999, started_at: "2026-12-04 10:00:00" },
+        savedStatus: {
+          supervisor_pid: 123,
+          last_watchdog_tick_at: "2026-12-04 16:00:30",
+          services: [
+            { id: "minhchau-portal", synced_on_boot: true, last_watchdog_ok: true, last_watchdog_tick_at: "2026-12-04 16:00:30" },
+          ],
+        },
+        services: [{ id: "minhchau-portal", role: "portal", port: 9999, healthy: true }],
+        paseoUp: true,
+        nowMs: Date.parse("2026-12-04T16:01:00+07:00"),
+      });
+      assert.equal(pidMismatchRep.all_healthy, false, "BanDev1609 P2: saved_pid_mismatch MUST fail all_healthy!");
+      assert.ok(pidMismatchRep.issues.includes("SUPERVISOR_STATUS_PID_MISMATCH"));
+
+      // Atomic exclusive lock acquisition (`wx`): second live PID MUST fail to steal lock; dead PID lock is recovered!
+      const testLockFile = path.join(tmpDotEnvDir, "os-supervisor-test.lock");
+      const lk1 = sup.acquireSupervisorLock(testLockFile, { pid: 50001, isPidAliveFn: (p: number) => p === 50001 });
+      const lk2 = sup.acquireSupervisorLock(testLockFile, { pid: 50002, isPidAliveFn: (p: number) => p === 50001 || p === 50002 });
+      assert.equal(lk1.acquired, true, "First supervisor lock acquisition MUST succeed");
+      assert.equal(lk2.acquired, false, "Second concurrent supervisor MUST be blocked by exclusive wx lock!");
+      assert.equal(lk2.holderPid, 50001);
+      const lk3 = sup.acquireSupervisorLock(testLockFile, { pid: 50003, isPidAliveFn: (p: number) => p === 50003 });
+      assert.equal(lk3.acquired, true, "Dead holder stale lock MUST be recovered cleanly by new supervisor!");
     } finally {
       await new Promise<void>((resolve) => mockPortal.close(() => resolve()));
     }
@@ -10075,6 +10142,24 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       const illegalEdit = await payMod.updatePayrollEntry(eA.entry_id, { kpi_bonus_vnd: 9_999_000 });
       assert.equal(illegalEdit.ok, false, "BanDev1609 P1-02: Mutating financial fields on PAID row MUST be rejected!");
       assert.equal(illegalEdit.locked, true);
+
+      // Bulk status update MUST NOT unlock or downgrade already-PAID rows!
+      await payMod.bulkUpdatePayrollPeriodStatus(period, "DRAFT");
+      const ovAfterBulk = await payMod.getHumanPayrollOverview(period);
+      assert.equal(ovAfterBulk.entries.find((e: any) => e.entry_id === eA.entry_id)?.status, "PAID", "BanDev1609 P1-02: bulk status MUST NOT unlock PAID rows!");
+
+      // Monetary correction on a PAID row MUST create a separate audit-trail adjustment record without mutating original PAID row!
+      const adjRes = await payMod.createPayrollAdjustment(eA.entry_id, {
+        delta_vnd: 250_000,
+        reason: "Bù phụ cấp tăng ca kiểm kho phát sinh sau chốt lương",
+        actor: "Kế toán trưởng",
+      });
+      assert.equal(adjRes.ok, true);
+      assert.equal(adjRes.adjustment.source_entry_id, eA.entry_id);
+      assert.equal(adjRes.adjustment.delta_vnd, 250_000);
+      const ovAfterAdj = await payMod.getHumanPayrollOverview(period);
+      assert.equal(ovAfterAdj.entries.find((e: any) => e.entry_id === eA.entry_id)?.net_take_home_vnd, settledNet, "Original PAID net MUST remain immutable after creating adjustment!");
+      assert.equal(ovAfterAdj.adjustments.length, 1);
 
       // 3. BanDev1609 P2 (Cross-Process Knowledge Lock): Two real child Node processes racing to update Vision with
       //    the same initial SHA256 MUST serialize via OS lockfile -> strictly 1 success (200) and 1 conflict (409)!

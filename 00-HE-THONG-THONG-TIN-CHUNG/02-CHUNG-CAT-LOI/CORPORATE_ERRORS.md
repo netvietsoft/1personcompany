@@ -186,3 +186,8 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-04 16:31:47)
 - **Nguyên nhân gốc:** Khi nhom quang cao con ke thua status APPROVED_PAUSE tu chien dich cha va duoc ghi vao active_alerts, luot quet sau doc active_alerts thanh quyet dinh doc lap neu khong danh dau inherited_parent_pause.
 - **Rào chắn phòng ngừa:** Gan co inherited_parent_pause=true cho canh bao con ke thua, bo qua no khi nap prevAlertByKey va khong ghi vao acknowledged_holds de mo lai chien dich cha la tu dong mo khoa nhom con.
+
+### ERR-036 — Canh bao pending_reconciliation con chua cum tu ha 20-30% va --ensure-once bi Job Object cua shell dong
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-04 16:58:32)
+- **Nguyên nhân gốc:** Chuoi thong diep pending_reconciliation viet 'CHUA de xuat tang/ha 20-30%' chua substring 'ha 20-30%'; con lenh --ensure-once chay trong PowerShell sub-shell bi Windows Job Object dong tien trinh con khi shell thoat.
+- **Rào chắn phòng ngừa:** Thong diep pending_reconciliation chi ghi 'Giu nguyen ngan sach, CHUA dieu chinh tang/cat ngan sach' va duoc chan bang regex test V28-01; khi reload OS Supervisor tu CLI luon kich hoat qua schtasks /run /tn \NextAI_OS_AutoStart_Supervisor.

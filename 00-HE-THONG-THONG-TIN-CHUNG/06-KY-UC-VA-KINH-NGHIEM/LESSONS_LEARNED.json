@@ -2,6 +2,17 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-101",
+      "timestamp": "2026-12-04 16:58:32",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "Antigravity-Eng",
+      "task_id": "NEXTAI-V28-BANDEV1609-RELEASE",
+      "lesson": "Su dung ma nhan vien don dieu persisted (next_employee_seq), entry_id bat bien + UNIQUE(period, staff_id), khoa tai chinh dong PAID (HTTP 409) va giu policy_snapshot; kiem thu tu dong chuoi pending_reconciliation; khoi dong lai OS Supervisor qua Windows Task Scheduler.",
+      "related_error": "BanDev1609 phat hien Payroll entry_id co the trung khi xoa/them lai nhan su, sua ghi chu tren dong PAID tinh lai tien, canh bao pending_reconciliation con chua cum tu ha 20-30%, va --ensure-once chay trong shell Job Object bi kill khi shell dong.",
+      "distilled_error_id": "ERR-036"
+    },
+    {
       "lesson_id": "LSN-100",
       "timestamp": "2026-12-04 16:48:20",
       "department_id": "orch-marketing",
