@@ -1035,12 +1035,19 @@ function buildTscSpawnArgs(tscBin, tscArgs, realVerifyCwd, realScratchTmp, group
 }
 
 /**
- * BGS v2.6 P2 #3: Mirror local workspace JS/MJS/CJS/JSON support modules (e.g. `../calculator.mjs`, local helpers,
- * JSON fixtures) into `tsOutDir` WITHOUT overwriting freshly emitted `.js` from `tsc` or root `package.json`,
- * so compiled TypeScript tests importing local JavaScript/ESM modules resolve cleanly inside the sandbox!
+ * BGS v2.6 P2 #3 + BGS v2.7 P2-06:
+ * Mirror local workspace JS/MJS/CJS/JSON support modules AND relative test fixture data files
+ * (e.g. `../calculator.mjs`, `prices.csv`, `.txt`, `.yaml`, `.xml`, `.sql`, `.snap`, sample images)
+ * into `tsOutDir` WITHOUT overwriting freshly emitted `.js` from `tsc`, root `package.json`, `tsconfig*.json`,
+ * or copying `.ts`/`.tsx` sources or `.env*` secrets — so compiled TypeScript tests reading sibling fixtures
+ * resolve cleanly inside the sandbox!
  */
-const WORKSPACE_SUPPORT_FILE_RE = /\.(m|c)?js$|\.json$/i;
-function mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, relDir = "") {
+const WORKSPACE_SUPPORT_FILE_RE =
+  /\.(m|c)?js$|\.(json|csv|tsv|txt|md|ya?ml|xml|html|css|sql|ini|toml|svg|png|jpe?g|gif|webp|snap|fixture|dat|bin|graphql|proto)$/i;
+const WORKSPACE_SKIP_SECRET_OR_BUILD_RE = /^(\.env(\..+)?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i;
+const MAX_MIRRORED_SUPPORT_FILES = 400;
+function mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, relDir = "", counter = { copied: 0 }) {
+  if (counter.copied >= MAX_MIRRORED_SUPPORT_FILES) return;
   const absDir = relDir ? path.join(realVerifyCwd, relDir) : realVerifyCwd;
   if (!fs.existsSync(absDir)) return;
   let entries = [];
@@ -1050,14 +1057,16 @@ function mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, relDir = 
     return;
   }
   for (const ent of entries) {
+    if (counter.copied >= MAX_MIRRORED_SUPPORT_FILES) break;
     if (VERIFIER_IGNORED_DIRS.has(ent.name) || ent.isSymbolicLink()) continue;
     const rel = relDir ? path.join(relDir, ent.name) : ent.name;
     const srcAbs = path.join(realVerifyCwd, rel);
     const dstAbs = path.join(tsOutDir, rel);
     if (ent.isDirectory()) {
-      mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, rel);
+      mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, rel, counter);
     } else if (ent.isFile() && WORKSPACE_SUPPORT_FILE_RE.test(ent.name)) {
-      // Never clobber root `_ts_compiled/package.json` or any JS freshly emitted by `tsc`
+      // Never copy .env* secrets or lockfiles; never clobber root `_ts_compiled/package.json` or any JS freshly emitted by `tsc`
+      if (WORKSPACE_SKIP_SECRET_OR_BUILD_RE.test(ent.name)) continue;
       if (!relDir && ent.name.toLowerCase() === "package.json") continue;
       if (!relDir && /^tsconfig.*\.json$/i.test(ent.name)) continue;
       if (fs.existsSync(dstAbs)) continue;
@@ -1066,6 +1075,7 @@ function mirrorWorkspaceSupportFilesToScratch(realVerifyCwd, tsOutDir, relDir = 
         if (st.size > 4 * 1024 * 1024) continue;
         fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
         fs.copyFileSync(srcAbs, dstAbs);
+        counter.copied += 1;
       } catch {}
     }
   }

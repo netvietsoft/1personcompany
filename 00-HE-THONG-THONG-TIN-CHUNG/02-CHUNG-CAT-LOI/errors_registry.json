@@ -354,6 +354,66 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-03 15:09:02"
+    },
+    {
+      "id": "ERR-031",
+      "title": "Quyết định ngân sách đảo chiều khi mất POS hoặc bị giữ sau khi dữ liệu và kỳ đánh giá thay đổi",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Watchdog đề xuất SCALE khi mất POS và giữ RESOLVED sau khi dữ liệu đổi sang mức nghiêm trọng. Verifier thiếu module MJS của test TS hợp lệ. Hậu kiểm sổ phòng xóa nhầm entry cùng giây hoặc mất append mới khi prune. Xuất HTML làm mất dấu và ảnh.",
+      "root_cause": "Độ phủ bốn API Ads bỏ qua nguồn POS cần để đối soát. Logic mở lại cảnh báo theo mức chi cũ không phản ánh kỳ mới và thay đổi mức nghiêm trọng.",
+      "guardrail": "Đối chiếu POS nếu đã cấu hình trước khi tăng ngân sách, giữ dữ liệu xác nhận cuối khi mất kết nối. Kiểm đổi ngày, mức độ và tình trạng thiếu dữ liệu trước khi áp dụng lại quyết định cũ.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-03 15:43:27"
+    },
+    {
+      "id": "ERR-032",
+      "title": "Cảnh báo cắt lỗ sai khi nguồn quảng cáo và POS mất kết nối ở các lượt kế tiếp",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Dữ liệu chuyển đổi thiếu giá trị hoặc mất khả năng đối soát được hiểu thành doanh thu 0 và phát sinh đề xuất tắt quảng cáo trong dữ liệu thử.",
+      "root_cause": "Trường doanh thu vắng bị quy thành 0; bản đối soát theo đối tượng bị thay khi danh sách đối tượng Meta tạm thời rỗng.",
+      "guardrail": "Phân biệt thiếu dữ liệu với giá trị 0 đã xác nhận, lưu lần đối soát theo đối tượng và ngày, và chạy kiểm thử chuỗi mất nguồn luân phiên trước khi nghiệm thu.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 15:26:44"
+    },
+    {
+      "id": "ERR-033",
+      "title": "Khong blind-copy seo-routes.ts va ChairmanPortalApp.tsx giua 1COMPANY va MINHCHAU",
+      "department": "orch-tai-chinh",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "MINHCHAU co 3 tab dac thu (realtime, fashion, partners) khong co ben 1COMPANY; neu copy de se lam mat tab thoi trang.",
+      "guardrail": "Luon kiem tra SHA256 parity truoc khi sua; sua doc lap seo-routes.ts va ChairmanPortalApp.tsx tren tung cum, chi mirror cac file dung chung voi SHA256 MISMATCH=0.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 15:48:26"
+    },
+    {
+      "id": "ERR-034",
+      "title": "Sổ lương trùng mã dòng của hai người và tính lại khoản đã trả khi sửa ghi chú",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Hai người có thể trùng entry_id, dẫn tới sửa nhầm và xóa hai dòng. Chỉnh ghi chú của dòng PAID có thể tính lại tiền đã chi.",
+      "root_cause": "Định danh dòng phụ thuộc mã nhân viên có thể tái sử dụng. Luồng cập nhật văn bản chạy lại phép tính theo chính sách hiện hành.",
+      "guardrail": "Dùng định danh bất biến theo nhân sự và kỳ, kiểm dữ liệu cũ, lưu ảnh chụp các khoản khi chốt và tách sửa ghi chú khỏi luồng điều chỉnh tài chính.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 16:17:51"
+    },
+    {
+      "id": "ERR-035",
+      "title": "Canh bien ke thua APPROVED_PAUSE cap cha luu vao active_alerts lam khoa nhom con sau khi mo lai",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "Khi nhom quang cao con ke thua status APPROVED_PAUSE tu chien dich cha va duoc ghi vao active_alerts, luot quet sau doc active_alerts thanh quyet dinh doc lap neu khong danh dau inherited_parent_pause.",
+      "guardrail": "Gan co inherited_parent_pause=true cho canh bao con ke thua, bo qua no khi nap prevAlertByKey va khong ghi vao acknowledged_holds de mo lai chien dich cha la tu dong mo khoa nhom con.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 16:31:47"
     }
   ]
 }

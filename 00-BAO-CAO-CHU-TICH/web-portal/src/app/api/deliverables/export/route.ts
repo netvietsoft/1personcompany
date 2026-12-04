@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
+import { getGroupRoot } from "@/lib/corp-service";
 import { buildOfficeExportPayload, markDeliverableReadState } from "@/lib/deliverables-service";
 import {
   buildDocxBuffer,
@@ -100,7 +101,12 @@ export async function GET(req: Request) {
           markDeliverableReadState(input.relative_path, true);
         } catch {}
       }
-      const html = buildStandaloneOfficeDocsHtml(input);
+      // BGS v2.7 P2-07: Embed local BUSINESS DATA images as Base64 data URIs when downloading standalone HTML attachment
+      // so opening the saved `.docs.html` completely offline from disk renders every image reliably!
+      const html = buildStandaloneOfficeDocsHtml(input, {
+        embedLocalImages: !inline,
+        groupRoot: getGroupRoot(),
+      });
       return new NextResponse(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",

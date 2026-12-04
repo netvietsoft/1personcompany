@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkChairmanPin } from "@/lib/corp-service";
 import {
+  KnowledgeConflictError,
   buildCompliantFileName,
   deleteDepartmentPostTaskLog,
   getRuleDocumentRevisions,
@@ -106,6 +107,8 @@ export async function POST(req: Request) {
         content: String(body.content ?? ""),
         updated_by: body.updated_by ? String(body.updated_by) : "Chủ tịch (Web Portal)",
         note: body.note ? String(body.note) : "Chỉnh sửa trực tiếp trên Web Portal",
+        expected_sha256: body.expected_sha256 ? String(body.expected_sha256) : undefined,
+        force_overwrite: Boolean(body.force_overwrite),
       });
       return NextResponse.json({ ok: true, ...res });
     }
@@ -132,7 +135,20 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({ ok: false, error: `Hành động '${action}' không hợp lệ.` }, { status: 400 });
-  } catch (err) {
+  } catch (err: any) {
+    if (err instanceof KnowledgeConflictError || err?.conflict === true || err?.statusCode === 409) {
+      return NextResponse.json(
+        {
+          ok: false,
+          conflict: true,
+          error: err.message || "Xung đột phiên bản bộ luật.",
+          current_content: err.current_content ?? "",
+          current_sha256: err.current_sha256 ?? "",
+          current_version: err.current_version ?? 1,
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }
 }

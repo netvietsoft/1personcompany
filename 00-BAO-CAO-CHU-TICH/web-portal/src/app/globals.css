@@ -297,6 +297,85 @@ a:focus-visible {
   font-weight: 600;
 }
 
+/* Scientific Grouped Sidebar Navigation */
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 7px;
+  margin-top: 6px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.nav-group:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: none;
+}
+
+.nav-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 8px 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.065em;
+  text-transform: uppercase;
+  color: #86868b;
+  user-select: none;
+}
+
+.nav-group-tag {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  text-transform: none;
+}
+
+.nav-group-tag-human {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.nav-group-tag-ai {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.nav-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.22;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.nav-collapse-btn:hover {
+  background: #f1f5f9;
+  color: #09090b;
+}
+
+.nav-collapse-btn.has-active {
+  color: var(--accent-blue);
+  background: rgba(0, 113, 227, 0.06);
+}
+
 .sidebar-footer {
   margin-top: auto;
   padding-top: 8px;

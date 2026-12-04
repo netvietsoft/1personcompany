@@ -21,6 +21,8 @@ import {
   BookOpen,
   Box,
   Building2,
+  Calculator,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -72,6 +74,8 @@ import CeoChatCommandBox from "./CeoChatCommandBox";
 import OfficeOrgManagementPanel from "./OfficeOrgManagementPanel";
 import SystemSettingsPanel from "./SystemSettingsPanel";
 import CustomerDataHubPanel from "./CustomerDataHubPanel";
+import FashionStudioPanel from "./FashionStudioPanel";
+import HumanPayrollAccountingPanel from "./HumanPayrollAccountingPanel";
 import type {
   ActivityLogEntry,
   AgentRecord,
@@ -137,10 +141,20 @@ export default function ChairmanPortalApp({
   const [bizDataCounts, setBizDataCounts] = useState({ in_count: 0, out_count: 0 });
   const [customerTotalCount, setCustomerTotalCount] = useState(0);
   const [customersNavOpen, setCustomersNavOpen] = useState(initialTab === "customers" || initialRoute?.tab === "customers");
+  const AI_ORG_TABS: TabKey[] = ["action", "hr", "office_org", "departments", "office3d"];
+  const AI_SYS_TABS: TabKey[] = ["resources", "autonomy", "keys", "knowledge"];
+  const [aiOrgNavOpen, setAiOrgNavOpen] = useState(
+    AI_ORG_TABS.includes(initialRoute?.tab || initialTab)
+  );
+  const [aiSysNavOpen, setAiSysNavOpen] = useState(
+    AI_SYS_TABS.includes(initialRoute?.tab || initialTab)
+  );
 
   useEffect(() => {
     setTab(initialTab);
     if (initialTab === "customers") setCustomersNavOpen(true);
+    if (AI_ORG_TABS.includes(initialTab)) setAiOrgNavOpen(true);
+    if (AI_SYS_TABS.includes(initialTab)) setAiSysNavOpen(true);
   }, [initialTab]);
 
   useEffect(() => {
@@ -151,6 +165,12 @@ export default function ChairmanPortalApp({
       }
       if (parsed.tab === "customers") {
         setCustomersNavOpen(true);
+      }
+      if (AI_ORG_TABS.includes(parsed.tab)) {
+        setAiOrgNavOpen(true);
+      }
+      if (AI_SYS_TABS.includes(parsed.tab)) {
+        setAiSysNavOpen(true);
       }
       if (parsed.tab === "departments" && parsed.deptSubtab) {
         setDeptSubtab(parsed.deptSubtab);
@@ -891,6 +911,8 @@ export default function ChairmanPortalApp({
     overview: { title: "Bàn Chủ Tịch", sub: "" },
     chairman_reports: { title: "Báo Cáo", sub: "" },
     customers: { title: "Data Khách Hàng", sub: "" },
+    studio: { title: "Studio AI", sub: "" },
+    accounting: { title: "Kế Toán · Lương · Bảo Hiểm", sub: "Khối Nhân Sự Thật (Đóng gói · Kho vận · Ra rập · May mẫu)" },
     work: { title: "Giao Việc & Tiến Độ", sub: "" },
     deliverables: { title: "Kết Quả & Tệp", sub: "" },
     businessdata: { title: "Kho Dữ Liệu", sub: "" },
@@ -908,218 +930,287 @@ export default function ChairmanPortalApp({
 
   const alertCount = criticalProviders.length + warningProviders.length;
   const workIssuesCount = workSummary?.active_issues_count ?? 0;
+  const humanStaffActiveCount = chairmanReportsQuick?.human_labor_summary?.active_staff_count ?? 0;
+  const isAiOrgActive = AI_ORG_TABS.includes(tab);
+  const isAiSysActive = AI_SYS_TABS.includes(tab);
 
   const renderNavItems = () => (
     <nav className="nav-menu" aria-label="Điều hướng Tập đoàn NextAI">
-      <Link
-        href={ROUTE_BY_TAB.overview.href}
-        className={`nav-btn ${tab === "overview" ? "active" : ""}`}
-        aria-current={tab === "overview" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><LayoutDashboard size={15} /> Bàn Chủ Tịch</span>
-        {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
-      </Link>
-
-      <Link
-        href={ROUTE_BY_TAB.chairman_reports.href}
-        className={`nav-btn ${tab === "chairman_reports" ? "active" : ""}`}
-        aria-current={tab === "chairman_reports" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><BarChart3 size={15} /> Báo cáo Chủ tịch</span>
-        {(chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount) > 0 && (
-          <span className="nav-badge nav-badge-warn">
-            {chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount}
-          </span>
-        )}
-      </Link>
-
-      <div>
-        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          <Link
-            href={ROUTE_BY_TAB.customers.href}
-            className={`nav-btn ${tab === "customers" ? "active" : ""}`}
-            aria-current={tab === "customers" ? "page" : undefined}
-            onClick={() => {
-              setCustomersNavOpen(true);
-              setMobileDrawerOpen(false);
-            }}
-            style={{ flex: 1 }}
-          >
-            <span className="nav-btn-left"><Contact size={15} /> Data Khách Hàng</span>
-            {customerTotalCount > 0 && (
-              <span className="nav-badge">{customerTotalCount.toLocaleString("vi-VN")}</span>
-            )}
-          </Link>
-          <button
-            type="button"
-            aria-label="Mở rộng menu con Data Khách Hàng"
-            onClick={() => setCustomersNavOpen((v) => !v)}
-            style={{
-              background: "transparent",
-              border: "none",
-              padding: "4px",
-              cursor: "pointer",
-              color: "var(--text-tertiary)",
-              display: "inline-flex",
-              alignItems: "center",
-              borderRadius: 6,
-            }}
-          >
-            {customersNavOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
+      {/* NHÓM 1: ĐIỀU HÀNH CHỦ TỊCH */}
+      <div className="nav-group">
+        <div className="nav-group-label">
+          <span>Điều hành Chủ tịch</span>
         </div>
-        {customersNavOpen && (
-          <div className="nav-submenu">
-            {CUSTOMER_SUBMENU_ROUTES.map((sub) => {
-              const isSubActive = tab === "customers" && (parsedRoute.customerSubView || "overview") === sub.key;
-              return (
-                <Link
-                  key={sub.key}
-                  href={sub.href}
-                  className={`nav-sub-btn ${isSubActive ? "active" : ""}`}
-                  onClick={() => setMobileDrawerOpen(false)}
-                >
-                  <span>{sub.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        )}
+        <Link
+          href={ROUTE_BY_TAB.overview.href}
+          className={`nav-btn ${tab === "overview" ? "active" : ""}`}
+          aria-current={tab === "overview" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><LayoutDashboard size={15} /> Bàn Chủ Tịch</span>
+          {pendingEscalations.length > 0 && <span className="nav-badge nav-badge-warn">{pendingEscalations.length}</span>}
+        </Link>
+
+        <Link
+          href={ROUTE_BY_TAB.chairman_reports.href}
+          className={`nav-btn ${tab === "chairman_reports" ? "active" : ""}`}
+          aria-current={tab === "chairman_reports" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><BarChart3 size={15} /> Báo cáo &amp; P&amp;L</span>
+          {(chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount) > 0 && (
+            <span className="nav-badge nav-badge-warn">
+              {chairmanReportsQuick?.unread_submitted_count ?? unreadReportsCount}
+            </span>
+          )}
+        </Link>
+
+        <Link
+          href={ROUTE_BY_TAB.work.href}
+          className={`nav-btn ${tab === "work" ? "active" : ""}`}
+          aria-current={tab === "work" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><ClipboardList size={15} /> Giao việc &amp; Tiến độ</span>
+          {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount}</span>}
+        </Link>
       </div>
 
-      <Link
-        href={ROUTE_BY_TAB.work.href}
-        className={`nav-btn ${tab === "work" ? "active" : ""}`}
-        aria-current={tab === "work" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <ClipboardList size={15} /> Giao việc &amp; Tiến độ
-        </span>
-        {workIssuesCount > 0 && <span className="nav-badge nav-badge-danger">{workIssuesCount}</span>}
-      </Link>
+      {/* NHÓM 2: KINH DOANH & KHÁCH HÀNG */}
+      <div className="nav-group">
+        <div className="nav-group-label">
+          <span>Kinh doanh &amp; Khách hàng</span>
+        </div>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+            <Link
+              href={ROUTE_BY_TAB.customers.href}
+              className={`nav-btn ${tab === "customers" ? "active" : ""}`}
+              aria-current={tab === "customers" ? "page" : undefined}
+              onClick={() => {
+                setCustomersNavOpen(true);
+                setMobileDrawerOpen(false);
+              }}
+              style={{ flex: 1 }}
+            >
+              <span className="nav-btn-left"><Contact size={15} /> Data Khách Hàng</span>
+              {customerTotalCount > 0 && (
+                <span className="nav-badge">{customerTotalCount.toLocaleString("vi-VN")}</span>
+              )}
+            </Link>
+            <button
+              type="button"
+              aria-label="Mở rộng menu con Data Khách Hàng"
+              onClick={() => setCustomersNavOpen((v) => !v)}
+              style={{
+                background: "transparent",
+                border: "none",
+                padding: "4px",
+                cursor: "pointer",
+                color: "var(--text-tertiary)",
+                display: "inline-flex",
+                alignItems: "center",
+                borderRadius: 6,
+              }}
+            >
+              {customersNavOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          </div>
+          {customersNavOpen && (
+            <div className="nav-submenu">
+              {CUSTOMER_SUBMENU_ROUTES.map((sub) => {
+                const isSubActive = tab === "customers" && (parsedRoute.customerSubView || "overview") === sub.key;
+                return (
+                  <Link
+                    key={sub.key}
+                    href={sub.href}
+                    className={`nav-sub-btn ${isSubActive ? "active" : ""}`}
+                    onClick={() => setMobileDrawerOpen(false)}
+                  >
+                    <span>{sub.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
 
-      <Link
-        href={ROUTE_BY_TAB.deliverables.href}
-        className={`nav-btn ${tab === "deliverables" ? "active" : ""}`}
-        aria-current={tab === "deliverables" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <FileCheck2 size={15} /> Kết quả &amp; Tệp
-        </span>
-        {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount}</span>}
-      </Link>
+      {/* NHÓM 3: SẢN PHẨM & HÌNH ẢNH */}
+      <div className="nav-group">
+        <div className="nav-group-label">
+          <span>Sản phẩm &amp; Hình ảnh</span>
+        </div>
+        <Link
+          href={ROUTE_BY_TAB.studio.href}
+          className={`nav-btn ${tab === "studio" ? "active" : ""}`}
+          aria-current={tab === "studio" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><Camera size={15} /> Studio AI</span>
+        </Link>
+      </div>
 
-      <Link
-        href={ROUTE_BY_TAB.businessdata.href}
-        className={`nav-btn ${tab === "businessdata" ? "active" : ""}`}
-        aria-current={tab === "businessdata" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <FolderArchive size={15} /> Dữ liệu (IN / OUT)
-        </span>
-        <span className="nav-badge">{bizDataCounts.in_count}/{bizDataCounts.out_count}</span>
-      </Link>
+      {/* NHÓM 4: KẾ TOÁN & NHÂN SỰ THẬT (CON NGƯỜI THỰC THI) */}
+      <div className="nav-group">
+        <div className="nav-group-label">
+          <span>Kế toán &amp; Nhân sự thật</span>
+          <span className="nav-group-tag nav-group-tag-human">Con người</span>
+        </div>
+        <Link
+          href={ROUTE_BY_TAB.accounting.href}
+          className={`nav-btn ${tab === "accounting" ? "active" : ""}`}
+          aria-current={tab === "accounting" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><Calculator size={15} /> Lương · Thưởng · BH</span>
+          <span className="nav-badge">
+            {humanStaffActiveCount > 0 ? `${humanStaffActiveCount} NV` : "Kho · Rập"}
+          </span>
+        </Link>
+      </div>
 
-      <Link
-        href={ROUTE_BY_TAB.resources.href}
-        className={`nav-btn ${tab === "resources" ? "active" : ""}`}
-        aria-current={tab === "resources" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <HardDrive size={15} /> Tài nguyên &amp; Yêu cầu
-        </span>
-        {pendingResReqs > 0 && <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>}
-      </Link>
+      {/* NHÓM 5: KHỐI VĂN PHÒNG AI (TỰ HÀNH) */}
+      <div className="nav-group">
+        <div className="nav-group-label">
+          <span>Khối Văn phòng AI</span>
+          <span className="nav-group-tag nav-group-tag-ai">Tự hành</span>
+        </div>
 
-      <Link
-        href={ROUTE_BY_TAB.autonomy.href}
-        className={`nav-btn ${tab === "autonomy" ? "active" : ""}`}
-        aria-current={tab === "autonomy" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <Cpu size={15} /> Model · MCP · Skills
-        </span>
-      </Link>
+        <Link
+          href={ROUTE_BY_TAB.deliverables.href}
+          className={`nav-btn ${tab === "deliverables" ? "active" : ""}`}
+          aria-current={tab === "deliverables" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><FileCheck2 size={15} /> Kết quả &amp; Tệp</span>
+          {unreadReportsCount > 0 && <span className="nav-badge">{unreadReportsCount}</span>}
+        </Link>
 
-      <Link
-        href={ROUTE_BY_TAB.keys.href}
-        className={`nav-btn ${tab === "keys" ? "active" : ""}`}
-        aria-current={tab === "keys" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left">
-          <KeyRound size={15} /> AI Keys &amp; Sự cố
-        </span>
-        {criticalProviders.length > 0 ? (
-          <span className="nav-badge nav-badge-danger">{criticalProviders.length}</span>
-        ) : warningProviders.length > 0 ? (
-          <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
-        ) : null}
-      </Link>
+        <Link
+          href={ROUTE_BY_TAB.businessdata.href}
+          className={`nav-btn ${tab === "businessdata" ? "active" : ""}`}
+          aria-current={tab === "businessdata" ? "page" : undefined}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <span className="nav-btn-left"><FolderArchive size={15} /> Dữ liệu (IN / OUT)</span>
+          <span className="nav-badge">{bizDataCounts.in_count}/{bizDataCounts.out_count}</span>
+        </Link>
 
-      <Link
-        href={ROUTE_BY_TAB.action.href}
-        className={`nav-btn ${tab === "action" ? "active" : ""}`}
-        aria-current={tab === "action" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><Activity size={15} /> Hoạt động (Action)</span>
-        <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
-      </Link>
+        {/* Submenu: Tổ chức & Nhân sự AI */}
+        <div>
+          <button
+            type="button"
+            className={`nav-collapse-btn ${isAiOrgActive ? "has-active" : ""}`}
+            onClick={() => setAiOrgNavOpen((v) => !v)}
+          >
+            <span className="nav-btn-left"><Building2 size={15} /> Tổ chức &amp; Nhân sự AI</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
+              {aiOrgNavOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </span>
+          </button>
+          {aiOrgNavOpen && (
+            <div className="nav-submenu">
+              <Link
+                href={ROUTE_BY_TAB.action.href}
+                className={`nav-sub-btn ${tab === "action" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Hoạt động (Action)</span>
+                <span className="nav-badge">{actionSummary?.working ?? 0}/{actionSummary?.total ?? 0}</span>
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.hr.href}
+                className={`nav-sub-btn ${tab === "hr" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Phòng Nhân sự AI</span>
+                {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length}</span>}
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.office_org.href}
+                className={`nav-sub-btn ${tab === "office_org" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Quản lý Khối VP</span>
+                <span className="nav-badge">{departments.length}</span>
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.departments.href}
+                className={`nav-sub-btn ${tab === "departments" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Phòng ban &amp; Can thiệp</span>
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.office3d.href}
+                className={`nav-sub-btn ${tab === "office3d" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Văn phòng 3D</span>
+              </Link>
+            </div>
+          )}
+        </div>
 
-      <Link
-        href={ROUTE_BY_TAB.office3d.href}
-        className={`nav-btn ${tab === "office3d" ? "active" : ""}`}
-        aria-current={tab === "office3d" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><Box size={15} /> Văn phòng 3D</span>
-      </Link>
-
-      <Link
-        href={ROUTE_BY_TAB.hr.href}
-        className={`nav-btn ${tab === "hr" ? "active" : ""}`}
-        aria-current={tab === "hr" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><Users size={15} /> Phòng Nhân sự</span>
-        {pendingReqs.length > 0 && <span className="nav-badge nav-badge-warn">{pendingReqs.length}</span>}
-      </Link>
-
-      <Link
-        href={ROUTE_BY_TAB.office_org.href}
-        className={`nav-btn ${tab === "office_org" ? "active" : ""}`}
-        aria-current={tab === "office_org" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><UserCog size={15} /> Quản lý Khối VP</span>
-        <span className="nav-badge">{departments.length}</span>
-      </Link>
-
-      <Link
-        href={ROUTE_BY_TAB.departments.href}
-        className={`nav-btn ${tab === "departments" ? "active" : ""}`}
-        aria-current={tab === "departments" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><Building2 size={15} /> Phòng ban</span>
-      </Link>
-
-      <Link
-        href={ROUTE_BY_TAB.knowledge.href}
-        className={`nav-btn ${tab === "knowledge" ? "active" : ""}`}
-        aria-current={tab === "knowledge" ? "page" : undefined}
-        onClick={() => setMobileDrawerOpen(false)}
-      >
-        <span className="nav-btn-left"><BookOpen size={15} /> Luật &amp; Tri thức</span>
-      </Link>
+        {/* Submenu: Hệ thống · AI · Luật */}
+        <div>
+          <button
+            type="button"
+            className={`nav-collapse-btn ${isAiSysActive ? "has-active" : ""}`}
+            onClick={() => setAiSysNavOpen((v) => !v)}
+          >
+            <span className="nav-btn-left"><Cpu size={15} /> Hệ thống · AI · Luật</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              {criticalProviders.length > 0 ? (
+                <span className="nav-badge nav-badge-danger">{criticalProviders.length}</span>
+              ) : pendingResReqs > 0 ? (
+                <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>
+              ) : null}
+              {aiSysNavOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </span>
+          </button>
+          {aiSysNavOpen && (
+            <div className="nav-submenu">
+              <Link
+                href={ROUTE_BY_TAB.resources.href}
+                className={`nav-sub-btn ${tab === "resources" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Tài nguyên &amp; Yêu cầu</span>
+                {pendingResReqs > 0 && <span className="nav-badge nav-badge-warn">{pendingResReqs}</span>}
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.autonomy.href}
+                className={`nav-sub-btn ${tab === "autonomy" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Model · MCP · Skills</span>
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.keys.href}
+                className={`nav-sub-btn ${tab === "keys" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>AI Keys &amp; Sự cố</span>
+                {criticalProviders.length > 0 ? (
+                  <span className="nav-badge nav-badge-danger">{criticalProviders.length}</span>
+                ) : warningProviders.length > 0 ? (
+                  <span className="nav-badge nav-badge-warn">{warningProviders.length}</span>
+                ) : null}
+              </Link>
+              <Link
+                href={ROUTE_BY_TAB.knowledge.href}
+                className={`nav-sub-btn ${tab === "knowledge" ? "active" : ""}`}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <span>Luật &amp; Tri thức</span>
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
     </nav>
   );
 
@@ -1577,6 +1668,16 @@ export default function ChairmanPortalApp({
             onNavigatePath={navigatePath}
             onNotify={notify}
           />
+        )}
+
+        {/* TAB STUDIO AI (MODULE 1 & 2: SEPARATE OUTFIT & VIRTUAL TRY-ON PHOTOSHOOT VIA CLI AGENT) */}
+        {tab === "studio" && (
+          <FashionStudioPanel onNotify={notify} onDataChanged={loadAll} />
+        )}
+
+        {/* TAB KẾ TOÁN TIỀN LƯƠNG · THƯỞNG · BẢO HIỂM (KHỐI NHÂN SỰ THẬT: ĐÓNG GÓI/KHO VẬN & RA RẬP/MAY MẪU) */}
+        {tab === "accounting" && (
+          <HumanPayrollAccountingPanel onNotify={notify} onDataChanged={loadAll} />
         )}
 
         {/* TAB 1B: 3-TIER WORK DELEGATION (CHAIRMAN -> CEO -> DEPARTMENTS -> AGENTS, CHA -> CON -> LÁ) */}
@@ -2510,6 +2611,7 @@ export default function ChairmanPortalApp({
             {knowSubtab === "vision" && (
               <VisionEditorCard
                 visionMarkdown={knowledgeData?.vision_markdown || ""}
+                visionSha256={knowledgeData?.vision_sha256 || ""}
                 relPath={knowledgeData?.vision_rel_path}
                 dbConnected={knowledgeData?.db_connected}
                 onNotify={notify}
@@ -2964,7 +3066,7 @@ export default function ChairmanPortalApp({
           <Activity size={20} />
           <span>Action</span>
         </Link>
-        <button className={`bottom-tab ${["businessdata", "resources", "autonomy", "keys", "office3d", "hr", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
+        <button className={`bottom-tab ${["studio", "businessdata", "resources", "autonomy", "keys", "office3d", "hr", "departments", "knowledge"].includes(tab) ? "active" : ""}`} onClick={() => setMobileDrawerOpen(true)}>
           <Menu size={20} />
           <span>Thêm</span>
           {(criticalProviders.length > 0 || pendingReqs.length > 0) && (

@@ -2,6 +2,8 @@ export type PortalTabKey =
   | "overview"
   | "chairman_reports"
   | "customers"
+  | "studio"
+  | "accounting"
   | "work"
   | "deliverables"
   | "businessdata"
@@ -98,6 +100,26 @@ export const PORTAL_ROUTES: PortalRouteMeta[] = [
     seoTitle: "Data Khách Hàng Đa Kênh — Viettel Post · Pancake · Zalo · Shopee · TikTok",
     seoDescription:
       "Trung tâm dữ liệu khách hàng 360° dùng chung MySQL customer_crm (D:\\SetupC\\WWW\\crm), đồng bộ từ Pancake POS, Viettel Post, Zalo OA, Facebook Messenger, Shopee và TikTok Shop.",
+  },
+  {
+    tab: "studio",
+    slug: "studio",
+    href: "/studio",
+    navLabel: "Studio AI",
+    pageTitle: "Studio Thời Trang AI — Tách Trang Phục & Chụp Ảnh Thử Đồ Ảo",
+    seoTitle: "Studio Thời Trang AI (Tách Trang Phục · Chụp Ảnh Thử Đồ · Agent CLI) — NextAI",
+    seoDescription:
+      "Studio thời trang AI chạy trực tiếp qua Agent CLI (không dùng API Key): tách trang phục nền trắng chuẩn studio, ghép thử đồ khóa mặt 100%, đổi vải/màu và 139 bối cảnh.",
+  },
+  {
+    tab: "accounting",
+    slug: "ke-toan-luong-bao-hiem",
+    href: "/ke-toan-luong-bao-hiem",
+    navLabel: "Kế toán · Lương · BH",
+    pageTitle: "Kế toán Tiền lương · Thưởng · Bảo hiểm (Nhân sự thật)",
+    seoTitle: "Kế Toán Tiền Lương, Thưởng & BHXH/BHYT/BHTN (Đóng gói · Kho vận · Ra rập · May mẫu) — NextAI",
+    seoDescription:
+      "Quản trị kế toán tiền lương, thưởng KPI, bảo hiểm xã hội (BHXH · BHYT · BHTN), thuế TNCN cho khối Nhân sự thật (Đóng gói & Kho vận · Ra rập & May mẫu), đồng bộ P&L và xuất Excel.",
   },
   {
     tab: "work",
@@ -417,6 +439,20 @@ export function parsePortalSlugPath(segmentsInput: string[] | string | null | un
   const s0Norm = slugifyVietnamese(s0);
   if (s0Norm === "quan-ly-khoi-van-phong" || s0Norm === "quan-ly-phong-ban") {
     return { valid: true, tab: "office_org", segments, canonicalHref: "/quan-ly-khoi-van-phong" };
+  }
+
+  if (s0Norm === "studio" || s0Norm === "studio-thoi-trang" || s0Norm === "studio-ai") {
+    return { valid: true, tab: "studio", segments, canonicalHref: "/studio" };
+  }
+
+  if (
+    s0Norm === "ke-toan-luong-bao-hiem" ||
+    s0Norm === "ke-toan" ||
+    s0Norm === "bang-luong" ||
+    s0Norm === "nhan-su-that" ||
+    s0Norm === "luong-thuong-bao-hiem"
+  ) {
+    return { valid: true, tab: "accounting", segments, canonicalHref: "/ke-toan-luong-bao-hiem" };
   }
 
   const matched = ROUTE_BY_SLUG[s0] || ROUTE_BY_SLUG[s0Norm];

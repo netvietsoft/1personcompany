@@ -4,11 +4,13 @@ import { NextResponse } from "next/server";
 import { checkChairmanPin, getGroupRoot, readJsonSafe } from "@/lib/corp-service";
 import { probeMySql } from "@/lib/db";
 import {
+  KnowledgeConflictError,
   deleteDistilledError,
   deleteProvenPlaybook,
   getRuleDocumentRevisions,
   saveDistilledError,
   saveProvenPlaybook,
+  sha256Text,
   updateVisionMarkdown,
 } from "@/lib/rules-service";
 
@@ -31,6 +33,7 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       vision_markdown: visionMarkdown,
+      vision_sha256: sha256Text(visionMarkdown),
       vision_rel_path: "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md",
       errors_registry: errorsRegistry,
       playbooks_registry: playbooksRegistry,
@@ -55,6 +58,8 @@ export async function POST(req: Request) {
         content: String(body.content ?? ""),
         updated_by: body.updated_by ? String(body.updated_by) : "Chủ tịch (Web Portal)",
         note: body.note ? String(body.note) : "Cập nhật Tầm nhìn trên Web Portal",
+        expected_sha256: body.expected_sha256 ? String(body.expected_sha256) : undefined,
+        force_overwrite: Boolean(body.force_overwrite),
       });
       return NextResponse.json({ ok: true, ...saved });
     }
@@ -100,7 +105,20 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({ ok: false, error: `Loại thao tác '${kind}' không hợp lệ.` }, { status: 400 });
-  } catch (err) {
+  } catch (err: any) {
+    if (err instanceof KnowledgeConflictError || err?.conflict === true || err?.statusCode === 409) {
+      return NextResponse.json(
+        {
+          ok: false,
+          conflict: true,
+          error: err.message || "Xung đột phiên bản tài liệu.",
+          current_content: err.current_content ?? "",
+          current_sha256: err.current_sha256 ?? "",
+          current_version: err.current_version ?? 1,
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 });
   }
 }

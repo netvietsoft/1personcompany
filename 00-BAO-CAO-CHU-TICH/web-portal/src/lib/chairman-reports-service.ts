@@ -4,6 +4,7 @@ import { getCompanyConfig, getGroupRoot, getLiveEscalations, readJsonSafe } from
 import { getCompletedDeliverablesOverview, type DeliverableArtifact, type CompletedTaskWithEvidence } from "./deliverables-service";
 import { getDepartmentTasks, type AgentTask } from "./work-service";
 import { slugifyVietnamese } from "./seo-routes";
+import { getHumanLaborCostSnapshotForPnl } from "./human-payroll-service";
 
 export interface DailyBusinessRow {
   date: string;
@@ -11,8 +12,10 @@ export interface DailyBusinessRow {
   ads_spend_vnd: number;
   est_cogs_vnd: number;
   est_ship_vnd: number;
+  daily_human_labor_vnd: number;
   total_cost_vnd: number;
   est_net_profit_vnd: number;
+  net_profit_after_human_labor_vnd: number;
   orders: number;
   messages: number;
   cost_per_msg_vnd: number;
@@ -318,6 +321,10 @@ export function getChairmanExecutiveReportsHub() {
   const dailyCsvPath = path.join(adsDataDir, "history", "daily_account_history.csv");
   const dailyRaw = parseCsvLines(dailyCsvPath);
 
+  // Real Human Staff Payroll & Insurance Snapshot (Đóng gói/Kho vận + Ra rập/May mẫu)
+  const humanLaborSummary = getHumanLaborCostSnapshotForPnl();
+  const dailyHumanLabor = humanLaborSummary.daily_prorated_cost_vnd || 0;
+
   const dailyMetrics: DailyBusinessRow[] = dailyRaw
     .map((r) => {
       const revenue = Math.round(toNum(r.purchase_value));
@@ -329,14 +336,17 @@ export function getChairmanExecutiveReportsHub() {
       const estShip = orders * 25000;
       const totalCost = adsSpend + estCogs + estShip;
       const estNet = revenue - totalCost;
+      const netAfterHuman = estNet - dailyHumanLabor;
       return {
         date: r.date_start || "",
         revenue_vnd: revenue,
         ads_spend_vnd: adsSpend,
         est_cogs_vnd: estCogs,
         est_ship_vnd: estShip,
+        daily_human_labor_vnd: dailyHumanLabor,
         total_cost_vnd: totalCost,
         est_net_profit_vnd: estNet,
+        net_profit_after_human_labor_vnd: netAfterHuman,
         orders,
         messages,
         cost_per_msg_vnd: Math.round(toNum(r.cost_per_msg)),
@@ -354,8 +364,10 @@ export function getChairmanExecutiveReportsHub() {
       acc.ads_spend_vnd += d.ads_spend_vnd;
       acc.est_cogs_vnd += d.est_cogs_vnd;
       acc.est_ship_vnd += d.est_ship_vnd;
+      acc.human_labor_vnd += d.daily_human_labor_vnd;
       acc.total_cost_vnd += d.total_cost_vnd;
       acc.est_net_profit_vnd += d.est_net_profit_vnd;
+      acc.net_profit_after_human_labor_vnd += d.net_profit_after_human_labor_vnd;
       acc.orders += d.orders;
       acc.messages += d.messages;
       return acc;
@@ -365,8 +377,10 @@ export function getChairmanExecutiveReportsHub() {
       ads_spend_vnd: 0,
       est_cogs_vnd: 0,
       est_ship_vnd: 0,
+      human_labor_vnd: 0,
       total_cost_vnd: 0,
       est_net_profit_vnd: 0,
+      net_profit_after_human_labor_vnd: 0,
       orders: 0,
       messages: 0,
     }
@@ -576,7 +590,12 @@ export function getChairmanExecutiveReportsHub() {
       avg_roas: totals.ads_spend_vnd > 0 ? Number((totals.revenue_vnd / totals.ads_spend_vnd).toFixed(2)) : 0,
       avg_ads_to_rev_pct: totals.revenue_vnd > 0 ? Number(((totals.ads_spend_vnd / totals.revenue_vnd) * 100).toFixed(1)) : 0,
       profit_margin_pct: totals.revenue_vnd > 0 ? Number(((totals.est_net_profit_vnd / totals.revenue_vnd) * 100).toFixed(1)) : 0,
+      net_margin_after_human_pct:
+        totals.revenue_vnd > 0
+          ? Number(((totals.net_profit_after_human_labor_vnd / totals.revenue_vnd) * 100).toFixed(1))
+          : 0,
     },
+    human_labor_summary: humanLaborSummary,
     daily_metrics: dailyMetrics,
     product_pnl: productPnl,
     seller_performance: sellerPerformance,

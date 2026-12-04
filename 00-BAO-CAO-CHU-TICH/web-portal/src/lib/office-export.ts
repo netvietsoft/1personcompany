@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import zlib from "zlib";
 
 /**
@@ -843,7 +845,63 @@ export function buildXlsxBuffer(input: OfficeExportInput): Buffer {
 // ============================================================================
 // 5. OFFICE DOCS HTML RENDERER (PORTABLE DOCS / GOOGLE DOCS IMPORT / PRINT PDF)
 // ============================================================================
-export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
+const EMBED_IMAGE_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+};
+
+function resolveEmbeddedBusinessDataImage(imgSrc: string, groupRoot?: string): string {
+  if (!groupRoot || !imgSrc || imgSrc.startsWith("data:image/")) return imgSrc;
+  let bizRel = "";
+  if (imgSrc.startsWith("/api/business-data/raw?")) {
+    try {
+      const qs = imgSrc.slice(imgSrc.indexOf("?") + 1);
+      const p = new URLSearchParams(qs).get("path") || "";
+      bizRel = p.replace(/\\/g, "/").replace(/^\/+/, "");
+    } catch {
+      return imgSrc;
+    }
+  } else if (/^BUSINESS DATA\/(OUT|IN)\//i.test(imgSrc)) {
+    bizRel = imgSrc.replace(/^BUSINESS DATA\//i, "").replace(/\\/g, "/");
+  } else if (/^(OUT|IN)\//i.test(imgSrc)) {
+    bizRel = imgSrc.replace(/\\/g, "/");
+  } else {
+    return imgSrc;
+  }
+
+  if (!bizRel || bizRel.includes("..")) return imgSrc;
+  const ext = path.extname(bizRel).toLowerCase();
+  const mime = EMBED_IMAGE_MIME[ext];
+  if (!mime) return imgSrc;
+
+  try {
+    const bizRoot = path.resolve(groupRoot, "BUSINESS DATA");
+    const realBizRoot = fs.realpathSync.native ? fs.realpathSync.native(bizRoot) : fs.realpathSync(bizRoot);
+    const candidate = path.resolve(bizRoot, bizRel);
+    if (!fs.existsSync(candidate)) return imgSrc;
+    const realTarget = fs.realpathSync.native ? fs.realpathSync.native(candidate) : fs.realpathSync(candidate);
+    const bNorm = process.platform === "win32" ? realBizRoot.toLowerCase() : realBizRoot;
+    const tNorm = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
+    const relCheck = path.relative(bNorm, tNorm);
+    if (!relCheck || relCheck.startsWith("..") || path.isAbsolute(relCheck)) return imgSrc;
+    const st = fs.statSync(realTarget);
+    if (!st.isFile() || st.size <= 0 || st.size > 10 * 1024 * 1024) return imgSrc;
+    const b64 = fs.readFileSync(realTarget).toString("base64");
+    return `data:${mime};base64,${b64}`;
+  } catch {
+    return imgSrc;
+  }
+}
+
+export function renderOfficeDocsBodyHtml(
+  ext: string,
+  content: string,
+  opts?: { embedLocalImages?: boolean; groupRoot?: string }
+): string {
   const blocks = parseReportBlocks(ext, content);
   const parts: string[] = [];
   let inList = false;
@@ -854,6 +912,8 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
       inList = false;
     }
   };
+  const resolveImgSrc = (src: string) =>
+    opts?.embedLocalImages && opts?.groupRoot ? resolveEmbeddedBusinessDataImage(src, opts.groupRoot) : src;
 
   for (let idx = 0; idx < blocks.length; idx++) {
     const b = blocks[idx];
@@ -873,11 +933,11 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
     } else if (b.type === "code") {
       parts.push(`<pre><code>${escapeHtml(b.text)}</code></pre>`);
     } else if (b.type === "image") {
-      const imgBatch: Array<{ alt: string; src: string }> = [{ alt: b.alt, src: b.src }];
+      const imgBatch: Array<{ alt: string; src: string }> = [{ alt: b.alt, src: resolveImgSrc(b.src) }];
       while (idx + 1 < blocks.length && blocks[idx + 1].type === "image") {
         idx++;
         const nextImg = blocks[idx] as Extract<ParsedBlock, { type: "image" }>;
-        imgBatch.push({ alt: nextImg.alt, src: nextImg.src });
+        imgBatch.push({ alt: nextImg.alt, src: resolveImgSrc(nextImg.src) });
       }
       const figs = imgBatch
         .map(
@@ -902,8 +962,11 @@ export function renderOfficeDocsBodyHtml(ext: string, content: string): string {
   return parts.join("\n");
 }
 
-export function buildStandaloneOfficeDocsHtml(input: OfficeExportInput): string {
-  const bodyHtml = renderOfficeDocsBodyHtml(input.ext, input.content);
+export function buildStandaloneOfficeDocsHtml(
+  input: OfficeExportInput,
+  opts?: { embedLocalImages?: boolean; groupRoot?: string }
+): string {
+  const bodyHtml = renderOfficeDocsBodyHtml(input.ext, input.content, opts);
   const title = input.filename.replace(/\.[^.]+$/, "");
   const encodedPath = encodeURIComponent(input.relative_path);
   return `<!DOCTYPE html>

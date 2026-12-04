@@ -161,3 +161,28 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-03 15:09:02)
 - **Nguyên nhân gốc:** Backup ghi truc tiep vao outDir truoc khi kiem tra toan ven; Verifier chi quet *.test.mjs va truyen tham so qua argv; Watchdog dung e.roas > 0 va fallback Meta Pixel khi POS huy/hoan hoac ad-503; HR cap nhat cuc bo thieu dong bo team_id/lead/Office/HR master.
 - **Rào chắn phòng ngừa:** Moi backup phai dung sibling staging + atomic swap + bao ve thu muc phong ban cap goc; Verifier dung tsc tin cay + stdin-nonce + bound fs.writeSync/process.exit; Watchdog chan SCALE_UP khi POS conflict/ad-503 va khoa baseline spend bat bien; HR JSON_FALLBACK dong bo nguyen tu 5 nguon va chan stale Office save.
+
+### ERR-031 — Quyết định ngân sách đảo chiều khi mất POS hoặc bị giữ sau khi dữ liệu và kỳ đánh giá thay đổi
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-03 15:43:27)
+- **Nguyên nhân gốc:** Độ phủ bốn API Ads bỏ qua nguồn POS cần để đối soát. Logic mở lại cảnh báo theo mức chi cũ không phản ánh kỳ mới và thay đổi mức nghiêm trọng.
+- **Rào chắn phòng ngừa:** Đối chiếu POS nếu đã cấu hình trước khi tăng ngân sách, giữ dữ liệu xác nhận cuối khi mất kết nối. Kiểm đổi ngày, mức độ và tình trạng thiếu dữ liệu trước khi áp dụng lại quyết định cũ.
+
+### ERR-032 — Cảnh báo cắt lỗ sai khi nguồn quảng cáo và POS mất kết nối ở các lượt kế tiếp
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-04 15:26:44)
+- **Nguyên nhân gốc:** Trường doanh thu vắng bị quy thành 0; bản đối soát theo đối tượng bị thay khi danh sách đối tượng Meta tạm thời rỗng.
+- **Rào chắn phòng ngừa:** Phân biệt thiếu dữ liệu với giá trị 0 đã xác nhận, lưu lần đối soát theo đối tượng và ngày, và chạy kiểm thử chuỗi mất nguồn luân phiên trước khi nghiệm thu.
+
+### ERR-033 — Khong blind-copy seo-routes.ts va ChairmanPortalApp.tsx giua 1COMPANY va MINHCHAU
+- **Phòng phát sinh:** `orch-tai-chinh` (2026-12-04 15:48:26)
+- **Nguyên nhân gốc:** MINHCHAU co 3 tab dac thu (realtime, fashion, partners) khong co ben 1COMPANY; neu copy de se lam mat tab thoi trang.
+- **Rào chắn phòng ngừa:** Luon kiem tra SHA256 parity truoc khi sua; sua doc lap seo-routes.ts va ChairmanPortalApp.tsx tren tung cum, chi mirror cac file dung chung voi SHA256 MISMATCH=0.
+
+### ERR-034 — Sổ lương trùng mã dòng của hai người và tính lại khoản đã trả khi sửa ghi chú
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-04 16:17:51)
+- **Nguyên nhân gốc:** Định danh dòng phụ thuộc mã nhân viên có thể tái sử dụng. Luồng cập nhật văn bản chạy lại phép tính theo chính sách hiện hành.
+- **Rào chắn phòng ngừa:** Dùng định danh bất biến theo nhân sự và kỳ, kiểm dữ liệu cũ, lưu ảnh chụp các khoản khi chốt và tách sửa ghi chú khỏi luồng điều chỉnh tài chính.
+
+### ERR-035 — Canh bien ke thua APPROVED_PAUSE cap cha luu vao active_alerts lam khoa nhom con sau khi mo lai
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-04 16:31:47)
+- **Nguyên nhân gốc:** Khi nhom quang cao con ke thua status APPROVED_PAUSE tu chien dich cha va duoc ghi vao active_alerts, luot quet sau doc active_alerts thanh quyet dinh doc lap neu khong danh dau inherited_parent_pause.
+- **Rào chắn phòng ngừa:** Gan co inherited_parent_pause=true cho canh bao con ke thua, bo qua no khi nap prevAlertByKey va khong ghi vao acknowledged_holds de mo lai chien dich cha la tu dong mo khoa nhom con.

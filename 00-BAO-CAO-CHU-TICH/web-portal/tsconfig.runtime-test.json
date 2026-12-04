@@ -23,8 +23,11 @@
     "src/lib/rules-service.ts",
     "src/lib/office-export.ts",
     "src/lib/chairman-reports-service.ts",
+    "src/lib/human-payroll-service.ts",
     "src/lib/ads-watchdog-service.ts",
     "src/lib/org-management-service.ts",
+    "src/lib/studio-constants.ts",
+    "src/lib/studio-cli-service.ts",
     "src/lib/db.ts",
     "src/lib/types.ts",
     "tests/runtime-v2.test.ts"

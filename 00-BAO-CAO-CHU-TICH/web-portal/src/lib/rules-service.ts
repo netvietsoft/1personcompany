@@ -161,19 +161,25 @@ export function getRuleHubOverview() {
 
   const coreFiles = CORE_RULE_SPECS.map((item) => {
     const abs = path.join(root, item.rel);
+    const exists = fs.existsSync(abs);
+    const content = exists ? fs.readFileSync(abs, "utf-8") : "";
     return {
       ...item,
-      exists: fs.existsSync(abs),
-      content: fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : "",
+      exists,
+      content,
+      sha256: sha256Text(content),
     };
   });
 
   const departmentRules = (manifest.department_rules || []).map((d: any) => {
     const abs = path.join(root, d.rule_file);
+    const exists = fs.existsSync(abs);
+    const content = exists ? fs.readFileSync(abs, "utf-8") : "";
     return {
       ...d,
-      exists: fs.existsSync(abs),
-      content: fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : "",
+      exists,
+      content,
+      sha256: sha256Text(content),
     };
   });
 
@@ -547,8 +553,58 @@ function writeTextAtomic(filePath: string, content: string): void {
   fs.renameSync(tmp, filePath);
 }
 
-function sha256Text(content: string): string {
+export function sha256Text(content: string): string {
   return crypto.createHash("sha256").update(content, "utf-8").digest("hex");
+}
+
+export class KnowledgeConflictError extends Error {
+  statusCode = 409;
+  conflict = true;
+  current_content: string;
+  current_sha256: string;
+  current_version: number;
+  expected_sha256: string;
+
+  constructor(params: {
+    message: string;
+    current_content: string;
+    current_sha256: string;
+    current_version: number;
+    expected_sha256: string;
+  }) {
+    super(params.message);
+    this.name = "KnowledgeConflictError";
+    this.current_content = params.current_content;
+    this.current_sha256 = params.current_sha256;
+    this.current_version = params.current_version;
+    this.expected_sha256 = params.expected_sha256;
+  }
+}
+
+async function lookupCurrentKnowledgeDocVersion(rawDocKey: string): Promise<number> {
+  try {
+    const ready = await ensureKnowledgeDocTables();
+    if (!ready) return 1;
+    const scopedKey = getScopedKnowledgeDocKey(rawDocKey);
+    const pool = getPool();
+    const [rows] = await pool.query(
+      "SELECT version FROM corporate_knowledge_docs WHERE doc_key = ? LIMIT 1",
+      [scopedKey]
+    );
+    const first = Array.isArray(rows) && rows[0] ? (rows[0] as { version?: number }) : null;
+    return Number(first?.version || 1);
+  } catch {
+    return 1;
+  }
+}
+
+function hashesMatchContent(expectedSha: string, currentContent: string): boolean {
+  const exp = expectedSha.trim().toLowerCase();
+  if (!exp) return true;
+  const rawSha = sha256Text(currentContent);
+  if (exp === rawSha) return true;
+  const norm = currentContent.endsWith("\n") ? currentContent : currentContent + "\n";
+  return exp === sha256Text(norm);
 }
 
 let knowledgeTablesReady = false;
@@ -618,21 +674,42 @@ async function mirrorKnowledgeDocToMySql(doc: {
   updated_by?: string;
   note?: string;
 }): Promise<{ db_synced: boolean; version: number }> {
+  let conn: any = null;
+  let inTx = false;
   try {
     const ready = await ensureKnowledgeDocTables();
     if (!ready) return { db_synced: false, version: 1 };
     const scopedKey = getScopedKnowledgeDocKey(doc.doc_key);
-    const pool = getPool();
-    const [existingRows] = await pool.query(
+    const pool = getPool() as any;
+
+    // BGS v2.7 P2-05: Wrap doc upsert + revision INSERT in a single MySQL transaction when connection pooling supports it,
+    // AND even on retry with unchanged content (e.g. non-transactional mock/recovery), verify & backfill any missing revision row!
+    let db: any = pool;
+    if (typeof pool.getConnection === "function") {
+      try {
+        conn = await pool.getConnection();
+        if (conn && typeof conn.beginTransaction === "function") {
+          await conn.beginTransaction();
+          inTx = true;
+          db = conn;
+        }
+      } catch {
+        conn = null;
+        inTx = false;
+        db = pool;
+      }
+    }
+
+    const [existingRows] = await db.query(
       "SELECT sha256, version FROM corporate_knowledge_docs WHERE doc_key = ? LIMIT 1",
       [scopedKey]
     );
     const prev = Array.isArray(existingRows) && existingRows[0] ? (existingRows[0] as { sha256?: string; version?: number }) : null;
-    const unchanged = prev && prev.sha256 === doc.sha256;
+    const unchanged = Boolean(prev && prev.sha256 === doc.sha256);
     const nextVersion = prev ? (unchanged ? Number(prev.version || 1) : Number(prev.version || 1) + 1) : 1;
     const actor = (doc.updated_by || "Chủ tịch").trim().slice(0, 120) || "Chủ tịch";
 
-    await pool.execute(
+    await db.execute(
       `INSERT INTO corporate_knowledge_docs (doc_key, doc_type, department_id, rel_path, title, content_md, sha256, version, updated_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
@@ -647,17 +724,45 @@ async function mirrorKnowledgeDocToMySql(doc: {
       [scopedKey, doc.doc_type, doc.department_id || null, doc.rel_path, doc.title, doc.content_md, doc.sha256, nextVersion, actor]
     );
 
-    if (!unchanged) {
-      await pool.execute(
+    let needInsertRevision = !unchanged;
+    if (unchanged) {
+      // Check if the revision row for (scopedKey, nextVersion) actually exists (backfill if a previous partial failure dropped it!)
+      const [revCheck] = await db.query(
+        "SELECT id FROM corporate_knowledge_revisions WHERE doc_key = ? AND version = ? LIMIT 1",
+        [scopedKey, nextVersion]
+      );
+      if (!Array.isArray(revCheck) || revCheck.length === 0) {
+        needInsertRevision = true;
+      }
+    }
+
+    if (needInsertRevision) {
+      await db.execute(
         `INSERT INTO corporate_knowledge_revisions (doc_key, version, sha256, content_md, updated_by, note)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [scopedKey, nextVersion, doc.sha256, doc.content_md, actor, (doc.note || "").trim().slice(0, 300)]
       );
     }
 
+    if (inTx && conn && typeof conn.commit === "function") {
+      await conn.commit();
+      inTx = false;
+    }
+
     return { db_synced: true, version: nextVersion };
   } catch {
+    if (inTx && conn && typeof conn.rollback === "function") {
+      try {
+        await conn.rollback();
+      } catch {}
+    }
     return { db_synced: false, version: 1 };
+  } finally {
+    if (conn && typeof conn.release === "function") {
+      try {
+        conn.release();
+      } catch {}
+    }
   }
 }
 
@@ -730,6 +835,8 @@ export async function updateRuleDocument(params: {
   content: string;
   updated_by?: string;
   note?: string;
+  expected_sha256?: string;
+  force_overwrite?: boolean;
 }): Promise<{
   doc_key: string;
   rel_path: string;
@@ -778,7 +885,35 @@ export async function updateRuleDocument(params: {
   assertContainedInDir(ruleRoot, targetAbs, "Rule_for_Agents");
 
   const normalizedContent = content.endsWith("\n") ? content : content + "\n";
-  writeTextAtomic(targetAbs, normalizedContent);
+
+  // BGS v2.7 P2-04 + BanDev1609 P2: Hold cross-process exclusive file lock across BOTH hash verification AND atomic write
+  // so two concurrent Portal processes racing with the same initial SHA256 NEVER clobber each other (strict 200 vs 409)!
+  const expectedSha = String(params.expected_sha256 || "").trim();
+  const lockResult = withPostTaskLogLockSync(targetAbs, () => {
+    if (expectedSha && !params.force_overwrite && fs.existsSync(targetAbs)) {
+      const currentContent = fs.readFileSync(targetAbs, "utf-8");
+      if (!hashesMatchContent(expectedSha, currentContent)) {
+        return {
+          conflict: true as const,
+          current_content: currentContent,
+          current_sha256: sha256Text(currentContent),
+        };
+      }
+    }
+    writeTextAtomic(targetAbs, normalizedContent);
+    return { conflict: false as const };
+  });
+
+  if (lockResult.conflict) {
+    const currentVersion = await lookupCurrentKnowledgeDocVersion(docKey);
+    throw new KnowledgeConflictError({
+      message: "Xung đột phiên bản: Bộ luật này đã được cập nhật từ tab/phiên khác. Bản nháp của bạn vẫn được giữ nguyên để gộp thay đổi.",
+      current_content: lockResult.current_content,
+      current_sha256: lockResult.current_sha256,
+      current_version: currentVersion,
+      expected_sha256: expectedSha,
+    });
+  }
 
   const digest = sha256Text(normalizedContent);
   const mirror = await mirrorKnowledgeDocToMySql({
@@ -835,6 +970,8 @@ export async function updateVisionMarkdown(params: {
   content: string;
   updated_by?: string;
   note?: string;
+  expected_sha256?: string;
+  force_overwrite?: boolean;
 }): Promise<{
   rel_path: string;
   sha256: string;
@@ -854,7 +991,35 @@ export async function updateVisionMarkdown(params: {
   assertContainedInDir(visionDir, targetAbs, "01-DINH-HUONG-TAM-NHIN");
 
   const normalizedContent = content.endsWith("\n") ? content : content + "\n";
-  writeTextAtomic(targetAbs, normalizedContent);
+
+  // BGS v2.7 P2-04 + BanDev1609 P2: Hold cross-process exclusive file lock across BOTH hash verification AND atomic write
+  // so two concurrent Portal processes racing with the same initial SHA256 NEVER clobber each other (strict 200 vs 409)!
+  const expectedSha = String(params.expected_sha256 || "").trim();
+  const lockResult = withPostTaskLogLockSync(targetAbs, () => {
+    if (expectedSha && !params.force_overwrite && fs.existsSync(targetAbs)) {
+      const currentContent = fs.readFileSync(targetAbs, "utf-8");
+      if (!hashesMatchContent(expectedSha, currentContent)) {
+        return {
+          conflict: true as const,
+          current_content: currentContent,
+          current_sha256: sha256Text(currentContent),
+        };
+      }
+    }
+    writeTextAtomic(targetAbs, normalizedContent);
+    return { conflict: false as const };
+  });
+
+  if (lockResult.conflict) {
+    const currentVersion = await lookupCurrentKnowledgeDocVersion("vision:main");
+    throw new KnowledgeConflictError({
+      message: "Xung đột phiên bản: Tài liệu Tầm nhìn đã được cập nhật ở tab/phiên khác. Bản nháp của bạn vẫn được giữ nguyên để đối chiếu và gộp.",
+      current_content: lockResult.current_content,
+      current_sha256: lockResult.current_sha256,
+      current_version: currentVersion,
+      expected_sha256: expectedSha,
+    });
+  }
 
   const digest = sha256Text(normalizedContent);
   const mirror = await mirrorKnowledgeDocToMySql({

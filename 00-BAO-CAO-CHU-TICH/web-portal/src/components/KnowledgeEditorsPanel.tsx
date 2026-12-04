@@ -6,6 +6,7 @@ import type { DepartmentSummary } from "@/lib/types";
 
 interface VisionEditorCardProps {
   visionMarkdown: string;
+  visionSha256?: string;
   relPath?: string;
   dbConnected?: boolean;
   onNotify: (msg: string, err?: boolean) => void;
@@ -14,6 +15,7 @@ interface VisionEditorCardProps {
 
 export function VisionEditorCard({
   visionMarkdown,
+  visionSha256,
   relPath = "00-HE-THONG-THONG-TIN-CHUNG/01-DINH-HUONG-TAM-NHIN/VISION_MISSION_PRODUCTS.md",
   dbConnected,
   onNotify,
@@ -21,6 +23,13 @@ export function VisionEditorCard({
 }: VisionEditorCardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(visionMarkdown || "");
+  const [baseSha256, setBaseSha256] = useState(visionSha256 || "");
+  const [conflictInfo, setConflictInfo] = useState<{
+    message: string;
+    current_content: string;
+    current_sha256: string;
+    current_version: number;
+  } | null>(null);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
@@ -28,42 +37,64 @@ export function VisionEditorCard({
   const [loadingRev, setLoadingRev] = useState(false);
 
   useEffect(() => {
-    if (!editing) setDraft(visionMarkdown || "");
-  }, [visionMarkdown, editing]);
+    if (!editing) {
+      setDraft(visionMarkdown || "");
+      setBaseSha256(visionSha256 || "");
+      setConflictInfo(null);
+    }
+  }, [visionMarkdown, visionSha256, editing]);
 
   const isDirty = editing && draft !== (visionMarkdown || "");
 
-  const handleSave = useCallback(async () => {
-    if (!draft.trim()) {
-      onNotify("Nội dung Tầm nhìn không được để trống.", true);
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await fetch("/api/knowledge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: "vision",
-          content: draft,
-          note: note.trim() || "Cập nhật Tầm nhìn trực tiếp trên Web Portal",
-        }),
-      }).then((r) => r.json());
-      if (!res.ok) throw new Error(res.error || "Lưu Tầm nhìn thất bại");
-      onNotify(
-        res.db_synced
-          ? `Đã lưu Tầm nhìn vào tệp gốc & đồng bộ MySQL (v${res.version}).`
-          : "Đã lưu Tầm nhìn vào tệp gốc trên đĩa."
-      );
-      setEditing(false);
-      setNote("");
-      await onSaved();
-    } catch (err: any) {
-      onNotify(err?.message || "Lỗi lưu Tầm nhìn", true);
-    } finally {
-      setSaving(false);
-    }
-  }, [draft, note, onNotify, onSaved]);
+  const handleSave = useCallback(
+    async (overrideExpectedSha?: string) => {
+      if (!draft.trim()) {
+        onNotify("Nội dung Tầm nhìn không được để trống.", true);
+        return;
+      }
+      setSaving(true);
+      try {
+        const expected = overrideExpectedSha ?? baseSha256;
+        const resp = await fetch("/api/knowledge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "vision",
+            content: draft,
+            expected_sha256: expected || undefined,
+            note: note.trim() || "Cập nhật Tầm nhìn trực tiếp trên Web Portal",
+          }),
+        });
+        const res = await resp.json();
+        if (resp.status === 409 || res.conflict) {
+          setConflictInfo({
+            message: res.error || "Xung đột phiên bản: tài liệu đã bị thay đổi từ tab khác.",
+            current_content: String(res.current_content ?? ""),
+            current_sha256: String(res.current_sha256 ?? ""),
+            current_version: Number(res.current_version || 1),
+          });
+          onNotify("Xung đột phiên bản (HTTP 409): Bản nháp của bạn vẫn được giữ nguyên — hãy đối chiếu và gộp thay đổi.", true);
+          return;
+        }
+        if (!res.ok) throw new Error(res.error || "Lưu Tầm nhìn thất bại");
+        setConflictInfo(null);
+        setBaseSha256(String(res.sha256 || ""));
+        onNotify(
+          res.db_synced
+            ? `Đã lưu Tầm nhìn vào tệp gốc & đồng bộ MySQL (v${res.version}).`
+            : "Đã lưu Tầm nhìn vào tệp gốc trên đĩa."
+        );
+        setEditing(false);
+        setNote("");
+        await onSaved();
+      } catch (err: any) {
+        onNotify(err?.message || "Lỗi lưu Tầm nhìn", true);
+      } finally {
+        setSaving(false);
+      }
+    },
+    [draft, baseSha256, note, onNotify, onSaved]
+  );
 
   const loadRevisions = async () => {
     if (showRevisions) {
@@ -109,6 +140,8 @@ export function VisionEditorCard({
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   setDraft(visionMarkdown || "");
+                  setBaseSha256(visionSha256 || "");
+                  setConflictInfo(null);
                   setEditing(true);
                 }}
               >
@@ -129,7 +162,7 @@ export function VisionEditorCard({
               >
                 <X size={14} /> Hủy
               </button>
-              <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={handleSave}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => handleSave()}>
                 <Save size={14} /> {saving ? "Đang lưu..." : "Lưu Tầm nhìn"}
               </button>
             </>
@@ -139,6 +172,66 @@ export function VisionEditorCard({
 
       {editing ? (
         <div className="form-stack" style={{ gap: 10 }}>
+          {conflictInfo && (
+            <div
+              style={{
+                border: "1px solid #f59e0b",
+                background: "#fffbeb",
+                borderRadius: 10,
+                padding: "10px 12px",
+                display: "grid",
+                gap: 8,
+              }}
+            >
+              <div style={{ fontWeight: 700, color: "#92400e", fontSize: "0.85rem" }}>
+                Xung đột chỉnh sửa (HTTP 409 · Bản trên máy chủ: v{conflictInfo.current_version})
+              </div>
+              <div className="muted" style={{ fontSize: "0.8rem" }}>
+                {conflictInfo.message} Bản nháp bên dưới của bạn vẫn được giữ nguyên.
+              </div>
+              <details>
+                <summary style={{ cursor: "pointer", fontSize: "0.8rem", fontWeight: 600 }}>
+                  Xem nội dung mới nhất trên máy chủ để đối chiếu &amp; gộp
+                </summary>
+                <pre
+                  style={{
+                    marginTop: 6,
+                    maxHeight: 200,
+                    overflow: "auto",
+                    padding: 8,
+                    background: "#ffffff",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 8,
+                    fontSize: "0.78rem",
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {conflictInfo.current_content}
+                </pre>
+              </details>
+              <div className="btn-row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setDraft(conflictInfo.current_content);
+                    setBaseSha256(conflictInfo.current_sha256);
+                    setConflictInfo(null);
+                  }}
+                >
+                  <RotateCcw size={13} /> Nạp bản máy chủ (bỏ nháp)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={saving}
+                  onClick={() => handleSave(conflictInfo.current_sha256)}
+                >
+                  <Save size={13} /> Lưu bản nháp đã gộp trên v{conflictInfo.current_version}
+                </button>
+              </div>
+            </div>
+          )}
           <input
             placeholder="Ghi chú lý do chỉnh sửa (tùy chọn, lưu vào lịch sử phiên bản)..."
             value={note}

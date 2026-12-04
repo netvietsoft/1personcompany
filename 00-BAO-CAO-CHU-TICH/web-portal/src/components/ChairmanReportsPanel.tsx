@@ -248,6 +248,7 @@ export default function ChairmanReportsPanel({
   const totals = hub?.period_totals || {};
   const latestDay = hub?.latest_day || null;
   const dailyMetrics = hub?.daily_metrics || [];
+  const humanLabor = hub?.human_labor_summary || null;
   const maxDailyRev = Math.max(1, ...dailyMetrics.map((d: any) => d.revenue_vnd || 0));
   const pendingDecisions = hub?.pending_decisions || [];
   const deptRollup = hub?.department_rollup || [];
@@ -309,16 +310,25 @@ export default function ChairmanReportsPanel({
         </div>
 
         <div className="metric-card" style={{ cursor: "pointer" }} onClick={() => switchLeaf("chi-phi-hang-ngay")}>
-          <div className="metric-label">Lợi nhuận ròng ước tính</div>
+          <div className="metric-label">Lợi nhuận ròng thực (Sau Lương &amp; BH)</div>
           <div
             className="metric-value"
-            style={{ color: (totals.est_net_profit_vnd || 0) >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}
+            style={{
+              color:
+                ((humanLabor?.has_human_staff ? totals.net_profit_after_human_labor_vnd : totals.est_net_profit_vnd) || 0) >= 0
+                  ? "var(--signal-ok)"
+                  : "var(--signal-danger)",
+            }}
           >
-            {hub?.has_real_daily_financials ? fmtVnd(totals.est_net_profit_vnd) : "LIVE"}
+            {hub?.has_real_daily_financials
+              ? fmtVnd(humanLabor?.has_human_staff ? totals.net_profit_after_human_labor_vnd : totals.est_net_profit_vnd)
+              : "LIVE"}
           </div>
           <div className="metric-sub">
             {hub?.has_real_daily_financials
-              ? `Biên ròng ước tính: ${totals.profit_margin_pct}% · ${totals.orders} đơn`
+              ? humanLabor?.has_human_staff
+                ? `Biên ròng sau lương: ${totals.net_margin_after_human_pct}% · Lương+BH: ${fmtVnd(totals.human_labor_vnd)}`
+                : `Biên gộp vận hành: ${totals.profit_margin_pct}% · Chưa khai báo nhân sự thật`
               : "Cập nhật tự động từ TCKT & MKT"}
           </div>
         </div>
@@ -734,6 +744,107 @@ export default function ChairmanReportsPanel({
           ==================================================================== */}
       {activeLeaf === "chi-phi-hang-ngay" && (
         <>
+          {/* CHI PHÍ NHÂN SỰ THẬT (TIỀN LƯƠNG · THƯỞNG · BHXH/BHYT/BHTN) */}
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Chi phí Nhân sự thật (Tiền lương · Thưởng · BHXH)</h2>
+                <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                  Khối con người thực thi vật lý (Đóng gói &amp; Kho vận · Ra rập &amp; May mẫu) — tự động khấu trừ vào Lãi ròng thực hàng ngày.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onNavigatePath("/ke-toan-luong-bao-hiem")}
+              >
+                <Wallet size={13} /> Mở Kế toán · Lương · BH <ArrowUpRight size={13} />
+              </button>
+            </div>
+
+            {!humanLabor?.has_human_staff ? (
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: 10,
+                  background: "var(--bg-subtle)",
+                  border: "1px dashed var(--border-subtle)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <div className="muted" style={{ fontSize: "0.84rem" }}>
+                  Chưa có hồ sơ <b>Nhân sự thật</b> (Đóng gói &amp; Kho vận / Ra rập &amp; May mẫu) cho kỳ{" "}
+                  <code>{humanLabor?.period || "hiện tại"}</code>. Hãy khai báo nhân sự trong mục{" "}
+                  <b>Kế toán · Lương · Bảo hiểm</b> để hệ thống tự tính BHXH 21.5% và trừ vào Lãi ròng thực.
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onNavigatePath("/ke-toan-luong-bao-hiem")}
+                >
+                  Khai báo Nhân sự thật ngay →
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="metric-grid" style={{ marginBottom: 12 }}>
+                  <div className="metric-card">
+                    <div className="metric-label">Nhân sự thật đang làm việc</div>
+                    <div className="metric-value">{humanLabor.active_staff_count} người</div>
+                    <div className="metric-sub">Kỳ kế toán {humanLabor.period}</div>
+                  </div>
+                  <div className="metric-card">
+                    <div className="metric-label">Quỹ Lương + Thưởng Gross / tháng</div>
+                    <div className="metric-value" style={{ color: "var(--accent-blue)" }}>
+                      {fmtVnd(humanLabor.monthly_gross_vnd)}
+                    </div>
+                    <div className="metric-sub">Riêng thưởng KPI/sản lượng: {fmtVnd(humanLabor.monthly_bonus_vnd)}</div>
+                  </div>
+                  <div className="metric-card">
+                    <div className="metric-label">BHXH · BHYT · BHTN DN đóng (21.5%)</div>
+                    <div className="metric-value" style={{ color: "#b45309" }}>
+                      {fmtVnd(humanLabor.monthly_employer_insurance_vnd)}
+                    </div>
+                    <div className="metric-sub">Chi phí bảo hiểm bắt buộc phía công ty</div>
+                  </div>
+                  <div className="metric-card">
+                    <div className="metric-label">Tổng chi phí Nhân sự / tháng (Bình quân / ngày)</div>
+                    <div className="metric-value" style={{ color: "var(--signal-danger)" }}>
+                      {fmtVnd(humanLabor.monthly_total_employer_cost_vnd)}
+                    </div>
+                    <div className="metric-sub">Phân bổ P&amp;L ngày: {fmtExactVnd(humanLabor.daily_prorated_cost_vnd)}/ngày</div>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+                  {(humanLabor.by_department || []).map((dep: any) => (
+                    <div
+                      key={dep.department_code}
+                      style={{
+                        border: "1px solid var(--border-hairline)",
+                        borderRadius: 10,
+                        padding: "10px 12px",
+                        background: "#fff",
+                      }}
+                    >
+                      <div className="row-head">
+                        <b style={{ fontSize: "0.86rem" }}>{dep.department_name}</b>
+                        <span className="pill">{dep.active_staff_count} người</span>
+                      </div>
+                      <div className="muted" style={{ fontSize: "0.78rem", marginTop: 4 }}>
+                        Tổng chi DN: <b>{fmtVnd(dep.total_employer_cost_vnd)}</b>/tháng ·{" "}
+                        <span>{fmtVnd(dep.daily_avg_cost_vnd)}/ngày</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
           <div className="card">
             <div className="card-head">
               <h2>Chi phí &amp; Lợi nhuận ({dailyMetrics.length} ngày)</h2>
@@ -751,31 +862,43 @@ export default function ChairmanReportsPanel({
                       <th>% Ads / DT</th>
                       <th>Giá vốn (30%)</th>
                       <th>Phí Ship (~25k/đơn)</th>
+                      <th>Lương &amp; BH ngày</th>
                       <th>Tổng Chi Phí</th>
-                      <th>Lãi Ròng Ước Tính</th>
+                      <th>Lãi Ròng Thực (Sau Lương)</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {dailyMetrics.map((d: any) => (
-                      <tr key={d.date}>
-                        <td style={{ whiteSpace: "nowrap" }}><b>{d.date}</b></td>
-                        <td>{fmtVnd(d.revenue_vnd)}</td>
-                        <td><b>{fmtVnd(d.ads_spend_vnd)}</b></td>
-                        <td>
-                          <span className={`pill ${d.ads_to_rev_pct <= 33 ? "pill-ok" : d.ads_to_rev_pct <= 45 ? "pill-warn" : "pill-danger"}`}>
-                            {d.ads_to_rev_pct}%
-                          </span>
-                        </td>
-                        <td>{fmtVnd(d.est_cogs_vnd)}</td>
-                        <td>{fmtVnd(d.est_ship_vnd)}</td>
-                        <td><b>{fmtVnd(d.total_cost_vnd)}</b></td>
-                        <td>
-                          <b style={{ color: d.est_net_profit_vnd >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}>
-                            {d.est_net_profit_vnd >= 0 ? "+" : ""}{fmtVnd(d.est_net_profit_vnd)}
-                          </b>
-                        </td>
-                      </tr>
-                    ))}
+                    {dailyMetrics.map((d: any) => {
+                      const totalWithHuman = (d.total_cost_vnd || 0) + (d.daily_human_labor_vnd || 0);
+                      const netReal = d.net_profit_after_human_labor_vnd ?? d.est_net_profit_vnd;
+                      return (
+                        <tr key={d.date}>
+                          <td style={{ whiteSpace: "nowrap" }}><b>{d.date}</b></td>
+                          <td>{fmtVnd(d.revenue_vnd)}</td>
+                          <td><b>{fmtVnd(d.ads_spend_vnd)}</b></td>
+                          <td>
+                            <span className={`pill ${d.ads_to_rev_pct <= 33 ? "pill-ok" : d.ads_to_rev_pct <= 45 ? "pill-warn" : "pill-danger"}`}>
+                              {d.ads_to_rev_pct}%
+                            </span>
+                          </td>
+                          <td>{fmtVnd(d.est_cogs_vnd)}</td>
+                          <td>{fmtVnd(d.est_ship_vnd)}</td>
+                          <td>
+                            {d.daily_human_labor_vnd > 0 ? (
+                              <span style={{ color: "#92400e", fontWeight: 600 }}>{fmtVnd(d.daily_human_labor_vnd)}</span>
+                            ) : (
+                              <span className="muted">0đ</span>
+                            )}
+                          </td>
+                          <td><b>{fmtVnd(totalWithHuman)}</b></td>
+                          <td>
+                            <b style={{ color: netReal >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}>
+                              {netReal >= 0 ? "+" : ""}{fmtVnd(netReal)}
+                            </b>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

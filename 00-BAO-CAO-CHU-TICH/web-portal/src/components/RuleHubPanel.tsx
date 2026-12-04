@@ -35,6 +35,13 @@ export default function RuleHubPanel({
   // In-web rule editor & revision history state
   const [editingRule, setEditingRule] = useState(false);
   const [draftContent, setDraftContent] = useState("");
+  const [baseRuleSha256, setBaseRuleSha256] = useState("");
+  const [ruleConflict, setRuleConflict] = useState<{
+    message: string;
+    current_content: string;
+    current_sha256: string;
+    current_version: number;
+  } | null>(null);
   const [editNote, setEditNote] = useState("");
   const [savingRule, setSavingRule] = useState(false);
   const [lastSaveMeta, setLastSaveMeta] = useState<{ doc_key: string; db_synced: boolean; version: number; updated_at: string } | null>(null);
@@ -193,49 +200,69 @@ export default function RuleHubPanel({
   const startEditActiveRule = () => {
     if (!activeDoc) return;
     setDraftContent(activeDoc.content || "");
+    setBaseRuleSha256(String(activeDoc.sha256 || ""));
+    setRuleConflict(null);
     setEditNote("");
     setEditingRule(true);
   };
 
-  const handleSaveRuleDoc = useCallback(async () => {
-    if (!activeDoc) return;
-    if (!draftContent.trim()) {
-      onNotify("Nội dung bộ luật không được để trống.", true);
-      return;
-    }
-    setSavingRule(true);
-    try {
-      const res = await fetch("/api/rules", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "UPDATE_RULE_DOC",
+  const handleSaveRuleDoc = useCallback(
+    async (overrideExpectedSha?: string) => {
+      if (!activeDoc) return;
+      if (!draftContent.trim()) {
+        onNotify("Nội dung bộ luật không được để trống.", true);
+        return;
+      }
+      setSavingRule(true);
+      try {
+        const expected = overrideExpectedSha ?? baseRuleSha256;
+        const resp = await fetch("/api/rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "UPDATE_RULE_DOC",
+            doc_key: selectedRuleKey,
+            content: draftContent,
+            expected_sha256: expected || undefined,
+            note: editNote.trim() || "Chỉnh sửa trực tiếp trên Web Portal",
+          }),
+        });
+        const res = await resp.json();
+        if (resp.status === 409 || res.conflict) {
+          setRuleConflict({
+            message: res.error || "Xung đột phiên bản bộ luật.",
+            current_content: String(res.current_content ?? ""),
+            current_sha256: String(res.current_sha256 ?? ""),
+            current_version: Number(res.current_version || 1),
+          });
+          onNotify("Xung đột phiên bản bộ luật (HTTP 409): Bản nháp vẫn được giữ nguyên để gộp thay đổi.", true);
+          return;
+        }
+        if (!res.ok) throw new Error(res.error || "Lưu bộ luật thất bại");
+        setRuleConflict(null);
+        setBaseRuleSha256(String(res.sha256 || ""));
+        setLastSaveMeta({
           doc_key: selectedRuleKey,
-          content: draftContent,
-          note: editNote.trim() || "Chỉnh sửa trực tiếp trên Web Portal",
-        }),
-      }).then((r) => r.json());
-      if (!res.ok) throw new Error(res.error || "Lưu bộ luật thất bại");
-      setLastSaveMeta({
-        doc_key: selectedRuleKey,
-        db_synced: Boolean(res.db_synced),
-        version: Number(res.version || 1),
-        updated_at: String(res.updated_at || ""),
-      });
-      onNotify(
-        res.db_synced
-          ? `Đã lưu '${res.rel_path}' vào tệp gốc & đồng bộ MySQL (v${res.version}).`
-          : `Đã lưu '${res.rel_path}' vào tệp gốc trên đĩa.`
-      );
-      setEditingRule(false);
-      setEditNote("");
-      await loadRules();
-    } catch (err: any) {
-      onNotify(err?.message || "Lỗi lưu bộ luật", true);
-    } finally {
-      setSavingRule(false);
-    }
-  }, [activeDoc, draftContent, editNote, loadRules, onNotify, selectedRuleKey]);
+          db_synced: Boolean(res.db_synced),
+          version: Number(res.version || 1),
+          updated_at: String(res.updated_at || ""),
+        });
+        onNotify(
+          res.db_synced
+            ? `Đã lưu '${res.rel_path}' vào tệp gốc & đồng bộ MySQL (v${res.version}).`
+            : `Đã lưu '${res.rel_path}' vào tệp gốc trên đĩa.`
+        );
+        setEditingRule(false);
+        setEditNote("");
+        await loadRules();
+      } catch (err: any) {
+        onNotify(err?.message || "Lỗi lưu bộ luật", true);
+      } finally {
+        setSavingRule(false);
+      }
+    },
+    [activeDoc, draftContent, baseRuleSha256, editNote, loadRules, onNotify, selectedRuleKey]
+  );
 
   const handleToggleRevisions = async () => {
     if (showRevisions) {
@@ -459,7 +486,7 @@ export default function RuleHubPanel({
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={savingRule}
-                          onClick={handleSaveRuleDoc}
+                          onClick={() => handleSaveRuleDoc()}
                         >
                           <Save size={14} /> {savingRule ? "Đang lưu..." : "Lưu thay đổi"}
                         </button>
@@ -470,6 +497,66 @@ export default function RuleHubPanel({
 
                 {editingRule ? (
                   <div className="form-stack" style={{ gap: 8 }}>
+                    {ruleConflict && (
+                      <div
+                        style={{
+                          border: "1px solid #f59e0b",
+                          background: "#fffbeb",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, color: "#92400e", fontSize: "0.84rem" }}>
+                          Xung đột chỉnh sửa bộ luật (HTTP 409 · Bản trên máy chủ: v{ruleConflict.current_version})
+                        </div>
+                        <div className="muted" style={{ fontSize: "0.79rem" }}>
+                          {ruleConflict.message} Bản nháp của bạn vẫn được giữ nguyên bên dưới để gộp thay đổi.
+                        </div>
+                        <details>
+                          <summary style={{ cursor: "pointer", fontSize: "0.79rem", fontWeight: 600 }}>
+                            Xem bản mới nhất trên máy chủ
+                          </summary>
+                          <pre
+                            style={{
+                              marginTop: 6,
+                              maxHeight: 180,
+                              overflow: "auto",
+                              padding: 8,
+                              background: "#fff",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: 8,
+                              fontSize: "0.76rem",
+                              whiteSpace: "pre-wrap",
+                            }}
+                          >
+                            {ruleConflict.current_content}
+                          </pre>
+                        </details>
+                        <div className="btn-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setDraftContent(ruleConflict.current_content);
+                              setBaseRuleSha256(ruleConflict.current_sha256);
+                              setRuleConflict(null);
+                            }}
+                          >
+                            Nạp bản máy chủ (bỏ nháp)
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={savingRule}
+                            onClick={() => handleSaveRuleDoc(ruleConflict.current_sha256)}
+                          >
+                            <Save size={13} /> Lưu bản nháp đã gộp trên v{ruleConflict.current_version}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <input
                       placeholder="Ghi chú lý do chỉnh sửa (tùy chọn, lưu vào lịch sử phiên bản)..."
                       value={editNote}
