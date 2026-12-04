@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkPayrollAccess } from "@/lib/corp-service";
 import {
   bulkUpdatePayrollPeriodStatus,
   createPayrollAdjustment,
@@ -6,8 +7,10 @@ import {
   deletePayrollEntry,
   generateMonthlyPayroll,
   getHumanPayrollOverview,
+  reversePayrollEntry,
   savePayrollWorkbookToBusinessData,
   seedMinhChauHumanTemplates,
+  settlePayrollAdjustment,
   updatePayrollEntry,
   updatePayrollPolicy,
   upsertHumanStaff,
@@ -16,10 +19,14 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const auth = checkPayrollAccess(req.headers, "READ");
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+  }
   try {
     const period = req.nextUrl.searchParams.get("period") || undefined;
     const overview = await getHumanPayrollOverview(period);
-    return NextResponse.json({ ok: true, ...overview });
+    return NextResponse.json({ ok: true, access_role: auth.role, ...overview });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Không tải được dữ liệu Kế toán · Lương · Bảo hiểm." },
@@ -29,6 +36,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = checkPayrollAccess(req.headers, "WRITE");
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+  }
   try {
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || "").trim();
@@ -69,7 +80,27 @@ export async function POST(req: NextRequest) {
         delta_vnd: Number(body.delta_vnd),
         reason: String(body.reason || ""),
         actor: body.actor ? String(body.actor) : undefined,
+        apply_period: body.apply_period ? String(body.apply_period) : undefined,
+        adjustment_type: body.adjustment_type === "REVERSAL" ? "REVERSAL" : "CORRECTION",
       });
+      return NextResponse.json(res, { status: res.ok ? 200 : 400 });
+    }
+
+    if (action === "reverse_entry") {
+      const entryId = String(body.entry_id || "").trim();
+      if (!entryId) return NextResponse.json({ ok: false, error: "Thiếu entry_id." }, { status: 400 });
+      const res = await reversePayrollEntry(entryId, {
+        reason: String(body.reason || ""),
+        actor: body.actor ? String(body.actor) : undefined,
+        apply_period: body.apply_period ? String(body.apply_period) : undefined,
+      });
+      return NextResponse.json(res, { status: res.ok ? 200 : 400 });
+    }
+
+    if (action === "settle_adjustment") {
+      const adjId = String(body.adjustment_id || "").trim();
+      if (!adjId) return NextResponse.json({ ok: false, error: "Thiếu adjustment_id." }, { status: 400 });
+      const res = await settlePayrollAdjustment(adjId);
       return NextResponse.json(res, { status: res.ok ? 200 : 400 });
     }
 
@@ -86,7 +117,7 @@ export async function POST(req: NextRequest) {
       const entryId = String(body.entry_id || "").trim();
       if (!entryId) return NextResponse.json({ ok: false, error: "Thiếu entry_id." }, { status: 400 });
       const res = await deletePayrollEntry(entryId);
-      return NextResponse.json(res);
+      return NextResponse.json(res, { status: res.ok ? 200 : res.locked ? 409 : 400 });
     }
 
     if (action === "update_policy") {

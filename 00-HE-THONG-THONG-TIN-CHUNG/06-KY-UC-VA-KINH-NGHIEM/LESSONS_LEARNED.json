@@ -2,6 +2,94 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-109",
+      "timestamp": "2026-12-04 21:49:19",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-04-21H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-108",
+      "timestamp": "2026-12-04 20:49:18",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-04-20H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-107",
+      "timestamp": "2026-12-04 20:00:18",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-029-Hải Đăng",
+      "task_id": "WD-ADS_2000-2026-12-04",
+      "lesson": "Luôn kéo trực tiếp Meta Graph API LIVE (tất cả TK) × Pancake POS LIVE đúng kỳ báo cáo 2026-12-04 cho mọi khung giờ 07:30/12:00/20:00.",
+      "related_error": "Không kéo được Meta Graph API LIVE cho ngày 2026-12-04: Thiếu META_ADS_ACCESS_TOKEN hoặc META_AD_ACCOUNT_ID trong .env.local. | Không kéo được Pancake POS LIVE cho ngày 2026-12-04: Thiếu PANCAKE_SHOP_ID hoặc PANCAKE_API_TOKEN trong .env.local.",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-106",
+      "timestamp": "2026-12-04 19:49:18",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-04-19H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-105",
+      "timestamp": "2026-12-04 19:31:33",
+      "department_id": "orch-ban-giam-sat",
+      "department_name": "BAN GIÁM SÁT & KIỂM SOÁT NỘI BỘ",
+      "agent": "Codex-session-review-no-HR-enrollment",
+      "task_id": "BGS-ADHOC-RECHECK-V281-6DC0F70-20261204",
+      "lesson": "Kiểm toàn bộ vòng đời chứng từ và quan hệ tham chiếu sau khi xóa. Đối chiếu kế hoạch ngân sách cuối với số POS khi chỉ một cấp dữ liệu quảng cáo mất kết nối.",
+      "related_error": "Xóa và tạo lại dòng đã trả khiến bút toán cũ trỏ sang chứng từ khác. Mất báo cáo ánh xạ quảng cáo khiến bộ đánh giá coi doanh thu đã biết bằng 0.",
+      "distilled_error_id": "ERR-037"
+    },
+    {
+      "lesson_id": "LSN-104",
+      "timestamp": "2026-12-04 18:49:17",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-04-18H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-103",
+      "timestamp": "2026-12-04 17:49:17",
+      "department_id": "orch-marketing",
+      "department_name": "PHÒNG MARKETING",
+      "agent": "NV-AI-027-Trung Hiếu",
+      "task_id": "WD-HOURLY-2026-12-04-17H",
+      "lesson": "Watchdog 1h tách bạch POS toàn cửa hàng với đơn quy đổi theo ad_id, khử trùng tiền lỗ theo một cấp, giữ nguyên cảnh báo mở khi mất kết nối API và lưu tên tệp báo cáo gắn mã lượt chạy.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
+      "lesson_id": "LSN-102",
+      "timestamp": "2026-12-04 17:19:52",
+      "department_id": "orch-san-pham-cong-nghe",
+      "department_name": "KHỐI SẢN PHẨM & CÔNG NGHỆ",
+      "agent": "Antigravity-Eng",
+      "task_id": "NEXTAI-V281-BANDEV1609-EDGE-CLOSURE",
+      "lesson": "Khi doi chieu bao cao kiem toan BGS, luon doc ky ca tep BangChung*.json di kem (bao gom static_findings va status_pure_cases) de dong triet de cac ca bien phu nhu immediate_release_parent, saved_pid_mismatch, khoa wx va PID recycling.",
+      "related_error": "NONE",
+      "distilled_error_id": null
+    },
+    {
       "lesson_id": "LSN-101",
       "timestamp": "2026-12-04 16:58:32",
       "department_id": "orch-san-pham-cong-nghe",

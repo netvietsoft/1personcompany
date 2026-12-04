@@ -55,21 +55,23 @@ def is_node_pid_alive(pid: int, expected_started_unix_ms: int | None = None) -> 
         if code.value != STILL_ACTIVE:
             return False
 
-        # BGS BanDev1609 P2: Verify process executable is actually node.exe (guards against recycled Windows PIDs!)
+        # BGS BanDev1609 + v2.8.1 P2-03: Fail CLOSED if Win32 executable or creation-time identity queries fail!
         buf_len = ctypes.c_uint32(1024)
         buf = ctypes.create_unicode_buffer(1024)
-        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
-            exe_name = Path(buf.value).name.lower()
-            if exe_name != "node.exe":
-                return False
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len)):
+            return False
+        exe_name = Path(buf.value).name.lower()
+        if exe_name != "node.exe":
+            return False
 
         # Also verify process creation time matches the lockfile start timestamp (within 120s tolerance)
         if isinstance(expected_started_unix_ms, (int, float)) and expected_started_unix_ms > 0:
             ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()
-            if kernel32.GetProcessTimes(handle, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
-                created_ms = _filetime_to_unix_ms(ct)
-                if abs(created_ms - int(expected_started_unix_ms)) > 120_000:
-                    return False
+            if not kernel32.GetProcessTimes(handle, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+                return False
+            created_ms = _filetime_to_unix_ms(ct)
+            if abs(created_ms - int(expected_started_unix_ms)) > 120_000:
+                return False
 
         return True
     finally:

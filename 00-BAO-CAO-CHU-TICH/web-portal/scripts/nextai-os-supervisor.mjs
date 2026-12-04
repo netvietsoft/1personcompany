@@ -26,6 +26,7 @@
  *  - --stop         Gracefully stop running supervisor (leaves managed services unless --stop-all).
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -36,6 +37,14 @@ import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const SUPERVISOR_SOURCE_SHA256 = (() => {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(__filename)).digest("hex");
+  } catch {
+    return "";
+  }
+})();
 
 const ARGS = new Set(process.argv.slice(2));
 const LOCAL_APP_DATA = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
@@ -259,6 +268,24 @@ function normPathForMatch(p) {
     .toLowerCase();
 }
 
+// BGS v2.8.1 P2-03: Strict path boundary matching so `web-portal` NEVER matches `web-portal-backup`!
+function matchesPathBoundary(haystackNorm, targetNorm) {
+  if (!haystackNorm || !targetNorm) return false;
+  const cleanTarget = targetNorm.replace(/\/+$/, "");
+  if (!cleanTarget) return false;
+  let idx = haystackNorm.indexOf(cleanTarget);
+  while (idx !== -1) {
+    const before = idx === 0 ? " " : haystackNorm[idx - 1];
+    const afterIdx = idx + cleanTarget.length;
+    const after = afterIdx >= haystackNorm.length ? "" : haystackNorm[afterIdx];
+    const leftOk = before === " " || before === '"' || before === "'" || before === "=" || before === "\t";
+    const rightOk = after === "" || after === "/" || after === " " || after === '"' || after === "'" || after === "\t";
+    if (leftOk && rightOk) return true;
+    idx = haystackNorm.indexOf(cleanTarget, idx + 1);
+  }
+  return false;
+}
+
 function matchesServiceIdentity(spec, procInfo) {
   if (!spec || !procInfo) return false;
   const pid = Number(procInfo.pid);
@@ -276,21 +303,20 @@ function matchesServiceIdentity(spec, procInfo) {
     const isMysqld = name.includes("mysqld") || exe.includes("mysqld") || cmd.includes("mysqld");
     if (!isMysqld) return false;
     if (cwdNorm && (exe || cmd)) {
-      return exe.includes(cwdNorm) || cmd.includes(cwdNorm) || (cmdNorm && exe === cmdNorm);
+      return matchesPathBoundary(exe, cwdNorm) || matchesPathBoundary(cmd, cwdNorm) || (cmdNorm && exe === cmdNorm);
     }
     return true;
   }
   if (spec.role === "daemon") {
     if (!combined.includes("nextai-daemon.mjs")) return false;
-    // BGS BanDev1609 P2: Require exact workspace path match (NEVER kill another workspace's daemon by port alone!)
-    if (firstArgNorm) return cmd.includes(firstArgNorm);
-    if (cwdNorm) return cmd.includes(cwdNorm);
+    if (firstArgNorm) return matchesPathBoundary(cmd, firstArgNorm);
+    if (cwdNorm) return matchesPathBoundary(cmd, cwdNorm);
     return Boolean(portStr && cmd.includes(portStr));
   }
   if (spec.role === "coordinator") {
     if (!combined.includes("runtime-coordinator.mjs")) return false;
-    if (firstArgNorm) return cmd.includes(firstArgNorm);
-    if (cwdNorm) return cmd.includes(cwdNorm);
+    if (firstArgNorm) return matchesPathBoundary(cmd, firstArgNorm);
+    if (cwdNorm) return matchesPathBoundary(cmd, cwdNorm);
     return Boolean(portStr && cmd.includes(portStr));
   }
   if (spec.role === "portal") {
@@ -299,13 +325,14 @@ function matchesServiceIdentity(spec, procInfo) {
       (combined.includes("node") &&
         (combined.includes("next/dist/bin/next") || combined.includes("next start")));
     if (!looksLikeNext) return false;
-    // BGS BanDev1609 P2: Require matching application directory (`spec.cwd` or `spec.args[0]`) — NEVER match a
-    // different Next.js app just because it listens on the same port!
+    // BGS BanDev1609 + v2.8.1 P2-03: Require exact path boundary match against `spec.cwd` or `spec.args[0]`
+    // so `X:/fixture-nextai/web-portal` NEVER matches sibling `X:/fixture-nextai/web-portal-backup`!
     if (cwdNorm) {
-      const pathMatches = cmd.includes(cwdNorm) || (firstArgNorm && cmd.includes(firstArgNorm));
+      const pathMatches =
+        matchesPathBoundary(cmd, cwdNorm) || (firstArgNorm && matchesPathBoundary(cmd, firstArgNorm));
       if (!pathMatches) return false;
     } else if (firstArgNorm) {
-      if (!cmd.includes(firstArgNorm)) return false;
+      if (!matchesPathBoundary(cmd, firstArgNorm)) return false;
     } else {
       return false;
     }
@@ -372,8 +399,14 @@ function evaluateSupervisorStatusReport(params) {
     issues.push("NO_SERVICES_DETECTED");
   }
   const presentIds = new Set(svcList.map((s) => s.id));
-  if (Array.isArray(expectedServiceIds) && expectedServiceIds.length > 0) {
-    for (const expId of expectedServiceIds) {
+  const requiredIds =
+    Array.isArray(expectedServiceIds) && expectedServiceIds.length > 0
+      ? expectedServiceIds
+      : Array.isArray(savedStatus?.required_service_ids) && savedStatus.required_service_ids.length > 0
+      ? savedStatus.required_service_ids
+      : null;
+  if (requiredIds) {
+    for (const expId of requiredIds) {
       if (!presentIds.has(expId)) {
         issues.push(`MISSING_REQUIRED_SERVICE:${expId}`);
       }
@@ -465,6 +498,7 @@ function evaluateSupervisorStatusReport(params) {
       alive: supervisorAlive,
       pid: lock?.pid || null,
       started_at: lock?.started_at || null,
+      source_sha256: lock?.source_sha256 || savedStatus?.source_sha256 || SUPERVISOR_SOURCE_SHA256 || null,
       last_watchdog_tick_at: lastWdStr,
     },
     paseo_daemon_6767: Boolean(paseoUp),
@@ -500,6 +534,39 @@ function detectMysqlBinary() {
   return null;
 }
 
+const DEPLOYMENT_CLUSTERS = [
+  {
+    prefix: "minhchau",
+    title: "MINHCHAU",
+    groupRoot: "E:\\MINHCHAU",
+    daemonPort: 4789,
+    coordPort: 4790,
+    portalPort: 9999,
+  },
+  {
+    prefix: "1company",
+    title: "1COMPANY",
+    groupRoot: "F:\\1\\1COMPANY",
+    daemonPort: 4791,
+    coordPort: 4792,
+    portalPort: 3000,
+  },
+];
+
+// BGS v2.8.1 P2-03: Required deployment inventory comes from explicit deployment configuration
+// (NEVER derived merely from whichever services happen to remain auto-detected!).
+function getRequiredDeploymentServiceIds() {
+  const envOverride = String(process.env.NEXTAI_REQUIRED_SERVICES || "").trim();
+  if (envOverride) {
+    return envOverride.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  const ids = ["mysql-8.4"];
+  for (const c of DEPLOYMENT_CLUSTERS) {
+    ids.push(`${c.prefix}-daemon`, `${c.prefix}-coordinator`, `${c.prefix}-portal`);
+  }
+  return ids;
+}
+
 function buildServiceSpecs() {
   const specs = [];
   const mysql = detectMysqlBinary();
@@ -519,24 +586,7 @@ function buildServiceSpecs() {
     });
   }
 
-  const clusters = [
-    {
-      prefix: "minhchau",
-      title: "MINHCHAU",
-      groupRoot: "E:\\MINHCHAU",
-      daemonPort: 4789,
-      coordPort: 4790,
-      portalPort: 9999,
-    },
-    {
-      prefix: "1company",
-      title: "1COMPANY",
-      groupRoot: "F:\\1\\1COMPANY",
-      daemonPort: 4791,
-      coordPort: 4792,
-      portalPort: 3000,
-    },
-  ];
+  const clusters = DEPLOYMENT_CLUSTERS;
 
   for (const c of clusters) {
     const portalDir = path.join(c.groupRoot, "00-BAO-CAO-CHU-TICH", "web-portal");
@@ -711,12 +761,7 @@ async function handleStatus() {
     });
   }
   const paseoUp = await tcpProbe("127.0.0.1", 6767, 1500);
-  const expectedServiceIds = Array.from(
-    new Set([
-      ...specs.map((s) => s.id),
-      ...(Array.isArray(savedStatus?.services) ? savedStatus.services.map((x) => x.id).filter(Boolean) : []),
-    ])
-  );
+  const expectedServiceIds = getRequiredDeploymentServiceIds();
   const report = evaluateSupervisorStatusReport({
     supervisorAlive,
     lock,
@@ -1010,7 +1055,11 @@ function acquireSupervisorLock(lockPath, opts = {}) {
   const startedUnixMs = Number(opts.startedUnixMs ?? Date.now());
   const script = opts.script || __filename;
   const pidAliveFn = opts.isPidAliveFn || isPidAlive;
-  const payload = JSON.stringify({ pid, started_at: startedAt, started_unix_ms: startedUnixMs, script }, null, 2);
+  const payload = JSON.stringify(
+    { pid, started_at: startedAt, started_unix_ms: startedUnixMs, source_sha256: SUPERVISOR_SOURCE_SHA256, script },
+    null,
+    2
+  );
 
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
 
@@ -1022,10 +1071,19 @@ function acquireSupervisorLock(lockPath, opts = {}) {
       } finally {
         fs.closeSync(fd);
       }
-      return { acquired: true, pid, started_at: startedAt, started_unix_ms: startedUnixMs };
+      return { acquired: true, pid, started_at: startedAt, started_unix_ms: startedUnixMs, source_sha256: SUPERVISOR_SOURCE_SHA256 };
     } catch (err) {
       if (err?.code !== "EEXIST") throw err;
       const existing = readJsonSafe(lockPath, null);
+      if (!existing || !existing.pid) {
+        // Initialization grace: another process may have just created the lockfile via `wx` and is mid-write!
+        try {
+          const st = fs.statSync(lockPath);
+          if (Date.now() - st.mtimeMs < 2000) {
+            return { acquired: false, holderPid: null, existing: null };
+          }
+        } catch {}
+      }
       const holderPid = Number(existing?.pid || 0);
       if (holderPid === pid) {
         return { acquired: true, pid, started_at: existing?.started_at || startedAt, started_unix_ms: existing?.started_unix_ms || startedUnixMs };
@@ -1113,6 +1171,8 @@ async function runSupervisorLoop() {
     writeJsonAtomic(STATUS_PATH, {
       supervisor_pid: process.pid,
       started_at: startedAt,
+      source_sha256: SUPERVISOR_SOURCE_SHA256,
+      required_service_ids: getRequiredDeploymentServiceIds(),
       updated_at: nowVnStr(),
       last_watchdog_tick_at: tickAtOverride ?? controller?.getLastWatchdogTickAt() ?? null,
       services: Array.from(controller.stateMap.values()),
@@ -1199,10 +1259,13 @@ export {
   readDotEnvKey,
   resolvePortalChairmanPin,
   buildInternalAuthHeaders,
+  matchesPathBoundary,
   matchesServiceIdentity,
+  getRequiredDeploymentServiceIds,
   evaluateSupervisorStatusReport,
   acquireSupervisorLock,
   createSupervisorController,
+  SUPERVISOR_SOURCE_SHA256,
 };
 
 const isMainModule =

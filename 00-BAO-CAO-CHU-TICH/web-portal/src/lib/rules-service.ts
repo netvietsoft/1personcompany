@@ -663,6 +663,39 @@ function getScopedKnowledgeDocKey(rawDocKey: string): string {
   return `${companyId}::${cleanKey}`.slice(0, 120);
 }
 
+function getKnowledgeWriteSeqPath(): string {
+  return path.join(getGroupRoot(), "00-HE-THONG-THONG-TIN-CHUNG", ".knowledge_write_seq.json");
+}
+
+function readKnowledgeWriteSeqMap(): Record<string, { seq: number; sha256: string }> {
+  try {
+    const p = getKnowledgeWriteSeqPath();
+    if (!fs.existsSync(p)) return {};
+    const parsed = JSON.parse(fs.readFileSync(p, "utf-8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function bumpKnowledgeWriteSeq(scopedKey: string, sha256: string): number {
+  const p = getKnowledgeWriteSeqPath();
+  const map = readKnowledgeWriteSeqMap();
+  const prev = Number(map[scopedKey]?.seq || 0);
+  const next = prev + 1;
+  map[scopedKey] = { seq: next, sha256 };
+  try {
+    writeTextAtomic(p, JSON.stringify(map, null, 2));
+  } catch {}
+  return next;
+}
+
+function getCurrentDiskKnowledgeSeq(scopedKey: string): { seq: number; sha256: string } {
+  const map = readKnowledgeWriteSeqMap();
+  const rec = map[scopedKey];
+  return { seq: Number(rec?.seq || 0), sha256: String(rec?.sha256 || "") };
+}
+
 async function mirrorKnowledgeDocToMySql(doc: {
   doc_key: string;
   doc_type: "CORE_RULE" | "DEPT_RULE" | "VISION";
@@ -673,17 +706,40 @@ async function mirrorKnowledgeDocToMySql(doc: {
   sha256: string;
   updated_by?: string;
   note?: string;
-}): Promise<{ db_synced: boolean; version: number }> {
+  write_seq?: number;
+  target_abs_path?: string;
+}): Promise<{ db_synced: boolean; version: number; superseded?: boolean }> {
   let conn: any = null;
   let inTx = false;
   try {
     const ready = await ensureKnowledgeDocTables();
     if (!ready) return { db_synced: false, version: 1 };
     const scopedKey = getScopedKnowledgeDocKey(doc.doc_key);
+    const incomingSeq = Number(doc.write_seq || 0);
     const pool = getPool() as any;
 
-    // BGS v2.7 P2-05: Wrap doc upsert + revision INSERT in a single MySQL transaction when connection pooling supports it,
-    // AND even on retry with unchanged content (e.g. non-transactional mock/recovery), verify & backfill any missing revision row!
+    const isSupersededOnDisk = (): boolean => {
+      if (incomingSeq > 0) {
+        const diskSeq = getCurrentDiskKnowledgeSeq(scopedKey);
+        if (diskSeq.seq > incomingSeq) return true;
+      }
+      if (doc.target_abs_path && fs.existsSync(doc.target_abs_path)) {
+        try {
+          const curDisk = fs.readFileSync(doc.target_abs_path, "utf-8");
+          if (sha256Text(curDisk) !== doc.sha256) return true;
+        } catch {}
+      }
+      return false;
+    };
+
+    // Fast pre-check before acquiring connection
+    if (isSupersededOnDisk()) {
+      return { db_synced: false, version: 1, superseded: true };
+    }
+
+    // BGS v2.7 P2-05 + BGS v2.8.1 P2-02: Wrap doc upsert + revision INSERT in a single MySQL transaction,
+    // AND re-check on-disk monotonic `write_seq` + current file hash AFTER acquiring the DB connection so a
+    // delayed earlier save (A) can NEVER overwrite a newer committed save (B) in MySQL or revision history!
     let db: any = pool;
     if (typeof pool.getConnection === "function") {
       try {
@@ -705,6 +761,15 @@ async function mirrorKnowledgeDocToMySql(doc: {
       [scopedKey]
     );
     const prev = Array.isArray(existingRows) && existingRows[0] ? (existingRows[0] as { sha256?: string; version?: number }) : null;
+
+    if (isSupersededOnDisk()) {
+      if (inTx && conn && typeof conn.rollback === "function") {
+        await conn.rollback();
+        inTx = false;
+      }
+      return { db_synced: false, version: Number(prev?.version || 1), superseded: true };
+    }
+
     const unchanged = Boolean(prev && prev.sha256 === doc.sha256);
     const nextVersion = prev ? (unchanged ? Number(prev.version || 1) : Number(prev.version || 1) + 1) : 1;
     const actor = (doc.updated_by || "Chủ tịch").trim().slice(0, 120) || "Chủ tịch";
@@ -742,6 +807,14 @@ async function mirrorKnowledgeDocToMySql(doc: {
          VALUES (?, ?, ?, ?, ?, ?)`,
         [scopedKey, nextVersion, doc.sha256, doc.content_md, actor, (doc.note || "").trim().slice(0, 300)]
       );
+    }
+
+    if (isSupersededOnDisk()) {
+      if (inTx && conn && typeof conn.rollback === "function") {
+        await conn.rollback();
+        inTx = false;
+      }
+      return { db_synced: false, version: Number(prev?.version || nextVersion), superseded: true };
     }
 
     if (inTx && conn && typeof conn.commit === "function") {
@@ -889,6 +962,8 @@ export async function updateRuleDocument(params: {
   // BGS v2.7 P2-04 + BanDev1609 P2: Hold cross-process exclusive file lock across BOTH hash verification AND atomic write
   // so two concurrent Portal processes racing with the same initial SHA256 NEVER clobber each other (strict 200 vs 409)!
   const expectedSha = String(params.expected_sha256 || "").trim();
+  const digest = sha256Text(normalizedContent);
+  const scopedDocKey = getScopedKnowledgeDocKey(docKey);
   const lockResult = withPostTaskLogLockSync(targetAbs, () => {
     if (expectedSha && !params.force_overwrite && fs.existsSync(targetAbs)) {
       const currentContent = fs.readFileSync(targetAbs, "utf-8");
@@ -897,11 +972,13 @@ export async function updateRuleDocument(params: {
           conflict: true as const,
           current_content: currentContent,
           current_sha256: sha256Text(currentContent),
+          write_seq: 0,
         };
       }
     }
     writeTextAtomic(targetAbs, normalizedContent);
-    return { conflict: false as const };
+    const writeSeq = bumpKnowledgeWriteSeq(scopedDocKey, digest);
+    return { conflict: false as const, write_seq: writeSeq };
   });
 
   if (lockResult.conflict) {
@@ -915,7 +992,6 @@ export async function updateRuleDocument(params: {
     });
   }
 
-  const digest = sha256Text(normalizedContent);
   const mirror = await mirrorKnowledgeDocToMySql({
     doc_key: docKey,
     doc_type: docType,
@@ -926,6 +1002,8 @@ export async function updateRuleDocument(params: {
     sha256: digest,
     updated_by: params.updated_by || "Chủ tịch (Web Portal)",
     note: params.note || "Chỉnh sửa trực tiếp trên Web Portal",
+    write_seq: lockResult.write_seq,
+    target_abs_path: targetAbs,
   });
 
   return {
@@ -995,6 +1073,8 @@ export async function updateVisionMarkdown(params: {
   // BGS v2.7 P2-04 + BanDev1609 P2: Hold cross-process exclusive file lock across BOTH hash verification AND atomic write
   // so two concurrent Portal processes racing with the same initial SHA256 NEVER clobber each other (strict 200 vs 409)!
   const expectedSha = String(params.expected_sha256 || "").trim();
+  const digest = sha256Text(normalizedContent);
+  const scopedVisionKey = getScopedKnowledgeDocKey("vision:main");
   const lockResult = withPostTaskLogLockSync(targetAbs, () => {
     if (expectedSha && !params.force_overwrite && fs.existsSync(targetAbs)) {
       const currentContent = fs.readFileSync(targetAbs, "utf-8");
@@ -1003,11 +1083,13 @@ export async function updateVisionMarkdown(params: {
           conflict: true as const,
           current_content: currentContent,
           current_sha256: sha256Text(currentContent),
+          write_seq: 0,
         };
       }
     }
     writeTextAtomic(targetAbs, normalizedContent);
-    return { conflict: false as const };
+    const writeSeq = bumpKnowledgeWriteSeq(scopedVisionKey, digest);
+    return { conflict: false as const, write_seq: writeSeq };
   });
 
   if (lockResult.conflict) {
@@ -1021,7 +1103,6 @@ export async function updateVisionMarkdown(params: {
     });
   }
 
-  const digest = sha256Text(normalizedContent);
   const mirror = await mirrorKnowledgeDocToMySql({
     doc_key: "vision:main",
     doc_type: "VISION",
@@ -1031,6 +1112,8 @@ export async function updateVisionMarkdown(params: {
     sha256: digest,
     updated_by: params.updated_by || "Chủ tịch (Web Portal)",
     note: params.note || "Cập nhật Tầm nhìn trực tiếp trên Web Portal",
+    write_seq: lockResult.write_seq,
+    target_abs_path: targetAbs,
   });
 
   return {

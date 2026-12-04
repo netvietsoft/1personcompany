@@ -103,6 +103,86 @@ export function checkChairmanPin(reqHeaders: Headers): { ok: boolean; error?: st
   return { ok: false, error: "Yêu cầu mã PIN Chủ tịch (CHAIRMAN_ACCESS_PIN) hợp lệ để thực hiện thao tác này." };
 }
 
+export type PayrollAccessRole = "CHAIRMAN" | "ACCOUNTING_VIEWER";
+
+export function checkPayrollAccess(
+  reqHeaders: Headers,
+  mode: "READ" | "WRITE"
+): { ok: boolean; status: number; role?: PayrollAccessRole; error?: string } {
+  const chairmanPin = (process.env.CHAIRMAN_ACCESS_PIN || "").trim();
+  const viewerPin = (process.env.ACCOUNTING_VIEWER_PIN || "").trim();
+  const cfIp = (reqHeaders.get("cf-connecting-ip") || "").trim();
+  const fwdFor = (reqHeaders.get("x-forwarded-for") || "").trim();
+  const firstFwd = fwdFor.split(",")[0].trim();
+  const isFwdLoopback =
+    !firstFwd || firstFwd === "127.0.0.1" || firstFwd === "::1" || firstFwd === "::ffff:127.0.0.1";
+  const host = (reqHeaders.get("host") || "").toLowerCase();
+  const isLocalHost =
+    host === "" ||
+    host.startsWith("127.0.0.1") ||
+    host.startsWith("localhost") ||
+    host.startsWith("[::1]");
+  const isRemoteRequest = Boolean(cfIp || !isFwdLoopback || !isLocalHost);
+
+  const providedChairmanPin = (reqHeaders.get("x-chairman-pin") || "").trim();
+  const providedViewerToken = (
+    reqHeaders.get("x-accounting-token") ||
+    reqHeaders.get("x-payroll-viewer-token") ||
+    ""
+  ).trim();
+  const declaredRole = (reqHeaders.get("x-payroll-role") || reqHeaders.get("x-portal-role") || "")
+    .trim()
+    .toLowerCase();
+
+  if (chairmanPin) {
+    if (providedChairmanPin === chairmanPin) {
+      return { ok: true, status: 200, role: "CHAIRMAN" };
+    }
+    const matchedViewer = Boolean(
+      viewerPin &&
+        ((providedViewerToken && providedViewerToken === viewerPin) ||
+          (providedChairmanPin && providedChairmanPin === viewerPin))
+    );
+    if (matchedViewer) {
+      if (mode === "READ") {
+        return { ok: true, status: 200, role: "ACCOUNTING_VIEWER" };
+      }
+      return {
+        ok: false,
+        status: 403,
+        role: "ACCOUNTING_VIEWER",
+        error: "Tài khoản Kế toán xem/xuất (ACCOUNTING_VIEWER) chỉ có quyền đọc & xuất Excel, không có quyền ghi/sửa/xóa bảng lương (yêu cầu quyền Chủ tịch).",
+      };
+    }
+    return {
+      ok: false,
+      status: 401,
+      error: "Yêu cầu mã PIN Chủ tịch (x-chairman-pin) hoặc mã Kế toán xem/xuất (x-accounting-token) hợp lệ.",
+    };
+  }
+
+  if (isRemoteRequest) {
+    return {
+      ok: false,
+      status: 401,
+      error:
+        "BẢO MẬT BẮT BUỘC: Chặn truy cập/ghi sổ lương từ xa (Tunnel/Remote) khi chưa đặt CHAIRMAN_ACCESS_PIN trong .env.local.",
+    };
+  }
+
+  if (declaredRole === "viewer" || declaredRole === "accounting_viewer") {
+    if (mode === "READ") return { ok: true, status: 200, role: "ACCOUNTING_VIEWER" };
+    return {
+      ok: false,
+      status: 403,
+      role: "ACCOUNTING_VIEWER",
+      error: "Vai trò Kế toán chỉ đọc (viewer) không được phép ghi/sửa/xóa sổ lương.",
+    };
+  }
+
+  return { ok: true, status: 200, role: "CHAIRMAN" };
+}
+
 export function getCompanyConfig() {
   const root = getGroupRoot();
   return readJsonSafe<Record<string, any>>(

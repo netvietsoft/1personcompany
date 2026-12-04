@@ -1655,7 +1655,7 @@ textarea:focus {
 
   .grid-2,
   .dept-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .dept-list-desktop {
@@ -1760,20 +1760,58 @@ textarea:focus {
 
   .btn {
     min-height: 38px;
+    max-width: 100%;
+    white-space: normal;
+    word-break: break-word;
+    text-align: center;
   }
 
   .btn-sm {
     min-height: 34px;
   }
 
+  .pill {
+    max-width: 100%;
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .card,
+  .card > *,
+  .form-stack,
+  .form-stack > *,
+  .form-stack label,
+  .form-row-2 > *,
+  .grid-2 > *,
+  .dept-layout > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .form-stack select,
+  .form-stack input:not([type="checkbox"]):not([type="radio"]),
+  .form-stack textarea,
+  .card select,
+  .card input:not([type="checkbox"]):not([type="radio"]),
+  .card textarea {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .form-stack select,
+  .form-stack input:not([type="checkbox"]):not([type="radio"]),
+  .form-stack textarea {
+    width: 100%;
+  }
+
   .form-row-2,
   .dept-check-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .action-grid,
   .provider-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .emergency-banner {
@@ -3485,9 +3523,43 @@ textarea:focus {
   transform: translateX(18px);
 }
 
+.crm-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.crm-filter-grid > *,
+.crm-filter-grid select,
+.crm-filter-grid input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 900px) {
+  .crm-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-filter-grid > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .crm-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crm-filter-grid select,
+  .crm-filter-grid button {
+    width: 100%;
+  }
+}
+
 @media (max-width: 960px) {
   .settings-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .settings-nav {
     position: static;

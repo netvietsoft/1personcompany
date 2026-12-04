@@ -432,18 +432,10 @@ export default function CustomerDataHubPanel({
           </div>
 
           {/* SEARCH & FILTERS */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "2fr 1fr 1fr 1fr auto",
-              gap: 8,
-              marginBottom: 12,
-              alignItems: "center",
-            }}
-          >
-            <div style={{ display: "flex", gap: 6 }}>
+          <div className="crm-filter-grid">
+            <div style={{ display: "flex", gap: 6, minWidth: 0, width: "100%" }}>
               <input
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onKeyDown={(e) => {

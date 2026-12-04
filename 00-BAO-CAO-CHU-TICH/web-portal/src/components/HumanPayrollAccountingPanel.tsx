@@ -764,8 +764,15 @@ export default function HumanPayrollAccountingPanel({ onNotify, onDataChanged }:
                           <button
                             type="button"
                             className="btn btn-danger btn-sm"
-                            title="Xóa dòng lương"
+                            disabled={e.status === "PAID"}
+                            title={
+                              e.status === "PAID"
+                                ? "Dòng lương đã ĐÃ CHI TRẢ (PAID) bị khóa xóa. Dùng bút toán đảo nếu cần điều chỉnh."
+                                : "Xóa dòng lương"
+                            }
+                            style={e.status === "PAID" ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
                             onClick={() =>
+                              e.status !== "PAID" &&
                               window.confirm(`Xóa dòng bảng lương của ${e.full_name} kỳ ${e.period}?`) &&
                               callAction("delete_entry", { entry_id: e.entry_id }, "Đã xóa dòng lương.")
                             }

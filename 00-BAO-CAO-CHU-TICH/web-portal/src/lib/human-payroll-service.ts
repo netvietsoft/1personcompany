@@ -9,7 +9,7 @@ import {
   writeJsonSafe,
 } from "./corp-service";
 import { getPool, probeMySql } from "./db";
-import { buildCompliantFileName } from "./rules-service";
+import { buildCompliantFileName, withPostTaskLogLockSync } from "./rules-service";
 import { ensureStructuredBusinessDataDirs, getDepartmentDataSlug } from "./business-data-service";
 import { buildXlsxBuffer } from "./office-export";
 
@@ -163,19 +163,24 @@ export interface MonthlyPayrollEntry {
 export interface PayrollAdjustmentRecord {
   adjustment_id: string;
   source_entry_id: string;
+  adjustment_type: "CORRECTION" | "REVERSAL";
   period: string;
+  apply_period: string;
   staff_id: string;
   employee_code: string;
   full_name: string;
   delta_vnd: number;
   reason: string;
   actor: string;
+  settlement_status: "PENDING" | "SETTLED";
+  settled_at?: string;
   created_at: string;
 }
 
 export interface HumanPayrollStore {
   schema_version: string;
   updated_at: string;
+  ledger_revision?: number;
   next_employee_seq?: number;
   policy: PayrollPolicyConfig;
   staff: HumanStaffMember[];
@@ -228,6 +233,8 @@ export interface HumanPayrollOverview {
     total_pit_tax_vnd: number;
     total_net_take_home_vnd: number;
     total_employer_cost_vnd: number;
+    pending_adjustments_total_vnd: number;
+    net_payable_with_adjustments_vnd: number;
     daily_human_labor_cost_vnd: number; // Chia 30 ngày cho đối soát P&L hàng ngày
     by_department: DepartmentPayrollSummary[];
   };
@@ -300,6 +307,18 @@ function buildImmutableEntryId(period: string, staffId: string, existingIds: Set
   return `PAY-${cleanPeriod}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 }
 
+function nextPeriodStr(periodInput: string): string {
+  const norm = normalizePeriod(periodInput);
+  const [yStr, mStr] = norm.split("-");
+  let y = parseInt(yStr, 10);
+  let m = parseInt(mStr, 10) + 1;
+  if (m > 12) {
+    m = 1;
+    y += 1;
+  }
+  return `${y}-${String(m).padStart(2, "0")}`;
+}
+
 function readLedger(): HumanPayrollStore {
   const raw = readJsonSafe<Partial<HumanPayrollStore>>(getLedgerPath(), {});
   const staff = Array.isArray(raw.staff) ? raw.staff : [];
@@ -330,14 +349,24 @@ function readLedger(): HumanPayrollStore {
     if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
   }
 
+  const normalizedAdjustments: PayrollAdjustmentRecord[] = Array.isArray(raw.adjustments)
+    ? raw.adjustments.map((a: any) => ({
+        ...a,
+        adjustment_type: a.adjustment_type === "REVERSAL" ? "REVERSAL" : "CORRECTION",
+        apply_period: normalizePeriod(a.apply_period || nextPeriodStr(a.period || currentPeriodStr())),
+        settlement_status: a.settlement_status === "SETTLED" ? "SETTLED" : "PENDING",
+      }))
+    : [];
+
   const store: HumanPayrollStore = {
-    schema_version: "1.1.0",
+    schema_version: "1.2.0",
     updated_at: raw.updated_at || nowStr(),
+    ledger_revision: Math.max(0, Math.round(Number(raw.ledger_revision || 0))),
     next_employee_seq: maxSeq,
     policy: { ...DEFAULT_PAYROLL_POLICY, ...(raw.policy || {}) },
     staff,
     payroll_entries: payrollEntries,
-    adjustments: Array.isArray(raw.adjustments) ? raw.adjustments : [],
+    adjustments: normalizedAdjustments,
   };
   if (repaired) {
     try {
@@ -348,8 +377,15 @@ function readLedger(): HumanPayrollStore {
 }
 
 function writeLedger(store: HumanPayrollStore): void {
-  store.updated_at = nowStr();
-  writeJsonSafe(getLedgerPath(), store);
+  const ledgerPath = getLedgerPath();
+  withPostTaskLogLockSync(ledgerPath, () => {
+    const latestOnDisk = readJsonSafe<Partial<HumanPayrollStore>>(ledgerPath, {});
+    const diskRev = Math.max(0, Math.round(Number(latestOnDisk?.ledger_revision || 0)));
+    const memRev = Math.max(0, Math.round(Number(store.ledger_revision || 0)));
+    store.ledger_revision = Math.max(diskRev, memRev) + 1;
+    store.updated_at = nowStr();
+    writeJsonSafe(ledgerPath, store);
+  });
 }
 
 /**
@@ -529,6 +565,7 @@ async function ensurePayrollMySqlTables(): Promise<boolean> {
         bank_info VARCHAR(180) DEFAULT '',
         notes TEXT,
         is_template TINYINT(1) NOT NULL DEFAULT 0,
+        ledger_revision BIGINT NOT NULL DEFAULT 0,
         created_at VARCHAR(32) NOT NULL,
         updated_at VARCHAR(32) NOT NULL,
         INDEX idx_human_dept (department_code),
@@ -566,13 +603,26 @@ async function ensurePayrollMySqlTables(): Promise<boolean> {
         status VARCHAR(24) NOT NULL DEFAULT 'DRAFT',
         paid_at VARCHAR(32) DEFAULT NULL,
         note TEXT,
+        ledger_revision BIGINT NOT NULL DEFAULT 0,
         updated_at VARCHAR(32) NOT NULL,
         INDEX idx_payroll_period (period),
         INDEX idx_payroll_dept (department_code),
         INDEX idx_payroll_staff (staff_id),
         UNIQUE KEY uniq_payroll_period_staff (period, staff_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+      CREATE TABLE IF NOT EXISTS nextai_payroll_meta (
+        id INT PRIMARY KEY,
+        ledger_revision BIGINT NOT NULL DEFAULT 0,
+        updated_at VARCHAR(32) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
+    try {
+      await pool.query("ALTER TABLE nextai_human_staff ADD COLUMN ledger_revision BIGINT NOT NULL DEFAULT 0");
+    } catch {}
+    try {
+      await pool.query("ALTER TABLE nextai_payroll_entries ADD COLUMN ledger_revision BIGINT NOT NULL DEFAULT 0");
+    } catch {}
     tablesEnsured = true;
     return true;
   } catch {
@@ -580,30 +630,100 @@ async function ensurePayrollMySqlTables(): Promise<boolean> {
   }
 }
 
+function getLatestDiskLedgerRevision(): number {
+  try {
+    const raw = readJsonSafe<Partial<HumanPayrollStore>>(getLedgerPath(), {});
+    return Math.max(0, Math.round(Number(raw?.ledger_revision || 0)));
+  } catch {
+    return 0;
+  }
+}
+
 export async function syncHumanPayrollToMySql(store?: HumanPayrollStore): Promise<boolean> {
   const ready = await ensurePayrollMySqlTables();
   if (!ready) return false;
   const data = store || readLedger();
-  const pool = getPool();
+  const incomingRev = Math.max(0, Math.round(Number(data.ledger_revision || 0)));
+  // BGS v2.8.1 P2-02: Never allow a superseded/older snapshot to overwrite a newer disk or MySQL revision!
+  if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+    return true;
+  }
+
+  const pool: any = getPool();
+  let conn: any = null;
+  let db: any = pool;
+  let inTx = false;
+
   try {
-    // Upsert staff
+    if (typeof pool.getConnection === "function") {
+      try {
+        conn = await pool.getConnection();
+        if (conn && typeof conn.beginTransaction === "function") {
+          await conn.beginTransaction();
+          inTx = true;
+          db = conn;
+        }
+      } catch {
+        conn = null;
+        inTx = false;
+        db = pool;
+      }
+    }
+
+    if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+      if (inTx && conn) {
+        await conn.rollback();
+        inTx = false;
+      }
+      return true;
+    }
+    try {
+      const [metaRows] = await db.query("SELECT ledger_revision FROM nextai_payroll_meta WHERE id = 1 LIMIT 1");
+      const dbRev = Array.isArray(metaRows) && metaRows[0] ? Number((metaRows[0] as any).ledger_revision || 0) : 0;
+      if (incomingRev > 0 && dbRev > incomingRev) {
+        if (inTx && conn) {
+          await conn.rollback();
+          inTx = false;
+        }
+        return true;
+      }
+    } catch {}
+
+    // Upsert staff (monotonic ledger_revision guard on every column)
     for (const s of data.staff) {
-      await pool.query(
+      if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+        if (inTx && conn) {
+          await conn.rollback();
+          inTx = false;
+        }
+        return true;
+      }
+      await db.query(
         `INSERT INTO nextai_human_staff (
           staff_id, employee_code, full_name, department_code, job_title, contract_type, status,
           phone, start_date, base_salary_vnd, allowance_vnd, insurance_enrolled, insurance_base_salary_vnd,
-          dependents_count, default_kpi_bonus_vnd, bank_info, notes, is_template, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          dependents_count, default_kpi_bonus_vnd, bank_info, notes, is_template, ledger_revision, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
-          employee_code=VALUES(employee_code), full_name=VALUES(full_name),
-          department_code=VALUES(department_code), job_title=VALUES(job_title),
-          contract_type=VALUES(contract_type), status=VALUES(status),
-          phone=VALUES(phone), start_date=VALUES(start_date),
-          base_salary_vnd=VALUES(base_salary_vnd), allowance_vnd=VALUES(allowance_vnd),
-          insurance_enrolled=VALUES(insurance_enrolled), insurance_base_salary_vnd=VALUES(insurance_base_salary_vnd),
-          dependents_count=VALUES(dependents_count), default_kpi_bonus_vnd=VALUES(default_kpi_bonus_vnd),
-          bank_info=VALUES(bank_info), notes=VALUES(notes), is_template=VALUES(is_template),
-          updated_at=VALUES(updated_at)`,
+          employee_code=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(employee_code), employee_code),
+          full_name=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(full_name), full_name),
+          department_code=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(department_code), department_code),
+          job_title=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(job_title), job_title),
+          contract_type=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(contract_type), contract_type),
+          status=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(status), status),
+          phone=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(phone), phone),
+          start_date=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(start_date), start_date),
+          base_salary_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(base_salary_vnd), base_salary_vnd),
+          allowance_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(allowance_vnd), allowance_vnd),
+          insurance_enrolled=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(insurance_enrolled), insurance_enrolled),
+          insurance_base_salary_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(insurance_base_salary_vnd), insurance_base_salary_vnd),
+          dependents_count=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(dependents_count), dependents_count),
+          default_kpi_bonus_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(default_kpi_bonus_vnd), default_kpi_bonus_vnd),
+          bank_info=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(bank_info), bank_info),
+          notes=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(notes), notes),
+          is_template=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(is_template), is_template),
+          updated_at=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(updated_at), updated_at),
+          ledger_revision=GREATEST(ledger_revision, VALUES(ledger_revision))`,
         [
           s.staff_id,
           s.employee_code,
@@ -623,23 +743,41 @@ export async function syncHumanPayrollToMySql(store?: HumanPayrollStore): Promis
           s.bank_info || "",
           s.notes || "",
           s.is_template ? 1 : 0,
+          incomingRev,
           s.created_at,
           s.updated_at,
         ]
       );
     }
 
-    // Remove deleted staff rows from MySQL
-    const staffIds = data.staff.map((s) => s.staff_id);
-    if (staffIds.length === 0) {
-      await pool.query("DELETE FROM nextai_human_staff");
-    } else {
-      await pool.query("DELETE FROM nextai_human_staff WHERE staff_id NOT IN (?)", [staffIds]);
+    if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+      if (inTx && conn) {
+        await conn.rollback();
+        inTx = false;
+      }
+      return true;
     }
 
-    // Upsert payroll entries
+    const staffIds = data.staff.map((s) => s.staff_id);
+    if (staffIds.length === 0) {
+      await db.query("DELETE FROM nextai_human_staff WHERE ledger_revision <= ?", [incomingRev]);
+    } else {
+      await db.query("DELETE FROM nextai_human_staff WHERE staff_id NOT IN (?) AND ledger_revision <= ?", [
+        staffIds,
+        incomingRev,
+      ]);
+    }
+
+    // Upsert payroll entries (monotonic ledger_revision guard on every column)
     for (const e of data.payroll_entries) {
-      await pool.query(
+      if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+        if (inTx && conn) {
+          await conn.rollback();
+          inTx = false;
+        }
+        return true;
+      }
+      await db.query(
         `INSERT INTO nextai_payroll_entries (
           entry_id, period, staff_id, employee_code, full_name, department_code, job_title, contract_type,
           standard_days, actual_days, overtime_hours, output_units_completed,
@@ -647,22 +785,36 @@ export async function syncHumanPayrollToMySql(store?: HumanPayrollStore): Promis
           kpi_bonus_vnd, extra_bonus_vnd, other_deductions_vnd, gross_income_vnd,
           insurance_enrolled, insurance_base_salary_vnd, employer_insurance_total_vnd,
           employee_insurance_total_vnd, pit_tax_vnd, net_take_home_vnd, total_employer_cost_vnd,
-          status, paid_at, note, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, paid_at, note, ledger_revision, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
-          period=VALUES(period), full_name=VALUES(full_name), department_code=VALUES(department_code),
-          job_title=VALUES(job_title), actual_days=VALUES(actual_days), overtime_hours=VALUES(overtime_hours),
-          output_units_completed=VALUES(output_units_completed), base_salary_vnd=VALUES(base_salary_vnd),
-          prorated_base_salary_vnd=VALUES(prorated_base_salary_vnd), allowance_vnd=VALUES(allowance_vnd),
-          overtime_pay_vnd=VALUES(overtime_pay_vnd), kpi_bonus_vnd=VALUES(kpi_bonus_vnd),
-          extra_bonus_vnd=VALUES(extra_bonus_vnd), other_deductions_vnd=VALUES(other_deductions_vnd),
-          gross_income_vnd=VALUES(gross_income_vnd), insurance_enrolled=VALUES(insurance_enrolled),
-          insurance_base_salary_vnd=VALUES(insurance_base_salary_vnd),
-          employer_insurance_total_vnd=VALUES(employer_insurance_total_vnd),
-          employee_insurance_total_vnd=VALUES(employee_insurance_total_vnd),
-          pit_tax_vnd=VALUES(pit_tax_vnd), net_take_home_vnd=VALUES(net_take_home_vnd),
-          total_employer_cost_vnd=VALUES(total_employer_cost_vnd),
-          status=VALUES(status), paid_at=VALUES(paid_at), note=VALUES(note), updated_at=VALUES(updated_at)`,
+          period=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(period), period),
+          full_name=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(full_name), full_name),
+          department_code=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(department_code), department_code),
+          job_title=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(job_title), job_title),
+          actual_days=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(actual_days), actual_days),
+          overtime_hours=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(overtime_hours), overtime_hours),
+          output_units_completed=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(output_units_completed), output_units_completed),
+          base_salary_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(base_salary_vnd), base_salary_vnd),
+          prorated_base_salary_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(prorated_base_salary_vnd), prorated_base_salary_vnd),
+          allowance_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(allowance_vnd), allowance_vnd),
+          overtime_pay_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(overtime_pay_vnd), overtime_pay_vnd),
+          kpi_bonus_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(kpi_bonus_vnd), kpi_bonus_vnd),
+          extra_bonus_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(extra_bonus_vnd), extra_bonus_vnd),
+          other_deductions_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(other_deductions_vnd), other_deductions_vnd),
+          gross_income_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(gross_income_vnd), gross_income_vnd),
+          insurance_enrolled=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(insurance_enrolled), insurance_enrolled),
+          insurance_base_salary_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(insurance_base_salary_vnd), insurance_base_salary_vnd),
+          employer_insurance_total_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(employer_insurance_total_vnd), employer_insurance_total_vnd),
+          employee_insurance_total_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(employee_insurance_total_vnd), employee_insurance_total_vnd),
+          pit_tax_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(pit_tax_vnd), pit_tax_vnd),
+          net_take_home_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(net_take_home_vnd), net_take_home_vnd),
+          total_employer_cost_vnd=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(total_employer_cost_vnd), total_employer_cost_vnd),
+          status=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(status), status),
+          paid_at=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(paid_at), paid_at),
+          note=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(note), note),
+          updated_at=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(updated_at), updated_at),
+          ledger_revision=GREATEST(ledger_revision, VALUES(ledger_revision))`,
         [
           e.entry_id,
           e.period,
@@ -694,20 +846,56 @@ export async function syncHumanPayrollToMySql(store?: HumanPayrollStore): Promis
           e.status,
           e.paid_at || null,
           e.note || "",
+          incomingRev,
           e.updated_at,
         ]
       );
     }
 
+    if (incomingRev > 0 && getLatestDiskLedgerRevision() > incomingRev) {
+      if (inTx && conn) {
+        await conn.rollback();
+        inTx = false;
+      }
+      return true;
+    }
+
     const entryIds = data.payroll_entries.map((e) => e.entry_id);
     if (entryIds.length === 0) {
-      await pool.query("DELETE FROM nextai_payroll_entries");
+      await db.query("DELETE FROM nextai_payroll_entries WHERE ledger_revision <= ?", [incomingRev]);
     } else {
-      await pool.query("DELETE FROM nextai_payroll_entries WHERE entry_id NOT IN (?)", [entryIds]);
+      await db.query("DELETE FROM nextai_payroll_entries WHERE entry_id NOT IN (?) AND ledger_revision <= ?", [
+        entryIds,
+        incomingRev,
+      ]);
+    }
+
+    await db.query(
+      `INSERT INTO nextai_payroll_meta (id, ledger_revision, updated_at) VALUES (1, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         updated_at=IF(VALUES(ledger_revision) >= ledger_revision, VALUES(updated_at), updated_at),
+         ledger_revision=GREATEST(ledger_revision, VALUES(ledger_revision))`,
+      [incomingRev, data.updated_at || nowStr()]
+    );
+
+    if (inTx && conn && typeof conn.commit === "function") {
+      await conn.commit();
+      inTx = false;
     }
     return true;
   } catch {
+    if (inTx && conn && typeof conn.rollback === "function") {
+      try {
+        await conn.rollback();
+      } catch {}
+    }
     return false;
+  } finally {
+    if (conn && typeof conn.release === "function") {
+      try {
+        conn.release();
+      } catch {}
+    }
   }
 }
 
@@ -788,6 +976,9 @@ function summarizePeriod(store: HumanPayrollStore, period: string) {
   const totalPit = effectiveForSummary.reduce((a, x) => a + x.pit_tax_vnd, 0);
   const totalNet = effectiveForSummary.reduce((a, x) => a + x.net_take_home_vnd, 0);
   const totalEmployerCost = effectiveForSummary.reduce((a, x) => a + x.total_employer_cost_vnd, 0);
+  const pendingAdjustmentsTotal = (store.adjustments || [])
+    .filter((a) => (a.period === period || a.apply_period === period) && a.settlement_status !== "SETTLED")
+    .reduce((sum, a) => sum + Number(a.delta_vnd || 0), 0);
 
   return {
     entries,
@@ -807,6 +998,8 @@ function summarizePeriod(store: HumanPayrollStore, period: string) {
       total_pit_tax_vnd: totalPit,
       total_net_take_home_vnd: totalNet,
       total_employer_cost_vnd: totalEmployerCost,
+      pending_adjustments_total_vnd: pendingAdjustmentsTotal,
+      net_payable_with_adjustments_vnd: totalNet + pendingAdjustmentsTotal,
       daily_human_labor_cost_vnd: Math.round(totalEmployerCost / 30),
       by_department: byDept,
     },
@@ -1300,7 +1493,13 @@ export async function bulkUpdatePayrollPeriodStatus(
 
 export async function createPayrollAdjustment(
   sourceEntryId: string,
-  input: { delta_vnd: number; reason: string; actor?: string }
+  input: {
+    delta_vnd: number;
+    reason: string;
+    actor?: string;
+    apply_period?: string;
+    adjustment_type?: "CORRECTION" | "REVERSAL";
+  }
 ): Promise<{ ok: boolean; adjustment?: PayrollAdjustmentRecord; error?: string }> {
   const store = readLedger();
   const src = store.payroll_entries.find((e) => e.entry_id === sourceEntryId);
@@ -1313,16 +1512,20 @@ export async function createPayrollAdjustment(
   if (!reason) {
     return { ok: false, error: "Bắt buộc ghi rõ lý do lập bút toán điều chỉnh lịch sử." };
   }
+  const applyPeriod = input.apply_period ? normalizePeriod(input.apply_period) : nextPeriodStr(src.period);
   const adj: PayrollAdjustmentRecord = {
     adjustment_id: `ADJ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
     source_entry_id: src.entry_id,
+    adjustment_type: input.adjustment_type === "REVERSAL" ? "REVERSAL" : "CORRECTION",
     period: src.period,
+    apply_period: applyPeriod,
     staff_id: src.staff_id,
     employee_code: src.employee_code,
     full_name: src.full_name,
     delta_vnd: delta,
     reason,
     actor: safeStr(input.actor || "Kế toán trưởng / Chủ tịch", 120),
+    settlement_status: "PENDING",
     created_at: nowStr(),
   };
   if (!Array.isArray(store.adjustments)) store.adjustments = [];
@@ -1331,10 +1534,61 @@ export async function createPayrollAdjustment(
   return { ok: true, adjustment: adj };
 }
 
-export async function deletePayrollEntry(entryId: string): Promise<{ ok: boolean; deleted: boolean }> {
+export async function reversePayrollEntry(
+  sourceEntryId: string,
+  input: { reason: string; actor?: string; apply_period?: string }
+): Promise<{ ok: boolean; adjustment?: PayrollAdjustmentRecord; error?: string }> {
+  const store = readLedger();
+  const src = store.payroll_entries.find((e) => e.entry_id === sourceEntryId);
+  if (!src) return { ok: false, error: "Không tìm thấy dòng bảng lương gốc để lập bút toán đảo." };
+  const reason = safeStr(input.reason, 260);
+  if (!reason) return { ok: false, error: "Bắt buộc nhập lý do lập bút toán đảo (Reversal)." };
+  return createPayrollAdjustment(sourceEntryId, {
+    delta_vnd: -Math.abs(src.net_take_home_vnd),
+    reason: `[BÚT TOÁN ĐẢO] ${reason}`,
+    actor: input.actor,
+    apply_period: input.apply_period,
+    adjustment_type: "REVERSAL",
+  });
+}
+
+export async function settlePayrollAdjustment(
+  adjustmentId: string
+): Promise<{ ok: boolean; adjustment?: PayrollAdjustmentRecord; error?: string }> {
+  const store = readLedger();
+  const list = store.adjustments || [];
+  const idx = list.findIndex((a) => a.adjustment_id === adjustmentId);
+  if (idx === -1) return { ok: false, error: "Không tìm thấy bút toán điều chỉnh." };
+  list[idx] = {
+    ...list[idx],
+    settlement_status: "SETTLED",
+    settled_at: list[idx].settled_at || nowStr(),
+  };
+  store.adjustments = list;
+  writeLedger(store);
+  return { ok: true, adjustment: list[idx] };
+}
+
+export async function deletePayrollEntry(
+  entryId: string
+): Promise<{ ok: boolean; deleted: boolean; locked?: boolean; error?: string }> {
   const store = readLedger();
   const idx = store.payroll_entries.findIndex((e) => e.entry_id === entryId);
   if (idx === -1) return { ok: true, deleted: false };
+  const target = store.payroll_entries[idx];
+  const hasReferencedAdjustments = (store.adjustments || []).some((a) => a.source_entry_id === entryId);
+  // BGS v2.8.1 P1-01: NEVER delete a PAID payroll row OR any row referenced by adjustment/reversal vouchers!
+  if (target.status === "PAID" || hasReferencedAdjustments) {
+    return {
+      ok: false,
+      deleted: false,
+      locked: true,
+      error:
+        target.status === "PAID"
+          ? `Không được xóa dòng lương ${target.employee_code} (${target.period}) đã ĐÃ CHI TRẢ (PAID). Nếu cần hủy hãy lập bút toán đảo (reverse_entry) để giữ chứng từ gốc và lịch sử kế toán.`
+          : `Không được xóa dòng lương ${target.employee_code} (${target.period}) vì đã có bút toán điều chỉnh lịch sử tham chiếu tới mã ${entryId}.`,
+    };
+  }
   store.payroll_entries.splice(idx, 1);
   writeLedger(store);
   await syncHumanPayrollToMySql(store);
@@ -1486,15 +1740,17 @@ export function buildPayrollExcelWorkbook(periodInput?: string): {
       .join(",")
   );
 
-  // Append immutable adjustment audit trail rows if any adjustments exist for this period
-  const periodAdjustments = (store.adjustments || []).filter((a) => a.period === period);
+  // Append immutable adjustment / reversal audit trail rows with explicit apply_period & settlement_status
+  const periodAdjustments = (store.adjustments || []).filter(
+    (a) => a.period === period || a.apply_period === period
+  );
   for (const adj of periodAdjustments) {
     rows.push(
       [
         adj.adjustment_id,
         `${adj.employee_code} · ${adj.full_name}`,
-        "BÚT TOÁN ĐIỀU CHỈNH (LỊCH SỬ)",
-        `Gốc: ${adj.source_entry_id}`,
+        adj.adjustment_type === "REVERSAL" ? "BÚT TOÁN ĐẢO (LỊCH SỬ)" : "BÚT TOÁN ĐIỀU CHỈNH (LỊCH SỬ)",
+        `Gốc: ${adj.source_entry_id} | Kỳ áp dụng: ${adj.apply_period}`,
         "",
         "",
         "",
@@ -1512,7 +1768,37 @@ export function buildPayrollExcelWorkbook(periodInput?: string): {
         "",
         adj.delta_vnd,
         adj.delta_vnd,
-        `${adj.created_at} · ${adj.reason}`,
+        `[${adj.settlement_status === "SETTLED" ? "ĐÃ HẠCH TOÁN" : "CHỜ HẠCH TOÁN KỲ " + adj.apply_period}] ${adj.created_at} · ${adj.reason}`,
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
+  if (periodAdjustments.length > 0) {
+    rows.push(
+      [
+        "TỔNG KÈM ĐIỀU CHỈNH CHỜ TRẢ",
+        `${periodAdjustments.filter((a) => a.settlement_status !== "SETTLED").length} bút toán chờ`,
+        "",
+        `Kỳ ${period}`,
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        summary.net_payable_with_adjustments_vnd,
+        summary.total_employer_cost_vnd + summary.pending_adjustments_total_vnd,
+        `Điều chỉnh chờ: ${summary.pending_adjustments_total_vnd}đ`,
       ]
         .map(csvCell)
         .join(",")

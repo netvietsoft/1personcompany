@@ -10211,4 +10211,431 @@ test("must fail despite stdout/exitCode hooks", () => { assert.equal(1, 2); });
       else process.env.MYSQL_PORT = prevMysqlPort;
     }
   });
+
+  test("V29-01 (BGS v2.8.1 Full Closure — Payroll Delete Lock & Auth, Ads Ad-Map 503 & Independent Child Ack, Out-of-Order MySQL Guard & Supervisor Path Boundary): Blocks deleting PAID/referenced payroll rows with reversal & role auth; ad-map 503 preserves POS orders (0 false loss); direct child ack survives parent RESOLVED; delayed MySQL sync never reverts newer Payroll/Knowledge; web-portal-backup rejected", async () => {
+    const env = makeFixtureEnv("v29-01-bgs-v281");
+    cleanups.push(env.cleanup);
+    const portalRoot = path.resolve(__dirname, "..", "..");
+    const prevEnv: Record<string, string | undefined> = {};
+    const setE = (k: string, v: string | undefined) => {
+      prevEnv[k] = process.env[k];
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    };
+    setE("NEXTAI_GROUP_ROOT", env.root);
+    setE("MYSQL_PORT", "1");
+
+    const dbMod = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "db.js"));
+    const corpMod = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "corp-service.js"));
+    const payMod = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "human-payroll-service.js"));
+    const rulesMod = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "rules-service.js"));
+    const wdMod = require(path.join(portalRoot, ".tmp-runtime-test", "src", "lib", "ads-watchdog-service.js"));
+    const supPath = path.join(portalRoot, "scripts", "nextai-os-supervisor.mjs");
+    const dynamicImport = new Function("u", "return import(u);") as (u: string) => Promise<any>;
+    const sup = await dynamicImport(`file:///${supPath.replace(/\\/g, "/")}`);
+
+    let adsSrv: http.Server | null = null;
+    try {
+      await dbMod.closeAllPools();
+
+      // 1. Payroll P1-01: Block deleting PAID or adjustment-referenced rows + Reversal + Adjustment settlement
+      const period = "2026-12";
+      const s1 = await payMod.upsertHumanStaff({
+        full_name: "Nhân sự Chốt Lương",
+        department_code: "KHO_DONG_GOI",
+        job_title: "Đóng gói",
+        base_salary_vnd: 14_000_000,
+        allowance_vnd: 0,
+        insurance_enrolled: false,
+      });
+      assert.equal(s1.ok, true);
+      await payMod.generateMonthlyPayroll(period);
+      const ov0 = await payMod.getHumanPayrollOverview(period);
+      const ePaid = ov0.entries[0];
+      assert.ok(ePaid);
+      await payMod.updatePayrollEntry(ePaid.entry_id, { status: "PAID" });
+      const adj1 = await payMod.createPayrollAdjustment(ePaid.entry_id, {
+        delta_vnd: 500_000,
+        reason: "Thưởng bổ sung sau chốt",
+      });
+      assert.equal(adj1.ok, true);
+      assert.equal(adj1.adjustment.settlement_status, "PENDING");
+      assert.equal(adj1.adjustment.apply_period, "2027-01");
+
+      const delPaid = await payMod.deletePayrollEntry(ePaid.entry_id);
+      assert.equal(delPaid.ok, false, "V29 P1-01: Deleting PAID payroll entry MUST be blocked!");
+      assert.equal(delPaid.locked, true);
+      assert.equal(delPaid.deleted, false);
+
+      const revRes = await payMod.reversePayrollEntry(ePaid.entry_id, { reason: "Hủy chứng từ nhầm kỳ" });
+      assert.equal(revRes.ok, true);
+      assert.equal(revRes.adjustment.adjustment_type, "REVERSAL");
+      assert.equal(revRes.adjustment.delta_vnd, -ePaid.net_take_home_vnd);
+
+      const ovAdj = await payMod.getHumanPayrollOverview(period);
+      assert.equal(ovAdj.entries.length, 1, "Original PAID entry MUST remain intact after reversal!");
+      assert.equal(ovAdj.summary.pending_adjustments_total_vnd, 500_000 - ePaid.net_take_home_vnd);
+      await payMod.settlePayrollAdjustment(adj1.adjustment.adjustment_id);
+      const ovSettled = await payMod.getHumanPayrollOverview(period);
+      assert.equal(ovSettled.summary.pending_adjustments_total_vnd, -ePaid.net_take_home_vnd);
+
+      // 2. Payroll Server-Side Role Auth (2 account types: Chairman vs Viewer + Unauthenticated)
+      setE("CHAIRMAN_ACCESS_PIN", "PIN_CHAIRMAN_V29");
+      setE("ACCOUNTING_VIEWER_PIN", "PIN_VIEWER_V29");
+      const hChairman = new Headers({ "x-chairman-pin": "PIN_CHAIRMAN_V29" });
+      const hViewer = new Headers({ "x-accounting-token": "PIN_VIEWER_V29" });
+      const hAnon = new Headers({});
+      assert.equal(corpMod.checkPayrollAccess(hChairman, "READ").ok, true);
+      assert.equal(corpMod.checkPayrollAccess(hChairman, "WRITE").ok, true);
+      assert.equal(corpMod.checkPayrollAccess(hViewer, "READ").ok, true, "Viewer MUST be allowed READ/Export!");
+      assert.equal(corpMod.checkPayrollAccess(hViewer, "WRITE").ok, false, "Viewer MUST be blocked on WRITE!");
+      assert.equal(corpMod.checkPayrollAccess(hViewer, "WRITE").status, 403);
+      assert.equal(corpMod.checkPayrollAccess(hAnon, "READ").status, 401);
+      assert.equal(corpMod.checkPayrollAccess(hAnon, "WRITE").status, 401);
+      setE("CHAIRMAN_ACCESS_PIN", undefined);
+      setE("ACCOUNTING_VIEWER_PIN", undefined);
+
+      // 3. Ads Watchdog P1-02 (ad-map 503 preserves confirmed POS, 0 false loss; contrast true 0đ loss fires CRITICAL_PAUSE)
+      //    & P2-01 (direct child ack after inheritance survives parent RESOLVED for APPROVED_PAUSE, SENT_TO_RND & RESOLVED!)
+      let adsMode = "healthy_4_orders";
+      adsSrv = http.createServer((req, res) => {
+        const u = String(req.url || "");
+        const okJ = (o: any) => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(o));
+        };
+        if (u.startsWith("/google/")) return okJ([]);
+        if (u.startsWith("/tiktok/")) return okJ({ code: 0, data: { list: [] } });
+        if (u.startsWith("/zalo/")) return okJ({ error: 0, data: [] });
+        if (u.startsWith("/meta/")) {
+          if (u.includes("level=ad&") || u.includes("level=ad%")) {
+            if (adsMode === "ad_map_503_with_pos" || adsMode === "ad_map_503_true_zero") {
+              res.writeHead(503, { "Content-Type": "application/json" });
+              return res.end(JSON.stringify({ error: { message: "Synthetic ad-map-only 503" } }));
+            }
+            return okJ({ data: [{ ad_id: "ad_v29", campaign_id: "cmp_v29", campaign_name: "V29 Camp", adset_id: "as_v29", spend: "800000" }] });
+          }
+          const isZero = adsMode === "ad_map_503_true_zero" || adsMode === "burn_0";
+          const isLowPixel = adsMode === "ad_map_503_with_pos";
+          return okJ({
+            data: [
+              {
+                campaign_id: "cmp_v29",
+                campaign_name: "V29 Camp",
+                ...(u.includes("level=adset") ? { adset_id: "as_v29", adset_name: "V29 Adset" } : {}),
+                spend: "800000",
+                impressions: "12000",
+                clicks: "250",
+                actions: isZero ? [] : isLowPixel ? [{ action_type: "purchase", value: "2" }] : [{ action_type: "purchase", value: "4" }],
+                action_values: isZero ? [] : isLowPixel ? [{ action_type: "purchase", value: "200000" }] : [{ action_type: "purchase", value: "3000000" }],
+              },
+            ],
+          });
+        }
+        if (u.startsWith("/pancake/")) {
+          if (adsMode === "ad_map_503_true_zero" || adsMode === "burn_0") {
+            return okJ({ data: [] });
+          }
+          return okJ({
+            data: [
+              { id: "o1", status: 2, ad_id: "ad_v29", total_price_after_sub_discount: 750000, items: [{ id: 1 }] },
+              { id: "o2", status: 2, ad_id: "ad_v29", total_price_after_sub_discount: 750000, items: [{ id: 1 }] },
+              { id: "o3", status: 2, ad_id: "ad_v29", total_price_after_sub_discount: 750000, items: [{ id: 1 }] },
+              { id: "o4", status: 2, ad_id: "ad_v29", total_price_after_sub_discount: 750000, items: [{ id: 1 }] },
+            ],
+          });
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((resolve) => adsSrv!.listen(0, "127.0.0.1", () => resolve()));
+      const aPort = (adsSrv.address() as any).port;
+      const aBase = `http://127.0.0.1:${aPort}`;
+      setE("META_ADS_ACCESS_TOKEN", "v29_meta");
+      setE("META_AD_ACCOUNT_ID", "act_v29");
+      setE("META_GRAPH_API_URL", `${aBase}/meta`);
+      setE("PANCAKE_SHOP_ID", "shop_v29");
+      setE("PANCAKE_API_TOKEN", "pk_v29");
+      setE("PANCAKE_API_URL", `${aBase}/pancake`);
+      setE("GOOGLE_ADS_ACCESS_TOKEN", "g_tok");
+      setE("GOOGLE_ADS_DEVELOPER_TOKEN", "g_dev");
+      setE("GOOGLE_ADS_CUSTOMER_ID", "1234567890");
+      setE("GOOGLE_ADS_API_URL", `${aBase}/google`);
+      setE("TIKTOK_ADS_ACCESS_TOKEN", "tt_tok");
+      setE("TIKTOK_ADVERTISER_ID", "tt_adv");
+      setE("TIKTOK_ADS_API_URL", `${aBase}/tiktok`);
+      setE("ZALO_ADS_ACCESS_TOKEN", "z_tok");
+      setE("ZALO_ADS_ACCOUNT_ID", "z_acc");
+      setE("ZALO_ADS_API_URL", `${aBase}/zalo`);
+
+      const wdStorePath = path.join(env.root, "00-BAO-CAO-CHU-TICH", "DAILY_ADS_WATCHDOG.json");
+      const clearWd = () => { if (fs.existsSync(wdStorePath)) fs.unlinkSync(wdStorePath); };
+
+      clearWd();
+      adsMode = "healthy_4_orders";
+      const m1 = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: "V29_MAP_1", forceWriteReport: false });
+      assert.equal(m1.totals.orders, 4);
+      assert.equal(m1.totals.revenue_vnd, 3_000_000);
+
+      // Only Meta level=ad returns 503 -> MUST preserve 4 orders / 3M rev, 0 CRITICAL_PAUSE, 0đ confirmed loss!
+      adsMode = "ad_map_503_with_pos";
+      const m2 = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: "V29_MAP_2", forceWriteReport: false });
+      assert.equal(m2.alerts_summary.critical_pause, 0, "V29 P1-02: ad-map 503 MUST NOT fire false CRITICAL_PAUSE!");
+      assert.equal(m2.alerts_summary.total_loss_spend_vnd, 0, "V29 P1-02: ad-map 503 MUST NOT record 800k confirmed loss!");
+      assert.equal(m2.alerts_summary.scale_up, 0);
+      assert.equal(m2.totals.orders, 4, "V29 P1-02: ad-map 503 MUST preserve cached same-day POS 4 orders!");
+      assert.equal(m2.totals.revenue_vnd, 3_000_000);
+
+      // Contrast: ad-map 503 when POS shop truly has 0 orders & Pixel has 0 -> genuine CRITICAL_PAUSE!
+      clearWd();
+      adsMode = "ad_map_503_true_zero";
+      const mZero = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: "V29_MAP_ZERO", forceWriteReport: false });
+      assert.equal(mZero.alerts_summary.critical_pause, 2, "V29 P1-02 contrast: Confirmed 0đ across POS + Meta MUST fire CRITICAL_PAUSE!");
+      assert.equal(mZero.alerts_summary.total_loss_spend_vnd, 800_000);
+
+      // Watchdog P2-01: Direct operator ack on inherited child adset promotes to INDEPENDENT across all 3 statuses!
+      for (const childTargetStatus of ["APPROVED_PAUSE", "SENT_TO_RND", "RESOLVED"] as const) {
+        clearWd();
+        adsMode = "burn_0";
+        const rBurn = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: `V29_CHILD_${childTargetStatus}_1`, forceWriteReport: false });
+        const parentA = rBurn.alerts.find((a: any) => a.level === "CAMPAIGN");
+        wdMod.acknowledgeHourlyAdsAlert({ alert_id: parentA.alert_id, status: "APPROVED_PAUSE", actor: "Director" });
+
+        adsMode = "healthy_4_orders";
+        const rInh = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: `V29_CHILD_${childTargetStatus}_2`, forceWriteReport: false });
+        const childInh = rInh.alerts.find((a: any) => a.level === "ADSET");
+        assert.equal(childInh.inherited_parent_pause, true, "Child must initially inherit parent pause");
+
+        // Operator directly acknowledges the inherited child adset -> promotes to independent!
+        const ackedChild = wdMod.acknowledgeHourlyAdsAlert({
+          alert_id: childInh.alert_id,
+          status: childTargetStatus,
+          actor: "Director",
+          note: `Direct child ${childTargetStatus}`,
+        });
+        assert.equal(Boolean(ackedChild.inherited_parent_pause), false, "Direct child ack MUST clear inherited_parent_pause!");
+
+        // Now resolve parent campaign -> child MUST KEEP its own direct decision!
+        wdMod.acknowledgeHourlyAdsAlert({ alert_id: parentA.alert_id, status: "RESOLVED", actor: "Director" });
+        const rAfterParent = await wdMod.runHourlyAdsWatchdogCycle({ triggeredBy: `V29_CHILD_${childTargetStatus}_3`, forceWriteReport: false });
+        const childFinal = rAfterParent.alerts.find((a: any) => a.level === "ADSET");
+        assert.equal(
+          childFinal.status,
+          childTargetStatus,
+          `V29 P2-01: Direct child ${childTargetStatus} MUST survive parent RESOLVED!`
+        );
+        if (childTargetStatus === "APPROVED_PAUSE") {
+          assert.equal(rAfterParent.alerts_summary.scale_up, 0, "Independently paused child MUST NOT recommend SCALE_UP +20%!");
+        }
+      }
+
+      // 4. Out-of-order MySQL Mirror Guard (P2-02 — REAL syncHumanPayrollToMySql & REAL updateVisionMarkdown
+      //    under delayed connection/mid-flight pause NEVER revert newer disk/MySQL/history state!)
+      const origGetPool = dbMod.getPool;
+      const origProbeMySql = dbMod.probeMySql;
+      try {
+        // 4a. Payroll: Request A writes rev_A (8,950,000đ) and pauses right after first staff INSERT;
+        //     Request B writes rev_B (9,450,000đ) and completes MySQL mirror; then Request A resumes -> MySQL MUST stay 9,450,000đ!
+        const payTable = new Map<string, { net: number; rev: number }>();
+        let releaseSlowA!: () => void;
+        const slowAGate = new Promise<void>((r) => (releaseSlowA = r));
+        let pausedOnce = false;
+        let payMetaRev = 0;
+
+        const mockPayPool: any = {
+          query: async (sql: string, params: any[] = []) => {
+            if (/SELECT ledger_revision FROM nextai_payroll_meta/i.test(sql)) {
+              return [[{ ledger_revision: payMetaRev }]];
+            }
+            if (/INSERT INTO nextai_human_staff/i.test(sql) && !pausedOnce) {
+              pausedOnce = true;
+              await slowAGate;
+              return [[]];
+            }
+            if (/INSERT INTO nextai_payroll_entries/i.test(sql)) {
+              const eid = String(params[0]);
+              const net = Number(params[25]);
+              const rev = Number(params[30]);
+              const cur = payTable.get(eid);
+              if (!cur || rev >= cur.rev) payTable.set(eid, { net, rev });
+              return [[]];
+            }
+            if (/INSERT INTO nextai_payroll_meta/i.test(sql)) {
+              payMetaRev = Math.max(payMetaRev, Number(params[0] || 0));
+              return [[]];
+            }
+            return [[]];
+          },
+        };
+        dbMod.probeMySql = async () => ({ connected: true, mode: "MYSQL_LIVE", host: "127.0.0.1", port: 3306, database: "mock" });
+        dbMod.getPool = () => mockPayPool;
+
+        const ledgerPath = path.join(env.root, "TỔNG GIÁM ĐỐC (CEO)", "PHÒNG TÀI CHÍNH - KẾ TOÁN", "SAN-PHAM", "HUMAN_PAYROLL_LEDGER.json");
+        const curDisk = JSON.parse(fs.readFileSync(ledgerPath, "utf-8"));
+        const snapA = JSON.parse(JSON.stringify(curDisk));
+        snapA.ledger_revision = Number(curDisk.ledger_revision || 10) + 1;
+        snapA.payroll_entries[0].net_take_home_vnd = 8_950_000;
+        fs.writeFileSync(ledgerPath, JSON.stringify(snapA, null, 2));
+
+        // Start slow A (will pause on first staff INSERT)
+        const slowSyncA = payMod.syncHumanPayrollToMySql(snapA);
+        await new Promise((r) => setTimeout(r, 30));
+
+        // Now newer B writes disk (rev = snapA.rev + 1, net = 9,450,000đ) and completes MySQL mirror FIRST!
+        const snapB = JSON.parse(JSON.stringify(snapA));
+        snapB.ledger_revision = snapA.ledger_revision + 1;
+        snapB.payroll_entries[0].net_take_home_vnd = 9_450_000;
+        fs.writeFileSync(ledgerPath, JSON.stringify(snapB, null, 2));
+        await payMod.syncHumanPayrollToMySql(snapB);
+        assert.equal(payTable.get(snapB.payroll_entries[0].entry_id)?.net, 9_450_000);
+
+        // Resume stale A -> MUST abort and NOT overwrite MySQL back to 8,950,000đ!
+        releaseSlowA();
+        await slowSyncA;
+        assert.equal(
+          payTable.get(snapB.payroll_entries[0].entry_id)?.net,
+          9_450_000,
+          "V29 P2-02: Real syncHumanPayrollToMySql(staleA) MUST NOT revert newer MySQL 9,450,000đ!"
+        );
+
+        // 4b. Knowledge: Save A writes disk then awaits delayed DB connection; Save B reads A, writes disk & commits DB;
+        //     Save A's connection finally resolves -> DB current doc AND revision history head MUST stay B!
+        const visionPath = path.join(env.root, "00-HE-THONG-THONG-TIN-CHUNG", "01-DINH-HUONG-TAM-NHIN", "VISION_MISSION_PRODUCTS.md");
+        fs.mkdirSync(path.dirname(visionPath), { recursive: true });
+        fs.writeFileSync(visionPath, "# Vision Initial\n", "utf-8");
+        const initSha = rulesMod.sha256Text("# Vision Initial\n");
+
+        const kDocs = new Map<string, { sha256: string; version: number; content_md: string }>();
+        const kRevs: Array<{ id: number; doc_key: string; version: number; sha256: string; content_md: string }> = [];
+        let kRevId = 0;
+        let connCalls = 0;
+        let releaseConnA!: () => void;
+        const connAGate = new Promise<void>((r) => (releaseConnA = r));
+
+        const makeMockConn = () => ({
+          beginTransaction: async () => {},
+          commit: async () => {},
+          rollback: async () => {},
+          release: () => {},
+          query: async (sql: string, params: any[] = []) => {
+            if (/SELECT sha256, version FROM corporate_knowledge_docs/i.test(sql)) {
+              const r = kDocs.get(params[0]);
+              return [r ? [r] : []];
+            }
+            if (/SELECT id FROM corporate_knowledge_revisions/i.test(sql)) {
+              return [kRevs.filter((x) => x.doc_key === params[0] && x.version === Number(params[1]))];
+            }
+            if (/SELECT id, version, sha256[\s\S]*FROM corporate_knowledge_revisions/i.test(sql)) {
+              return [kRevs.filter((x) => x.doc_key === params[0]).sort((a, b) => b.version - a.version || b.id - a.id)];
+            }
+            return [[]];
+          },
+          execute: async (sql: string, params: any[] = []) => {
+            if (/INSERT INTO corporate_knowledge_docs/i.test(sql)) {
+              kDocs.set(params[0], { sha256: params[6], version: Number(params[7]), content_md: params[5] });
+            } else if (/INSERT INTO corporate_knowledge_revisions/i.test(sql)) {
+              kRevId += 1;
+              kRevs.push({ id: kRevId, doc_key: params[0], version: Number(params[1]), sha256: params[2], content_md: params[3] });
+            }
+            return [{}];
+          },
+        });
+        const mockKPool: any = {
+          query: async (sql: string, params: any[] = []) => makeMockConn().query(sql, params),
+          execute: async (sql: string, params: any[] = []) => makeMockConn().execute(sql, params),
+          getConnection: async () => {
+            connCalls += 1;
+            if (connCalls === 1) await connAGate;
+            return makeMockConn();
+          },
+        };
+        dbMod.getPool = () => mockKPool;
+
+        const saveAPromise = rulesMod.updateVisionMarkdown({
+          content: "Earlier approved content A\n",
+          expected_sha256: initSha,
+          note: "Save A",
+        });
+        // Wait until Save A has written disk & entered delayed getConnection
+        await new Promise((r) => setTimeout(r, 40));
+        const diskAfterA = fs.readFileSync(visionPath, "utf-8");
+        assert.equal(diskAfterA, "Earlier approved content A\n");
+        const shaA = rulesMod.sha256Text(diskAfterA);
+
+        // Save B reads A, writes B to disk, and commits to MySQL FIRST!
+        const saveBRes = await rulesMod.updateVisionMarkdown({
+          content: "Later approved content B\n",
+          expected_sha256: shaA,
+          note: "Save B",
+        });
+        assert.equal(saveBRes.db_synced, true);
+
+        // Now release delayed Save A connection -> MUST NOT overwrite MySQL or push stale A on top of revision history!
+        releaseConnA();
+        await saveAPromise;
+
+        const finalFile = fs.readFileSync(visionPath, "utf-8");
+        const dbCur = Array.from(kDocs.values())[0];
+        const revs = await rulesMod.getRuleDocumentRevisions("vision:main", 10);
+        assert.equal(finalFile, "Later approved content B\n");
+        assert.equal(dbCur?.content_md, "Later approved content B\n", "V29 P2-02: Delayed Save A MUST NOT revert MySQL current doc to A!");
+        assert.equal(revs[0]?.content_md, "Later approved content B\n", "V29 P2-02: Revision history newest entry MUST stay B, NOT stale A!");
+      } finally {
+        dbMod.getPool = origGetPool;
+        dbMod.probeMySql = origProbeMySql;
+      }
+
+      // 5. Supervisor P2-03: Reject sibling `web-portal-backup` prefix match + enforce required_service_ids + publish source_sha256!
+      const portalSpec = {
+        id: "1company-portal",
+        role: "portal",
+        port: 3000,
+        cwd: "X:/fixture-nextai/web-portal",
+        args: ["X:/fixture-nextai/web-portal/node_modules/next/dist/bin/next", "start", "-p", "3000"],
+      };
+      const backupProc = {
+        pid: 70001,
+        name: "node.exe",
+        executablePath: "C:/Program Files/nodejs/node.exe",
+        commandLine: "node X:/fixture-nextai/web-portal-backup/node_modules/next/dist/bin/next start -p 3000",
+      };
+      const exactProc = {
+        pid: 70002,
+        name: "node.exe",
+        executablePath: "C:/Program Files/nodejs/node.exe",
+        commandLine: "node X:/fixture-nextai/web-portal/node_modules/next/dist/bin/next start -p 3000",
+      };
+      assert.equal(sup.matchesServiceIdentity(portalSpec, backupProc), false, "V29 P2-03: MUST reject sibling web-portal-backup prefix match!");
+      assert.equal(sup.matchesServiceIdentity(portalSpec, exactProc), true, "V29 P2-03: MUST accept exact web-portal boundary match!");
+      assert.match(sup.SUPERVISOR_SOURCE_SHA256, /^[a-f0-9]{64}$/, "V29 P2-03: Supervisor MUST publish 64-hex source_sha256!");
+
+      const missingFromSavedReq = sup.evaluateSupervisorStatusReport({
+        supervisorAlive: true,
+        lock: { pid: 123, started_at: "2026-12-04 10:00:00", source_sha256: sup.SUPERVISOR_SOURCE_SHA256 },
+        savedStatus: {
+          supervisor_pid: 123,
+          required_service_ids: ["mysql-8.4", "1company-daemon", "1company-coordinator", "1company-portal"],
+          last_watchdog_tick_at: "2026-12-04 16:00:30",
+          services: [
+            { id: "1company-portal", synced_on_boot: true, last_watchdog_ok: true, last_watchdog_tick_at: "2026-12-04 16:00:30" },
+          ],
+        },
+        services: [{ id: "1company-portal", role: "portal", port: 3000, healthy: true }],
+        paseoUp: true,
+        nowMs: Date.parse("2026-12-04T16:01:00+07:00"),
+      });
+      assert.equal(missingFromSavedReq.all_healthy, false, "V29 P2-03: Missing services from required_service_ids MUST fail all_healthy!");
+      assert.ok(missingFromSavedReq.issues.includes("MISSING_REQUIRED_SERVICE:mysql-8.4"));
+      assert.equal(missingFromSavedReq.supervisor.source_sha256, sup.SUPERVISOR_SOURCE_SHA256);
+    } finally {
+      if (adsSrv) await new Promise<void>((resolve) => adsSrv!.close(() => resolve()));
+      try {
+        await dbMod.closeAllPools();
+      } catch {}
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });
