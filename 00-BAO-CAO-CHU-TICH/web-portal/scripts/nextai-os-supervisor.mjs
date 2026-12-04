@@ -365,18 +365,36 @@ async function handleEnsureOnce() {
   ensureDirs();
   const lock = readJsonSafe(LOCK_PATH, null);
   if (lock?.pid && isPidAlive(Number(lock.pid))) {
-    // Already running — verify status file is fresh or services are alive
     const msg = `NextAI OS Supervisor already running (PID ${lock.pid}, started ${lock.started_at || "unknown"}).`;
     logLine(`[ensure-once] ${msg}`);
     console.log(JSON.stringify({ ok: true, already_running: true, pid: lock.pid, started_at: lock.started_at }));
     process.exit(0);
   }
 
-  // Spawn fully detached, hidden supervisor process independent of current shell/CLI
+  // On Windows, delegate to `pythonw.exe nextai-silent-launcher.pyw` (GUI subsystem + CREATE_NO_WINDOW)
+  // so ZERO console / conhost windows are ever created on screen!
+  const pyLauncher = path.join(__dirname, "nextai-silent-launcher.pyw");
+  const pythonwCandidates = ["C:\\Python314\\pythonw.exe", "C:\\Python313\\pythonw.exe", "C:\\Python312\\pythonw.exe"];
+  const pythonwBin = process.platform === "win32" ? pythonwCandidates.find((p) => fs.existsSync(p)) : "";
+  if (pythonwBin && fs.existsSync(pyLauncher)) {
+    const child = spawn(pythonwBin, [pyLauncher], {
+      cwd: __dirname,
+      detached: false,
+      windowsHide: true,
+      stdio: "ignore",
+      env: { ...process.env },
+    });
+    child.unref();
+    logLine(`[ensure-once] Triggered silent pythonw launcher (${pyLauncher}).`);
+    console.log(JSON.stringify({ ok: true, already_running: false, launcher: "pythonw" }));
+    process.exit(0);
+  }
+
+  // Fallback (non-Windows or pythonw unavailable)
   const outFd = fs.openSync(SUPERVISOR_LOG, "a");
   const child = spawn(process.execPath, [__filename], {
     cwd: __dirname,
-    detached: true,
+    detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["ignore", outFd, outFd],
     env: { ...process.env },
@@ -385,7 +403,7 @@ async function handleEnsureOnce() {
   try {
     fs.closeSync(outFd);
   } catch {}
-  logLine(`[ensure-once] Spawned detached NextAI OS Supervisor (PID ${child.pid}).`);
+  logLine(`[ensure-once] Spawned NextAI OS Supervisor (PID ${child.pid}).`);
   console.log(JSON.stringify({ ok: true, already_running: false, spawned_pid: child.pid }));
   process.exit(0);
 }
@@ -428,11 +446,12 @@ async function handleStatus() {
   process.exit(services.every((x) => x.healthy) ? 0 : 1);
 }
 
-function killPidTreeSync(pid) {
+function killPidSync(pid, includeTree = false) {
   if (!Number.isInteger(pid) || pid <= 0) return;
   if (process.platform === "win32") {
     try {
-      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 8000 });
+      const flags = includeTree ? ["/PID", String(pid), "/T", "/F"] : ["/PID", String(pid), "/F"];
+      execFileSync("taskkill", flags, { windowsHide: true, stdio: "ignore", timeout: 8000 });
     } catch {}
   } else {
     try {
@@ -441,32 +460,38 @@ function killPidTreeSync(pid) {
   }
 }
 
+function killPidTreeSync(pid) {
+  killPidSync(pid, true);
+}
+
 async function handleStop() {
   const lock = readJsonSafe(LOCK_PATH, null);
+  const stopAll = ARGS.has("--stop-all");
   if (lock?.pid && isPidAlive(Number(lock.pid))) {
-    killPidTreeSync(Number(lock.pid));
-    logLine(`[stop] Stopped NextAI OS Supervisor PID ${lock.pid}`);
+    killPidSync(Number(lock.pid), stopAll);
+    logLine(`[stop] Stopped NextAI OS Supervisor PID ${lock.pid} (stopAll=${stopAll})`);
   }
   try {
     if (fs.existsSync(LOCK_PATH)) fs.unlinkSync(LOCK_PATH);
   } catch {}
-  console.log(JSON.stringify({ ok: true, stopped_pid: lock?.pid || null }));
+  console.log(JSON.stringify({ ok: true, stopped_pid: lock?.pid || null, stop_all: stopAll }));
   process.exit(0);
 }
 
 async function ensurePaseoDaemonUp() {
   const up = await tcpProbe("127.0.0.1", 6767, 1500);
   if (up) return true;
-  const paseoCmd = path.join(os.homedir(), "AppData", "Roaming", "npm", "paseo.cmd");
-  if (!fs.existsSync(paseoCmd)) return false;
+  const paseoJs = path.join(os.homedir(), "AppData", "Roaming", "npm", "node_modules", "@getpaseo", "cli", "bin", "paseo");
+  if (!fs.existsSync(paseoJs)) return false;
   try {
-    const child = spawn("cmd.exe", ["/c", paseoCmd, "daemon", "start"], {
-      detached: true,
+    // Invoke Paseo CLI directly via Node with CREATE_NO_WINDOW (`detached: false, windowsHide: true`) — NEVER cmd.exe!
+    const child = spawn(process.execPath, ["--disable-warning=DEP0040", paseoJs, "daemon", "start"], {
+      detached: false,
       windowsHide: true,
       stdio: "ignore",
     });
     child.unref();
-    logLine("[paseo] Paseo daemon was offline on :6767 — triggered `paseo daemon start`.");
+    logLine("[paseo] Paseo daemon was offline on :6767 — triggered silent `paseo daemon start`.");
   } catch (err) {
     logLine(`[paseo] Failed to start Paseo daemon: ${err?.message || err}`);
   }
@@ -535,9 +560,12 @@ async function runSupervisorLoop() {
       fs.writeSync(fd, `\n[${nowVnStr()}] === Starting ${spec.label} (port ${spec.port}) ===\n`);
     } catch {}
 
+    // CRITICAL ON WINDOWS: `detached: false` + `windowsHide: true` makes libuv pass Win32 `CREATE_NO_WINDOW` (0x08000000)
+    // to CreateProcessW -> ZERO console window, ZERO `conhost.exe`, ZERO desktop flash for mysqld/node/next!
+    // (`detached: true` on Windows sets DETACHED_PROCESS instead of CREATE_NO_WINDOW and pops up console windows!)
     const child = spawn(spec.cmd, spec.args, {
       cwd: spec.cwd,
-      detached: true,
+      detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", fd, fd],
       env: { ...process.env, ...spec.env },
