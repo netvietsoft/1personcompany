@@ -1767,13 +1767,15 @@ export default function ChairmanPortalApp({
                         className="live-dot"
                         style={
                           p.is_selected_active
-                            ? { background: "#ffffff", boxShadow: "0 0 0 3px rgba(255,255,255,0.28)" }
-                            : undefined
+                            ? { background: "#ffffff", boxShadow: "0 0 0 3px rgba(255,255,255,0.28)", flexShrink: 0 }
+                            : { flexShrink: 0 }
                         }
                       />
                     ) : null}
-                    <span>{p.provider_name}</span>
-                    {p.is_live && p.is_selected_active ? " · Đang chọn" : p.is_live ? " · LIVE" : " · Chưa bật"}
+                    <span style={{ textAlign: "left" }}>{p.provider_name}</span>
+                    <span style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+                      {p.is_live && p.is_selected_active ? "· Đang chọn" : p.is_live ? "· LIVE" : "· Chưa bật"}
+                    </span>
                   </button>
                 ))}
               </div>

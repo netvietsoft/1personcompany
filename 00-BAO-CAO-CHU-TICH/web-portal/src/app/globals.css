@@ -1632,16 +1632,17 @@ textarea:focus {
   .bottom-tab-count {
     position: absolute;
     top: 2px;
-    right: calc(50% - 18px);
+    right: calc(50% - 24px);
     background: #18181b;
     color: #ffffff;
-    font-size: 0.62rem;
+    font-size: 0.6rem;
     font-weight: 700;
     padding: 0 5px;
     min-width: 16px;
     height: 16px;
-    line-height: 16px;
+    line-height: 14px;
     border-radius: 999px;
+    border: 1.5px solid #ffffff;
     text-align: center;
   }
 
@@ -1774,6 +1775,20 @@ textarea:focus {
     max-width: 100%;
     white-space: normal;
     word-break: break-word;
+  }
+
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  .table-wrap table:has(th:nth-child(5)) {
+    min-width: 620px;
+  }
+
+  .table-wrap .pill {
+    white-space: nowrap;
+    word-break: normal;
   }
 
   .card,
