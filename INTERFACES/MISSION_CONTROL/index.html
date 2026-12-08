@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1STUDIO-APP V4 — Mission Control (Live SQLite WAL)</title>
+  <style>
+    :root { --bg:#0b1020; --panel:#131b31; --border:#243054; --text:#e6edf7; --muted:#8fa2c8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --accent:#38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+    header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; border-bottom:1px solid var(--border); background:#0f162b; }
+    header h1 { margin:0; font-size:18px; letter-spacing:0.4px; }
+    .meta { font-size:12px; color:var(--muted); }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap:14px; padding:16px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; overflow:auto; max-height:360px; }
+    .card h2 { margin:0 0 10px 0; font-size:14px; color:var(--accent); text-transform:uppercase; letter-spacing:0.6px; }
+    .kpis { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; margin-bottom:10px; }
+    .kpi { background:#0e1529; border:1px solid var(--border); border-radius:8px; padding:8px; text-align:center; }
+    .kpi .v { font-size:20px; font-weight:700; }
+    .kpi .l { font-size:11px; color:var(--muted); }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { text-align:left; padding:5px 6px; border-bottom:1px solid #1e2847; vertical-align:top; }
+    th { color:var(--muted); font-weight:600; }
+    .pill { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }
+    .ok { background:#143624; color:var(--ok); }
+    .warn { background:#3a2a12; color:var(--warn); }
+    .err { background:#3b161b; color:var(--err); }
+    .info { background:#132a42; color:var(--accent); }
+    code { font-family: ui-monospace, Consolas, monospace; font-size:11px; color:#c8d8f8; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>1STUDIO-APP V4 — Mission Control</h1>
+      <div class="meta" id="dbMeta">Connecting to live SQLite WAL Kernel...</div>
+    </div>
+    <div class="meta">Source of truth: <code>GET /api/snapshot</code> (zero mock, XSS-safe DOM)</div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2>1. Executive Overview & Critical Path</h2>
+      <div class="kpis" id="execKpis"></div>
+      <div><strong>Critical Path:</strong> <code id="criticalPath">-</code></div>
+      <div style="margin-top:8px;"><strong>Emergency Stop:</strong> <span id="estopStatus">-</span></div>
+    </section>
+
+    <section class="card">
+      <h2>2. Live CLI Providers & Circuit Breakers</h2>
+      <table><thead><tr><th>Provider</th><th>Version</th><th>Auth</th><th>Smoke</th><th>Breaker</th><th>Latency</th></tr></thead><tbody id="providersBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>3. Tasks & Active Leases</h2>
+      <table><thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Token</th><th>Next Action</th></tr></thead><tbody id="tasksBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>4. Resource Center & Shortages</h2>
+      <table><thead><tr><th>Resource</th><th>Mode</th><th>Health</th><th>Cred</th><th>Scope</th></tr></thead><tbody id="resourcesBody"></tbody></table>
+      <div style="margin-top:8px;" id="shortagesBox"></div>
+    </section>
+
+    <section class="card">
+      <h2>5. Artifacts & Independent Audit Verdicts</h2>
+      <table><thead><tr><th>Artifact</th><th>Ver</th><th>Status</th><th>Scope</th><th>SHA-256 (12)</th></tr></thead><tbody id="artifactsBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>6. Handoffs & Consumer ACK</h2>
+      <table><thead><tr><th>Handoff</th><th>From -&gt; To</th><th>Status</th><th>Artifact</th></tr></thead><tbody id="handoffsBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>7. Multi-CLI Failover History</h2>
+      <table><thead><tr><th>Task</th><th>From -&gt; To</th><th>Failure Class</th><th>Intent ID</th></tr></thead><tbody id="failoverBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>8. Watchdog Incidents</h2>
+      <table><thead><tr><th>Sev</th><th>Category</th><th>Owner</th><th>Summary</th></tr></thead><tbody id="incidentsBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>9. Failure Intelligence / Error DB</h2>
+      <table><thead><tr><th>Fingerprint</th><th>Maturity</th><th>Deprecated</th><th>Regression Ref</th></tr></thead><tbody id="knowledgeBody"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>10. Finance & Cost Ledger</h2>
+      <div id="costSummary" class="meta" style="margin-bottom:8px;"></div>
+      <table><thead><tr><th>Task</th><th>Provider</th><th>USD</th><th>Measurement</th></tr></thead><tbody id="costBody"></tbody></table>
+    </section>
+  </main>
+
+  <script>
+    // DEFECT-03 XSS Mitigation: Strictly escape ALL untrusted DB values and build DOM nodes with textContent.
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function createPill(val) {
+      const s = String(val ?? "");
+      const cls = /PASS|COMPLETED|APPROVED|PUBLISHED|LIVE_VERIFIED|AVAILABLE|CLOSED|ACTIVE|WORK_STARTED/.test(s) ? "ok"
+        : /FAIL|ERROR|BLOCKED|OPEN|REVOKED|QUARANTINED|EXPIRED|STALLED/.test(s) ? "err"
+        : /WAIT|PENDING|REWORK|RECONCIL/.test(s) ? "warn" : "info";
+      const span = document.createElement("span");
+      span.className = "pill " + cls;
+      span.textContent = s;
+      return span;
+    }
+
+    function createCode(val) {
+      const el = document.createElement("code");
+      el.textContent = String(val ?? "-");
+      return el;
+    }
+
+    function renderRows(tbodyId, items, colCount, emptyLabel, rowBuilder) {
+      const tbody = document.getElementById(tbodyId);
+      tbody.replaceChildren();
+      if (!items || !items.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = colCount;
+        td.textContent = emptyLabel;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const item of items) {
+        const tr = document.createElement("tr");
+        for (const cellVal of rowBuilder(item)) {
+          const td = document.createElement("td");
+          if (cellVal instanceof Node) {
+            td.appendChild(cellVal);
+          } else {
+            td.textContent = String(cellVal ?? "-");
+          }
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/snapshot", { cache: "no-store" });
+        const d = await res.json();
+        document.getElementById("dbMeta").textContent =
+          `DB: ${d.db_health.db_path} | WAL: ${d.db_health.journal_mode} | Updated: ${d.generated_at}`;
+
+        const kpiBox = document.getElementById("execKpis");
+        kpiBox.replaceChildren();
+        for (const [label, val] of [
+          ["Projects", d.summary.projects_count],
+          ["Tasks", d.summary.tasks_total],
+          ["Active Leases", d.summary.active_leases],
+          ["Open Incidents", d.summary.open_incidents],
+        ]) {
+          const card = document.createElement("div");
+          card.className = "kpi";
+          const v = document.createElement("div");
+          v.className = "v";
+          v.textContent = String(val ?? 0);
+          const l = document.createElement("div");
+          l.className = "l";
+          l.textContent = label;
+          card.append(v, l);
+          kpiBox.appendChild(card);
+        }
+
+        document.getElementById("criticalPath").textContent = (d.critical_path || []).join(" -> ") || "None";
+        const estopEl = document.getElementById("estopStatus");
+        estopEl.replaceChildren(createPill(d.summary.emergency_stop_active ? "ACTIVE" : "INACTIVE"));
+
+        renderRows("providersBody", d.cli_providers, 6, "No providers probed", (p) => [
+          createCode(p.provider_id),
+          p.version || "-",
+          createPill(p.auth_status),
+          createPill(p.smoke_status),
+          createPill(p.circuit_breaker_state),
+          `${p.smoke_latency_ms ?? "-"} ms`,
+        ]);
+
+        renderRows("tasksBody", d.tasks, 5, "No tasks", (t) => [
+          createCode(t.task_id),
+          createPill(t.status),
+          t.owner,
+          String(t.current_fencing_token),
+          t.next_action,
+        ]);
+
+        renderRows("resourcesBody", d.resources, 5, "No resources", (r) => [
+          createCode(r.resource_id),
+          r.allocation_mode,
+          createPill(r.health_status),
+          createPill(r.credential_status),
+          `${r.scope_level}:${r.scope_target}`,
+        ]);
+
+        const shortagesBox = document.getElementById("shortagesBox");
+        shortagesBox.replaceChildren();
+        if (d.resource_shortages && d.resource_shortages.length) {
+          const strong = document.createElement("strong");
+          strong.textContent = "Shortages / Blockers: ";
+          shortagesBox.appendChild(strong);
+          d.resource_shortages.forEach((s, idx) => {
+            if (idx > 0) shortagesBox.appendChild(document.createTextNode("; "));
+            shortagesBox.appendChild(createCode(s.task_id));
+            shortagesBox.appendChild(document.createTextNode(` (${s.reason})`));
+          });
+        } else {
+          const sp = document.createElement("span");
+          sp.className = "meta";
+          sp.textContent = "No active resource shortages";
+          shortagesBox.appendChild(sp);
+        }
+
+        renderRows("artifactsBody", d.artifacts, 5, "No artifacts", (a) => [
+          createCode(a.artifact_id),
+          `v${a.version}`,
+          createPill(a.status),
+          a.approval_scope,
+          createCode(String(a.sha256 || "").slice(0, 12)),
+        ]);
+
+        renderRows("handoffsBody", d.handoffs, 4, "No handoffs", (h) => [
+          createCode(h.handoff_id),
+          createCode(`${h.from_task_id} -> ${h.to_task_id}`),
+          createPill(h.status),
+          createCode(h.artifact_id),
+        ]);
+
+        renderRows("failoverBody", d.failover_events, 4, "No failovers", (f) => [
+          createCode(f.task_id),
+          createCode(`${f.from_provider} -> ${f.to_provider || "BLOCKED"}`),
+          createPill(f.failure_class),
+          createCode(f.operation_intent_id),
+        ]);
+
+        renderRows("incidentsBody", d.incidents, 4, "No incidents", (i) => [
+          createPill(i.severity),
+          createCode(i.category),
+          i.owner,
+          i.summary,
+        ]);
+
+        renderRows("knowledgeBody", d.error_knowledge, 4, "No error knowledge", (k) => [
+          createCode(k.fingerprint),
+          createPill(k.maturity),
+          k.deprecated ? "YES" : "NO",
+          createCode(k.regression_test_ref || "-"),
+        ]);
+
+        const cs = d.summary.cost_summary;
+        document.getElementById("costSummary").textContent =
+          `Total: $${cs.total_usd} | MEASURED=${cs.measured_count}, ESTIMATED=${cs.estimated_count}, UNKNOWN=${cs.unknown_count}`;
+
+        renderRows("costBody", d.cost_ledger, 4, "No cost entries", (c) => [
+          createCode(c.task_id),
+          c.provider_id,
+          `$${c.cost_usd}`,
+          createPill(c.measurement_status),
+        ]);
+      } catch (err) {
+        document.getElementById("dbMeta").textContent = `Error loading live snapshot: ${escapeHtml(err)}`;
+      }
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

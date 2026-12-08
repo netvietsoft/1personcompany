@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "company": "NEXTAI",
+  "chairman": "Tony Phạm",
+  "operating_system": "NextAI 1COMPANY OS v5.7 + V4 Runtime Platform (0.2.0-phase0-7)",
+  "product_brand": "NextAI",
+  "portal_port": 3000,
+  "source_of_truth": {
+    "paths": "CONFIG/paths.json",
+    "runtime_status": "CONFIG/runtime.json",
+    "cli_registry": "CONFIG/cli_registry.json",
+    "resource_policies": "CONFIG/resource_policies.json",
+    "routing_policies": "CONFIG/routing_policies.json",
+    "quality_gates": "CONFIG/quality_gates.json",
+    "approval_policies": "CONFIG/approval_policies.json",
+    "budget_policies": "CONFIG/budget_policies.json"
+  }
+}

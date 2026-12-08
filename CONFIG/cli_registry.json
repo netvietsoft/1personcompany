@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "status": "DECLARED_INSTALLED_CAPABILITIES_NOT_VERIFIED",
+  "providers": [
+    {
+      "id": "AGY",
+      "enabled_for_automatic_dispatch": false,
+      "binary_discovery": "PRESENT_ON_PATH_DURING_DISCOVERY",
+      "authentication": "NOT_VERIFIED",
+      "capabilities": [],
+      "resume": "NOT_VERIFIED",
+      "noninteractive": "NOT_VERIFIED",
+      "max_concurrency": 1,
+      "auth_ref": null
+    },
+    {
+      "id": "CODEX",
+      "enabled_for_automatic_dispatch": false,
+      "binary_discovery": "PRESENT_ON_PATH_DURING_DISCOVERY",
+      "authentication": "NOT_VERIFIED",
+      "capabilities": [],
+      "resume": "NOT_VERIFIED",
+      "noninteractive": "NOT_VERIFIED",
+      "max_concurrency": 1,
+      "auth_ref": null
+    },
+    {
+      "id": "CLAUDE",
+      "enabled_for_automatic_dispatch": false,
+      "binary_discovery": "PRESENT_ON_PATH_DURING_DISCOVERY",
+      "authentication": "NOT_VERIFIED",
+      "capabilities": [],
+      "resume": "NOT_VERIFIED",
+      "noninteractive": "NOT_VERIFIED",
+      "max_concurrency": 1,
+      "auth_ref": null
+    }
+  ],
+  "compatibility_test_requirement": "Probe version/help and authorized smoke test before dispatch; never assume flags from V4 examples."
+}

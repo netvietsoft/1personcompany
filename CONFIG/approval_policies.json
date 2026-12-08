@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "existing_authorizations_persist": true,
+  "dev_reversible_work": "Allowed within task authorization",
+  "external_public_financial_production": "Use actual granted scope and policy; obtain decision if required scope is missing",
+  "self_elevation": false,
+  "release_is_separate_from_internal_approval": true,
+  "request_queue": "ORGANIZATION/01_CEO_OFFICE/PLANNING/LEGACY_IMPORTED/ESCALATION_CHO_SEP_DUYET.json"
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "layout_version": "NEXTAI-V5.7-WITH-V4-RUNTIME",
+  "workspace_root": ".",
+  "paths": {
+    "company_rules": "Rule_for_Agents/01_CORPORATE_HARD_RULES.md",
+    "goals": "00-TAI-NGUYEN-TAP-DOAN/YEU-CAU/CORPORATE_GOALS.md",
+    "company_input": "BUSINESS DATA/IN",
+    "company_resources": "00-TAI-NGUYEN-TAP-DOAN",
+    "company_output": "BUSINESS DATA/OUT",
+    "knowledge_base": "00-HE-THONG-THONG-TIN-CHUNG",
+    "reports": "00-BAO-CAO-CHU-TICH",
+    "company_skills": ".agents/skills",
+    "system": "SYSTEM",
+    "data": "DATA",
+    "interfaces": "INTERFACES"
+  },
+  "source_policy": "Canonical NextAI 1COMPANY layout with V4 Runtime Platform (ADR-001) integrated live without relocating existing directories or MySQL data.",
+  "runtime_state": "V4_RUNTIME_INTEGRATED_LIVE"
+}

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import RuntimeAutomationPanel from "./RuntimeAutomationPanel";
 import BrowserAuthVaultPanel from "./BrowserAuthVaultPanel";
+import V4RuntimeControlPanel from "./V4RuntimeControlPanel";
 import type { AiProviderInfo, DepartmentSummary } from "@/lib/types";
 import type {
   CapabilityRoute,
@@ -36,7 +37,7 @@ import type { ConnectorKind, ExternalConnector } from "@/lib/connectors-service"
 interface SmartAutonomyPanelProps {
   departments: DepartmentSummary[];
   providers: AiProviderInfo[];
-  initialSubView?: "routing" | "connectors" | "discovery" | "runtime" | "vault";
+  initialSubView?: "routing" | "connectors" | "discovery" | "runtime" | "v4runtime" | "vault";
   onNotify: (msg: string, err?: boolean) => void;
   onDataChanged: () => Promise<void>;
 }
@@ -72,16 +73,8 @@ export default function SmartAutonomyPanel({
   onNotify,
   onDataChanged,
 }: SmartAutonomyPanelProps) {
-  const [subView, setSubView] = useState<"routing" | "connectors" | "discovery" | "runtime" | "vault">(initialSubView);
+  const [subView, setSubView] = useState<"routing" | "connectors" | "discovery" | "runtime" | "v4runtime" | "vault">(initialSubView);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "vault" || t === "runtime" || t === "connectors" || t === "discovery" || t === "routing") {
-      setSubView(t);
-    }
-  }, []);
 
   // Routing state
   const [capRoutes, setCapRoutes] = useState<Array<CapabilityRoute & { resolution?: EffectiveModelResolution }>>([]);
@@ -201,6 +194,20 @@ export default function SmartAutonomyPanel({
   }, [loadRouting, loadConnectors, loadAutonomy]);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (
+        t === "vault" ||
+        t === "runtime" ||
+        t === "v4runtime" ||
+        t === "connectors" ||
+        t === "discovery" ||
+        t === "routing"
+      ) {
+        setSubView(t);
+        return;
+      }
+    }
     setSubView(initialSubView);
   }, [initialSubView]);
 
@@ -509,6 +516,9 @@ export default function SmartAutonomyPanel({
             <button className={`segmented-btn ${subView === "runtime" ? "active" : ""}`} onClick={() => setSubView("runtime")}>
               <Zap size={14} /> Thực thi Paseo · Chrome · Playwright · LDPlayer
             </button>
+            <button className={`segmented-btn ${subView === "v4runtime" ? "active" : ""}`} onClick={() => setSubView("v4runtime")}>
+              <ShieldCheck size={14} /> Nền tảng V4 Runtime
+            </button>
             <button className={`segmented-btn ${subView === "vault" ? "active" : ""}`} onClick={() => setSubView("vault")}>
               <KeyRound size={14} /> Kho Tài khoản &amp; Cookie AI
             </button>
@@ -533,6 +543,13 @@ export default function SmartAutonomyPanel({
           SUBVIEW 5: AI BROWSER SESSION & CREDENTIAL VAULT (PLAYWRIGHT AUTO-LOGIN)
           ================================================================ */}
       {subView === "vault" && <BrowserAuthVaultPanel onNotify={onNotify} />}
+
+      {/* ================================================================
+          SUBVIEW 4B: V4 RUNTIME PLATFORM (ADR-001 · REAL CLI PROBE · WATCHDOG · SECURITY)
+          ================================================================ */}
+      {subView === "v4runtime" && (
+        <V4RuntimeControlPanel onNotify={onNotify} onDataChanged={onDataChanged} />
+      )}
 
       {/* ================================================================
           SUBVIEW 4: UNIVERSAL EXECUTION RUNTIME BASE (PASEO · CHROME DEVTOOLS · PLAYWRIGHT · LDPLAYER · CLOUD WORKER)

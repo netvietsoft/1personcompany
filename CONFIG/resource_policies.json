@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "enforcement": "V4_RESOURCE_BROKER_ACTIVE",
+  "levels": [
+    "company",
+    "department",
+    "project",
+    "task",
+    "attempt"
+  ],
+  "device_allocation": "exclusive",
+  "secret_values_in_registry": false,
+  "missing_requirement": "WAITING_RESOURCE or WAITING_AUTHORIZATION with owner,next_action,next_check_at",
+  "catalog": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/v4_resources_catalog.json"
+}

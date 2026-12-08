@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "enabled": false,
+  "preferred_order_example": [
+    "AGY",
+    "CODEX",
+    "CLAUDE"
+  ],
+  "max_production_attempts_example": 3,
+  "author_cannot_approve_own_artifact": true,
+  "required_before_enable": [
+    "capability_probe",
+    "real_authorized_accounts",
+    "lease_fencing",
+    "portable_checkpoint",
+    "cost_ledger",
+    "independent_audit",
+    "external_action_reconciliation"
+  ],
+  "shared_resource_blocker": "Wait for resource/authorization rather than changing CLI pointlessly."
+}

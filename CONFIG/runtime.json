@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "mode": "V4_RUNTIME_ACTIVE_CONTROLLED_DISPATCH",
+  "version": "0.2.0-phase0-7",
+  "automatic_dispatch_enabled": false,
+  "legacy_generator_enabled": false,
+  "v4_services": {
+    "kernel": "ACTIVE",
+    "task_state_db": "ACTIVE",
+    "lease_fencing": "ACTIVE",
+    "watchdog": "ACTIVE",
+    "resource_broker": "ACTIVE",
+    "output_publisher": "ACTIVE",
+    "independent_audit_gateway": "ACTIVE",
+    "multi_cli_failover": "ACTIVE",
+    "mission_control_api": "ACTIVE"
+  },
+  "do_not_infer": "Registry/profile/path validation is never CLI capability or production readiness without real probe/test evidence (ADR-001 + ERR-003).",
+  "service_ownership": {
+    "kernel": { "owner": "orch-cong-nghe", "independent_auditor": "orch-ban-giam-sat" },
+    "task_state_db": { "owner": "orch-cong-nghe", "independent_auditor": "orch-ban-giam-sat" },
+    "lease_fencing": { "owner": "orch-cong-nghe", "independent_auditor": "orch-ban-giam-sat" },
+    "watchdog": { "owner": "orch-cong-nghe", "independent_auditor": "orch-ban-giam-sat" },
+    "resource_broker": { "owner": "orch-van-hanh", "independent_auditor": "orch-ban-giam-sat" },
+    "output_publisher": { "owner": "orch-van-hanh", "independent_auditor": "orch-ban-giam-sat" },
+    "independent_audit_gateway": { "owner": "orch-ban-giam-sat", "independent_auditor": "orch-ban-giam-sat" },
+    "multi_cli_failover": { "owner": "orch-cong-nghe", "independent_auditor": "orch-ban-giam-sat" },
+    "mission_control_api": { "owner": "orch-ceo", "independent_auditor": "orch-ban-giam-sat" }
+  }
+}

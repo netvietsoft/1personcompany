@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "company_budget_amount": null,
+  "status": "NOT_CONFIGURED_DO_NOT_INVENT",
+  "automatic_paid_work_enabled": false,
+  "require_total_attempt_ledger": true,
+  "require_cost_ledger": true,
+  "known_external_usage": "Unknown unless measured/provider-reported; never report zero as estimate."
+}

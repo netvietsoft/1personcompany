@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "resources": [
+    {
+      "id": "HOST-CURRENT-WINDOWS",
+      "kind": "host",
+      "owner": "orch-cong-nghe",
+      "scope": "development",
+      "health": "AVAILABLE",
+      "constraints": [
+        "Windows host running NextAI OS Supervisor, MySQL 8.4, and Next.js Web Portals"
+      ]
+    },
+    {
+      "id": "DEVICE-ANDROID-A50S",
+      "kind": "android_device",
+      "owner": "orch-cong-nghe",
+      "allocation": "exclusive",
+      "health": "REGISTERED",
+      "credential_ref": null
+    },
+    {
+      "id": "DEVICE-ANDROID-A07",
+      "kind": "android_device",
+      "owner": "orch-cong-nghe",
+      "allocation": "exclusive",
+      "health": "REGISTERED",
+      "constraints": [
+        "Samsung Galaxy A07 (SM-A075F, Android 16, 384x715 CSS viewport) QA device"
+      ],
+      "credential_ref": null
+    },
+    {
+      "id": "MYSQL-NEXTAI-LOCAL",
+      "kind": "database",
+      "owner": "orch-cong-nghe",
+      "scope": "company",
+      "health": "AVAILABLE",
+      "credential_ref": "env://MYSQL_PASSWORD"
+    },
+    {
+      "id": "NEXTAI-WEB-PORTAL",
+      "kind": "web_service",
+      "owner": "orch-cong-nghe",
+      "scope": "company",
+      "health": "AVAILABLE",
+      "path": "00-BAO-CAO-CHU-TICH/web-portal"
+    },
+    {
+      "id": "COMPANY-LOCAL-TOOLBOX",
+      "kind": "tool_registry",
+      "owner": "orch-cong-nghe",
+      "path": "00-TAI-NGUYEN-TAP-DOAN/TOOLS/connectors_registry.json",
+      "scope": "company",
+      "state": "ACTIVE",
+      "automatic_dispatch": false
+    }
+  ],
+  "access_grants": [],
+  "broker_status": "ACTIVE"
+}

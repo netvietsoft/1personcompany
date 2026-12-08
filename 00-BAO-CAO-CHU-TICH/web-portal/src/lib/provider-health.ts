@@ -16,6 +16,7 @@ import {
   writeJsonSafe,
 } from "./corp-service";
 import type { AiProviderInfo } from "./types";
+import { readCachedV4CliProbe, type V4CliProbeProvider } from "./v4-runtime-bridge";
 
 const execFileAsync = promisify(execFile);
 
@@ -63,6 +64,16 @@ export interface ProviderHealthReport {
   reauth_command: string;
   recommended_fallback: string;
   checked_at: string;
+  v4_smoke_probe?: {
+    cli_provider_id: string;
+    version: string;
+    auth_status: string;
+    auth_detail: string;
+    smoke_status: string;
+    smoke_latency_ms: number | null;
+    smoke_output_preview: string;
+    probed_at: string;
+  } | null;
 }
 
 export interface ProviderIncident {
@@ -235,6 +246,19 @@ export async function inspectAllProvidersHealth(): Promise<{
 
   const overrides = stateStore.overrides || {};
   const oauthSessions = stateStore.oauth_sessions || {};
+  const v4ProbeReport = readCachedV4CliProbe();
+  const v4ProbeByProviderId: Record<string, V4CliProbeProvider> = {};
+  const v4Map: Record<string, string> = { AGY: "google", CODEX: "openai", CLAUDE: "anthropic" };
+  for (const item of v4ProbeReport?.providers || []) {
+    const mapped = v4Map[String(item.provider_id || "").toUpperCase()];
+    if (mapped) v4ProbeByProviderId[mapped] = item;
+  }
+  const parseTsMs = (ts?: string | null): number => {
+    if (!ts) return 0;
+    const normalized = ts.includes("T") ? ts : ts.replace(" ", "T");
+    const ms = Date.parse(normalized);
+    return Number.isFinite(ms) ? ms : 0;
+  };
   const now = nowStr();
   const reports: ProviderHealthReport[] = [];
 
@@ -291,15 +315,64 @@ export async function inspectAllProvidersHealth(): Promise<{
       message = `Chưa đăng nhập Auth URL và chưa có ${p.env_key} — bấm "Đăng nhập Auth URL / Key" để kết nối.`;
     }
 
-    // Respect live runtime incident reports (e.g., detected 401 AUTH_LOGGED_OUT or 429 TOKEN_EXHAUSTED)
-    const ov = overrides[p.id];
-    if (ov) {
-      if (ov.status === "HEALTHY" || ov.status === "AVAILABLE") {
+    // Cross-check real V4 CLI Smoke Probe telemetry (ADR-001 + ERR-003 honesty)
+    const v4Probe = v4ProbeByProviderId[p.id] || null;
+    const v4ProbeTime = parseTsMs(v4Probe?.probed_at || v4ProbeReport?.generated_at);
+    const v4Summary = v4Probe
+      ? {
+          cli_provider_id: String(v4Probe.provider_id || ""),
+          version: String(v4Probe.version || ""),
+          auth_status: String(v4Probe.auth_status || ""),
+          auth_detail: String(v4Probe.auth_detail || "").slice(0, 320),
+          smoke_status: String(v4Probe.smoke_status || ""),
+          smoke_latency_ms: typeof v4Probe.smoke_latency_ms === "number" ? v4Probe.smoke_latency_ms : null,
+          smoke_output_preview: String(v4Probe.smoke_output_preview || "").slice(0, 260),
+          probed_at: String(v4Probe.probed_at || v4ProbeReport?.generated_at || ""),
+        }
+      : null;
+
+    if (v4Probe) {
+      if (v4Probe.smoke_status === "LIVE_VERIFIED") {
         status = oauthConnected ? "LIVE_OAUTH" : "AVAILABLE";
         if (authMethod === "NONE") authMethod = "OAUTH_URL";
         verificationBasis = "LIVE_VERIFIED";
-        message = ov.message || "Đã xác minh kết nối LIVE và sẵn sàng chọn chạy.";
-      } else {
+        const latStr = typeof v4Probe.smoke_latency_ms === "number" ? ` · ${v4Probe.smoke_latency_ms}ms` : "";
+        const verStr = v4Probe.version ? ` ${v4Probe.version}` : "";
+        message = `Đã xác minh LIVE thật qua V4 CLI Smoke Probe (${v4Probe.provider_id}${verStr}${latStr})${
+          localOAuth.detected ? ` · ${localOAuth.source}` : ""
+        }.`;
+      } else if (v4Probe.smoke_status === "BLOCKED_AUTH") {
+        status = "AUTH_LOGGED_OUT";
+        verificationBasis = "LIVE_VERIFIED";
+        const detail = String(v4Probe.smoke_output_preview || v4Probe.auth_detail || "Lỗi xác thực CLI").slice(0, 180);
+        message = `V4 CLI Smoke Probe phát hiện lỗi xác thực thật (${v4Probe.provider_id}): ${detail}`;
+      } else if (v4Probe.smoke_status === "BLOCKED_QUOTA") {
+        status = "TOKEN_EXHAUSTED";
+        verificationBasis = "LIVE_VERIFIED";
+        const detail = String(v4Probe.smoke_output_preview || v4Probe.auth_detail || "Hết quota").slice(0, 180);
+        message = `V4 CLI Smoke Probe phát hiện hết hạn mức quota (${v4Probe.provider_id}): ${detail}`;
+      }
+    }
+
+    // Respect live runtime incident reports / manual Chairman overrides when newer than V4 CLI probe
+    const ov = overrides[p.id];
+    const ovTime = parseTsMs(ov?.updated_at);
+    if (ov) {
+      const probeIsNewerAndBlocking =
+        v4Probe &&
+        (v4Probe.smoke_status === "BLOCKED_AUTH" || v4Probe.smoke_status === "BLOCKED_QUOTA") &&
+        v4ProbeTime > ovTime;
+      const probeIsNewerAndLive =
+        v4Probe && v4Probe.smoke_status === "LIVE_VERIFIED" && v4ProbeTime > ovTime;
+
+      if (ov.status === "HEALTHY" || ov.status === "AVAILABLE") {
+        if (!probeIsNewerAndBlocking) {
+          status = oauthConnected ? "LIVE_OAUTH" : "AVAILABLE";
+          if (authMethod === "NONE") authMethod = "OAUTH_URL";
+          verificationBasis = "LIVE_VERIFIED";
+          message = ov.message || "Đã xác minh kết nối LIVE và sẵn sàng chọn chạy.";
+        }
+      } else if (!probeIsNewerAndLive) {
         status = ov.status;
         verificationBasis = "INCIDENT_REPORTED";
         message = ov.message;
@@ -344,6 +417,7 @@ export async function inspectAllProvidersHealth(): Promise<{
       reauth_command: REAUTH_HINTS[p.id] || "Đăng nhập qua Link Authentication URL hoặc cập nhật API Key.",
       recommended_fallback: fallback,
       checked_at: now,
+      v4_smoke_probe: v4Summary,
     });
   }
 

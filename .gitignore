@@ -70,3 +70,12 @@ runtime_v2.sqlite-shm
 00-BAO-CAO-CHU-TICH/RUNTIME_COORDINATOR.lock
 00-BAO-CAO-CHU-TICH/studio_workspace/
 *.key
+
+# V4 Runtime Platform ephemeral SQLite state, backups & attempt workspaces (NEVER commit!)
+DATA/V4_RUNTIME/*.db
+DATA/V4_RUNTIME/*.db-wal
+DATA/V4_RUNTIME/*.db-shm
+DATA/V4_RUNTIME/WORKSPACES/
+DATA/V4_RUNTIME/CHECKPOINTS/
+DATA/V4_RUNTIME/BACKUPS/
+DATA/V4_RUNTIME/cli_probe_report.json

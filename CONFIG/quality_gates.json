@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "enforcement": "POLICY_DECLARED_RUNTIME_GATE_NOT_IMPLEMENTED",
+  "mandatory": [
+    "required_artifacts_present",
+    "source_input_build_binding",
+    "independent_reviewer",
+    "critical_functionality_verified",
+    "no_sensitive_data_leak",
+    "approved_release_scope"
+  ],
+  "score_is_not_a_gate_override": true,
+  "states": [
+    "PASS",
+    "FAIL",
+    "BLOCKED",
+    "NOT_RUN",
+    "NOT_EVALUATED"
+  ],
+  "nextai_open_critical": [
+    "Q02_EXPORT_DETAIL_LOSS",
+    "Q03_VIDEO_EFFECT_NOT_ENCODED"
+  ],
+  "evidence": "PROJECTS/NEXTAI-STUDIO/CURRENT_STATE.md"
+}
