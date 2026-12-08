@@ -1013,12 +1013,13 @@ export default function ChairmanReportsPanel({
                   <thead>
                     <tr>
                       <th>Mã Sản Phẩm</th>
+                      <th>CostBase / SP</th>
                       <th>Chi Ads</th>
                       <th>Chốt / Giao / Hoàn</th>
                       <th>% Hoàn</th>
                       <th>DT ước giao</th>
                       <th>ROAS thực</th>
-                      <th>Lãi Ròng (GV 30%)</th>
+                      <th>Lãi Ròng (CostBase thật)</th>
                       <th>Khuyến nghị</th>
                     </tr>
                   </thead>
@@ -1026,6 +1027,27 @@ export default function ChairmanReportsPanel({
                     {filteredPnl.map((p: any, idx: number) => (
                       <tr key={`${p.product}-${idx}`}>
                         <td><b>{p.product}</b></td>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          {p.costbase_source === "COSTBASE_REAL" && p.unit_costbase_vnd > 0 ? (
+                            <>
+                              <div><b>{Math.round(p.unit_costbase_vnd / 1000).toLocaleString("vi-VN")}k</b></div>
+                              <span
+                                className={`pill ${
+                                  (p.real_cogs_pct || 30) <= 28
+                                    ? "pill-ok"
+                                    : (p.real_cogs_pct || 30) <= 32
+                                    ? "pill-warn"
+                                    : "pill-danger"
+                                }`}
+                                style={{ fontSize: "0.68rem", marginTop: 2 }}
+                              >
+                                {p.real_cogs_pct}% DT
+                              </span>
+                            </>
+                          ) : (
+                            <span className="muted" style={{ fontSize: "0.76rem" }}>Ước 30%</span>
+                          )}
+                        </td>
                         <td>{fmtVnd(p.spend_vnd)}</td>
                         <td>{p.confirmed} / {p.delivered} / {p.returned}</td>
                         <td>
@@ -1039,6 +1061,13 @@ export default function ChairmanReportsPanel({
                           <b style={{ color: p.net_profit_vnd >= 0 ? "var(--signal-ok)" : "var(--signal-danger)" }}>
                             {p.net_profit_vnd >= 0 ? "+" : ""}{fmtVnd(p.net_profit_vnd)}
                           </b>
+                          {p.costbase_source === "COSTBASE_REAL" &&
+                            typeof p.net_profit_gv30_vnd === "number" &&
+                            p.net_profit_gv30_vnd !== p.net_profit_vnd && (
+                              <div className="muted" style={{ fontSize: "0.7rem" }}>
+                                GV30%: {p.net_profit_gv30_vnd >= 0 ? "+" : ""}{fmtVnd(p.net_profit_gv30_vnd)}
+                              </div>
+                            )}
                         </td>
                         <td>
                           <span className={`pill ${p.verdict.includes("SCALE") ? "pill-ok" : p.verdict.includes("LỖ") ? "pill-danger" : "pill-warn"}`}>

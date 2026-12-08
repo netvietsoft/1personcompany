@@ -40,6 +40,10 @@ export interface ProductPnlRow {
   rev_est_delivered_vnd: number;
   ship_fee_vnd: number;
   est_real_roas: number;
+  unit_costbase_vnd?: number;
+  real_cogs_pct?: number;
+  costbase_source?: "COSTBASE_REAL" | "EST_30_PCT";
+  net_profit_gv30_vnd?: number;
   net_profit_vnd: number;
   verdict: string;
 }
@@ -573,24 +577,85 @@ export function getChairmanExecutiveReportsHub() {
   const latestDay = dailyMetrics[0] || null;
   const previousDay = dailyMetrics[1] || null;
 
-  // 2. Parse REAL Product P&L (T11 full)
+  // 2. Parse REAL Product P&L (T11 full) & join LIVE per-SKU CostBase (product_costbase_db.json + sku_costbase_reference.json)
+  const normSku = (s: string) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, " ")
+      .trim();
+
+  const costbaseByKey = new Map<string, number>();
+  const fashionDir = path.join(root, "00-HE-THONG-THONG-TIN-CHUNG", "07-THOI-TRANG-MINH-CHAU");
+  const refCostbase = readJsonSafe<any>(path.join(fashionDir, "sku_costbase_reference.json"), null);
+  if (refCostbase?.sku_lookup && typeof refCostbase.sku_lookup === "object") {
+    for (const [k, v] of Object.entries<any>(refCostbase.sku_lookup)) {
+      const c = Math.round(toNum(v?.unit_costbase_vnd));
+      if (c > 0) costbaseByKey.set(normSku(k), c);
+    }
+  }
+  const liveCostbaseDb = readJsonSafe<any>(path.join(fashionDir, "product_costbase_db.json"), null);
+  const liveCostbaseRecords: any[] = Array.isArray(liveCostbaseDb?.records) ? liveCostbaseDb.records : [];
+  for (const rec of liveCostbaseRecords) {
+    const c = Math.round(toNum(rec?.cost_breakdown_per_unit?.total_costbase_per_unit_vnd));
+    if (c <= 0) continue;
+    const codeKey = normSku(rec.product_code || "");
+    const nameKey = normSku(String(rec.product_name || "").split("(")[0].split("/")[0]);
+    if (codeKey) costbaseByKey.set(codeKey, c);
+    if (nameKey) costbaseByKey.set(nameKey, c);
+  }
+
+  const lookupUnitCostbase = (prodName: string): number => {
+    const k = normSku(prodName);
+    if (!k) return 0;
+    if (costbaseByKey.has(k)) return costbaseByKey.get(k) || 0;
+    const stripped = k.replace(/\b(SET|DRESS|SUIT|TWEED|BLAZER|SKIRT|DO|TRANG|LACE)\b/g, "").replace(/\s+/g, " ").trim();
+    if (stripped && costbaseByKey.has(stripped)) return costbaseByKey.get(stripped) || 0;
+    return 0;
+  };
+
   const productCsvPath = path.join(adsDataDir, "reports", "loi_nhuan_theo_ma_ads_T11_full.csv");
-  const productPnl: ProductPnlRow[] = parseCsvLines(productCsvPath).map((r) => ({
-    product: r.product || "",
-    spend_vnd: Math.round(toNum(r.spend)),
-    msg: Math.round(toNum(r.msg)),
-    confirmed: Math.round(toNum(r.confirmed)),
-    delivered: Math.round(toNum(r.delivered)),
-    returned: Math.round(toNum(r.returned)),
-    return_rate_pct: Number(toNum(r.return_rate_pct).toFixed(1)),
-    aov_vnd: Math.round(toNum(r.aov)),
-    rev_delivered_vnd: Math.round(toNum(r.rev_delivered)),
-    rev_est_delivered_vnd: Math.round(toNum(r.rev_est_delivered)),
-    ship_fee_vnd: Math.round(toNum(r.ship_fee)),
-    est_real_roas: Number(toNum(r.est_real_roas).toFixed(2)),
-    net_profit_vnd: Math.round(toNum(r.net_profit_gv30)),
-    verdict: r.verdict || "",
-  }));
+  const productPnl: ProductPnlRow[] = parseCsvLines(productCsvPath).map((r) => {
+    const product = r.product || "";
+    const spend = Math.round(toNum(r.spend));
+    const aov = Math.round(toNum(r.aov));
+    const revDelivered = Math.round(toNum(r.rev_delivered));
+    const revEst = Math.round(toNum(r.rev_est_delivered));
+    const shipFee = Math.round(toNum(r.ship_fee));
+    const netGv30 = Math.round(toNum(r.net_profit_gv30));
+    const contribRaw = toNum(r.contrib_after_ads_ship);
+    const contrib = contribRaw !== 0 ? contribRaw : revEst - spend - shipFee;
+
+    const unitCostbase = lookupUnitCostbase(product);
+    const hasRealCostbase = unitCostbase > 0 && aov > 0 && revEst > 0;
+    const realCogsPct = unitCostbase > 0 && aov > 0 ? Number(((unitCostbase / aov) * 100).toFixed(1)) : 30;
+    const realNetProfit = hasRealCostbase
+      ? Math.round(contrib - (revEst / aov) * unitCostbase)
+      : netGv30;
+
+    return {
+      product,
+      spend_vnd: spend,
+      msg: Math.round(toNum(r.msg)),
+      confirmed: Math.round(toNum(r.confirmed)),
+      delivered: Math.round(toNum(r.delivered)),
+      returned: Math.round(toNum(r.returned)),
+      return_rate_pct: Number(toNum(r.return_rate_pct).toFixed(1)),
+      aov_vnd: aov,
+      rev_delivered_vnd: revDelivered,
+      rev_est_delivered_vnd: revEst,
+      ship_fee_vnd: shipFee,
+      est_real_roas: Number(toNum(r.est_real_roas).toFixed(2)),
+      unit_costbase_vnd: unitCostbase,
+      real_cogs_pct: realCogsPct,
+      costbase_source: unitCostbase > 0 ? "COSTBASE_REAL" : "EST_30_PCT",
+      net_profit_gv30_vnd: netGv30,
+      net_profit_vnd: realNetProfit,
+      verdict: r.verdict || "",
+    };
+  });
 
   // 3. Parse REAL Employee Sales Performance (T11 full)
   const sellerCsvPath = path.join(adsDataDir, "reports", "hieu_suat_nhan_vien_T11_full.csv");
