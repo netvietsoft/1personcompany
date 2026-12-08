@@ -384,10 +384,13 @@ export async function inspectAllProvidersHealth(): Promise<{
       status === "AVAILABLE" ||
       status === "CONFIGURED";
 
+    const impactsActiveOps = affected.length > 0 || p.id === activeCeoProvider;
+    const isBroken =
+      status === "TOKEN_EXHAUSTED" || status === "AUTH_LOGGED_OUT" || status === "ERROR";
     const severity: "NONE" | "WARNING" | "CRITICAL" =
-      status === "TOKEN_EXHAUSTED" || status === "AUTH_LOGGED_OUT" || status === "ERROR"
+      isBroken && impactsActiveOps
         ? "CRITICAL"
-        : !isLive && affected.length > 0
+        : !isLive && impactsActiveOps
         ? "WARNING"
         : "NONE";
 
@@ -638,7 +641,55 @@ export async function failoverProviderAgents(
     }
   }
 
-  if (movedCount > 0) {
+  // Also reroute CEO master, department profiles & capability routes away from fromProvider
+  const regPath = getProvidersRegistryPath();
+  const rawReg = readJsonSafe<Record<string, any>>(regPath, {});
+  let routingChanged = false;
+  if (rawReg?.ceo_dispatch_policy?.ceo_master_provider === fromProvider) {
+    rawReg.ceo_dispatch_policy.ceo_master_provider = toProvider;
+    rawReg.ceo_dispatch_policy.ceo_master_model = toModel;
+    routingChanged = true;
+  }
+  if (rawReg?.department_model_profiles && typeof rawReg.department_model_profiles === "object") {
+    for (const deptId of Object.keys(rawReg.department_model_profiles)) {
+      const prof = rawReg.department_model_profiles[deptId];
+      if (prof && prof.primary_provider === fromProvider) {
+        prof.primary_provider = toProvider;
+        prof.primary_model = toModel;
+        routingChanged = true;
+      }
+    }
+  }
+  if (Array.isArray(rawReg?.capability_routes)) {
+    for (const route of rawReg.capability_routes) {
+      if (route && route.primary_provider === fromProvider) {
+        route.primary_provider = toProvider;
+        route.primary_model = toModel;
+        routingChanged = true;
+      }
+    }
+  }
+  if (routingChanged) {
+    writeJsonSafe(regPath, rawReg);
+  }
+
+  // Resolve open failover incidents for fromProvider without faking broken CLI probe as HEALTHY
+  const storePath = getIncidentStatePath();
+  const store = readJsonSafe<ProviderStateStore>(storePath, { overrides: {}, oauth_sessions: {}, incidents: [] });
+  let incidentTouched = false;
+  for (const inc of store.incidents || []) {
+    if (inc.provider_id === fromProvider && !inc.resolved) {
+      inc.resolved = true;
+      inc.resolution_note = `Đã chuyển nóng ${movedCount} nhân sự sang dự phòng ${toProvider}/${toModel}.`;
+      inc.resolved_at = now;
+      incidentTouched = true;
+    }
+  }
+  if (incidentTouched) {
+    writeJsonSafe(storePath, store);
+  }
+
+  if (movedCount > 0 || routingChanged) {
     await appendActivityLog({
       agent_id: `FAILOVER_${fromProvider}_TO_${toProvider}`,
       employee_code: "SYSTEM",
@@ -647,14 +698,11 @@ export async function failoverProviderAgents(
       department_name: "Toàn Tập Đoàn",
       previous_status: fromProvider.toUpperCase(),
       new_status: `${toProvider}/${toModel}`,
-      action_note: `Chủ tịch chuyển nóng ${movedCount} nhân sự AI từ ${fromProvider} sang ${toProvider} (${toModel}) để hệ thống tiếp tục vận hành không đình trệ.`,
+      action_note: `Chủ tịch chuyển nóng ${movedCount} nhân sự AI${
+        routingChanged ? " và cấu hình định tuyến" : ""
+      } từ ${fromProvider} sang ${toProvider} (${toModel}) để hệ thống tiếp tục vận hành không đình trệ.`,
       actor: "Chủ tịch / Khôi phục khẩn cấp",
     });
-    await reportProviderIncident(
-      fromProvider,
-      "HEALTHY",
-      `Đã chuyển nóng ${movedCount} nhân sự sang dự phòng ${toProvider}/${toModel}.`
-    );
     await runPythonCorporateSync(false);
     await syncAllToMySql();
   }
