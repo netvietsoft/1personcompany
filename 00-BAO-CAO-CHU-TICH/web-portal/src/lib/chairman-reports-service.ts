@@ -22,6 +22,9 @@ export interface DailyBusinessRow {
   cost_per_order_vnd: number;
   roas: number;
   ads_to_rev_pct: number;
+  data_source_type?: "LIVE_INTRADAY" | "LIVE_SETTLED" | "HISTORY_CSV";
+  data_source_label?: string;
+  updated_at?: string;
 }
 
 export interface ProductPnlRow {
@@ -316,7 +319,8 @@ export function getChairmanExecutiveReportsHub() {
   const ov = getCompletedDeliverablesOverview();
   const escalations = getLiveEscalations();
 
-  // 1. Parse REAL daily revenue & cost history (read-only from BUSINESS DATA/IN)
+  // 1. Parse REAL daily revenue & cost history (read-only baseline from BUSINESS DATA/IN)
+  //    + merge LIVE daily financials from DAILY_ADS_WATCHDOG.json (Meta Graph API × Pancake POS)
   const adsDataDir = path.join(root, "BUSINESS DATA", "IN", "ADS OPTIMEZATION", "data");
   const dailyCsvPath = path.join(adsDataDir, "history", "daily_account_history.csv");
   const dailyRaw = parseCsvLines(dailyCsvPath);
@@ -325,20 +329,198 @@ export function getChairmanExecutiveReportsHub() {
   const humanLaborSummary = getHumanLaborCostSnapshotForPnl();
   const dailyHumanLabor = humanLaborSummary.daily_prorated_cost_vnd || 0;
 
-  const dailyMetrics: DailyBusinessRow[] = dailyRaw
-    .map((r) => {
-      const revenue = Math.round(toNum(r.purchase_value));
-      const adsSpend = Math.round(toNum(r.spend));
-      const orders = Math.round(toNum(r.purchases));
-      const messages = Math.round(toNum(r.msg_connections));
+  interface DailyMergeCandidate {
+    date: string;
+    revenue_vnd: number;
+    ads_spend_vnd: number;
+    orders: number;
+    messages: number;
+    cost_per_msg_vnd?: number;
+    cost_per_order_vnd?: number;
+    roas?: number;
+    priority: number; // 1=HISTORY_CSV, 2=LIVE_INTRADAY, 4=LIVE_SETTLED (ADS_0730 full-day close)
+    pos_ok: boolean;
+    timestamp_ms: number;
+    data_source_type: "LIVE_INTRADAY" | "LIVE_SETTLED" | "HISTORY_CSV";
+    data_source_label: string;
+    updated_at: string;
+  }
+
+  const isIsoDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const parseTsMs = (raw?: string): number => {
+    const s = String(raw || "").trim();
+    if (!s) return 0;
+    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(s)
+      ? `${s.replace(" ", "T")}${s.length === 16 ? ":00" : ""}+07:00`
+      : s;
+    const ms = Date.parse(normalized);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  const dailyByDate = new Map<string, DailyMergeCandidate>();
+  const upsertDaily = (cand: DailyMergeCandidate) => {
+    if (!isIsoDate(cand.date)) return;
+    const prev = dailyByDate.get(cand.date);
+    if (!prev) {
+      dailyByDate.set(cand.date, cand);
+      return;
+    }
+    if (cand.priority > prev.priority) {
+      dailyByDate.set(cand.date, cand);
+      return;
+    }
+    if (cand.priority < prev.priority) return;
+
+    // Same priority (e.g., two LIVE_INTRADAY or two LIVE_SETTLED records):
+    // Never let a POS-degraded snapshot overwrite a healthy POS snapshot on the same day.
+    if (prev.pos_ok && !cand.pos_ok) return;
+    if (cand.pos_ok && !prev.pos_ok) {
+      dailyByDate.set(cand.date, cand);
+      return;
+    }
+    if (cand.timestamp_ms > prev.timestamp_ms) {
+      dailyByDate.set(cand.date, cand);
+      return;
+    }
+    if (cand.timestamp_ms === prev.timestamp_ms && cand.ads_spend_vnd + cand.revenue_vnd > prev.ads_spend_vnd + prev.revenue_vnd) {
+      dailyByDate.set(cand.date, cand);
+    }
+  };
+
+  // 1a. Historical baseline from BUSINESS DATA/IN (read-only)
+  for (const r of dailyRaw) {
+    const date = String(r.date_start || "").trim();
+    if (!isIsoDate(date)) continue;
+    upsertDaily({
+      date,
+      revenue_vnd: Math.round(toNum(r.purchase_value)),
+      ads_spend_vnd: Math.round(toNum(r.spend)),
+      orders: Math.round(toNum(r.purchases)),
+      messages: Math.round(toNum(r.msg_connections)),
+      cost_per_msg_vnd: Math.round(toNum(r.cost_per_msg)),
+      cost_per_order_vnd: Math.round(toNum(r.cost_per_purchase)),
+      roas: Number(toNum(r.roas).toFixed(2)),
+      priority: 1,
+      pos_ok: true,
+      timestamp_ms: parseTsMs(`${date} 23:59:59`),
+      data_source_type: "HISTORY_CSV",
+      data_source_label: "Lịch sử CHY (CSV)",
+      updated_at: `${date} 23:59`,
+    });
+  }
+
+  // 1b. Merge LIVE daily financials from DAILY_ADS_WATCHDOG.json (Meta Graph API × Pancake POS)
+  const watchdogPath = path.join(root, "00-BAO-CAO-CHU-TICH", "DAILY_ADS_WATCHDOG.json");
+  const watchdogState = readJsonSafe<any>(watchdogPath, null);
+  let liveFinancialsUpdatedAt = "";
+
+  if (watchdogState && typeof watchdogState === "object") {
+    for (const run of Array.isArray(watchdogState.runs) ? watchdogState.runs : []) {
+      const m = run?.metrics_snapshot;
+      if (!m || typeof m !== "object") continue;
+      const srcStr = String(m.data_source || "");
+      if (!/LIVE/i.test(srcStr) || /Chưa chạy/i.test(srcStr)) continue;
+      const refDate = String(m.reference_date || "").trim();
+      if (!isIsoDate(refDate)) continue;
+
+      const revenue = Math.round(toNum(m.revenue_vnd));
+      const adsSpend = Math.round(toNum(m.spend_vnd));
+      const orders = Math.round(toNum(m.orders));
+      const messages = Math.round(toNum(m.messages));
+      if (revenue <= 0 && adsSpend <= 0 && orders <= 0 && messages <= 0) continue;
+
+      const slotId = String(run.slot_id || "");
+      const isSettledFullDay = slotId === "ADS_0730" && refDate < String(run.date || "9999-99-99");
+      const posOk = !/Thiếu Pancake POS/i.test(srcStr);
+      const updatedRaw = String(run.generated_at || run.updated_at || "");
+      const tsMs = parseTsMs(updatedRaw);
+      if (updatedRaw && updatedRaw > liveFinancialsUpdatedAt) {
+        liveFinancialsUpdatedAt = updatedRaw;
+      }
+
+      upsertDaily({
+        date: refDate,
+        revenue_vnd: revenue,
+        ads_spend_vnd: adsSpend,
+        orders,
+        messages,
+        priority: isSettledFullDay ? 4 : 2,
+        pos_ok: posOk,
+        timestamp_ms: tsMs,
+        data_source_type: isSettledFullDay ? "LIVE_SETTLED" : "LIVE_INTRADAY",
+        data_source_label: isSettledFullDay
+          ? "Meta × POS (Chốt ngày)"
+          : slotId === "ADS_2000"
+          ? "LIVE 20:00 (Meta × POS)"
+          : "LIVE 12:00 (Meta × POS)",
+        updated_at: updatedRaw,
+      });
+    }
+
+    for (const h of Array.isArray(watchdogState.hourly_runs) ? watchdogState.hourly_runs : []) {
+      const hDate = String(h?.date || "").trim();
+      if (!isIsoDate(hDate)) continue;
+      const networks = Array.isArray(h?.networks) ? h.networks : [];
+      const hasLiveNet = networks.some((n: any) => n?.status === "LIVE_CONNECTED");
+      const posSummary = h?.pos_store_summary;
+      const posOk = Boolean(posSummary?.ok);
+      if (!hasLiveNet && !posOk) continue;
+
+      const adsSpend = Math.round(toNum(h?.totals?.spend_vnd));
+      const messages = Math.round(toNum(h?.totals?.messages));
+      // Use full-store Pancake POS confirmed revenue/orders when healthy (exact parity with ADS_0730 settlement)
+      const revenue = Math.round(
+        posOk && Number.isFinite(Number(posSummary.confirmed_revenue_vnd))
+          ? toNum(posSummary.confirmed_revenue_vnd)
+          : toNum(h?.totals?.revenue_vnd)
+      );
+      const orders = Math.round(
+        posOk && Number.isFinite(Number(posSummary.confirmed_orders))
+          ? toNum(posSummary.confirmed_orders)
+          : toNum(h?.totals?.orders)
+      );
+      if (revenue <= 0 && adsSpend <= 0 && orders <= 0 && messages <= 0) continue;
+
+      const executedAt = String(h?.executed_at || "");
+      const tsMs = toNum(h?.executed_ms) || parseTsMs(executedAt);
+      if (executedAt && executedAt > liveFinancialsUpdatedAt) {
+        liveFinancialsUpdatedAt = executedAt;
+      }
+      const hhmm = executedAt.length >= 16 ? executedAt.slice(11, 16) : String(h?.hour_label || "1h");
+
+      upsertDaily({
+        date: hDate,
+        revenue_vnd: revenue,
+        ads_spend_vnd: adsSpend,
+        orders,
+        messages,
+        priority: 2,
+        pos_ok: posOk,
+        timestamp_ms: tsMs,
+        data_source_type: "LIVE_INTRADAY",
+        data_source_label: `LIVE ${hhmm} (Meta × POS)`,
+        updated_at: executedAt || `${hDate} ${hhmm}`,
+      });
+    }
+  }
+
+  const dailyMetrics: DailyBusinessRow[] = Array.from(dailyByDate.values())
+    .map((c) => {
+      const revenue = c.revenue_vnd;
+      const adsSpend = c.ads_spend_vnd;
+      const orders = c.orders;
+      const messages = c.messages;
       // Real CHY unit economics: ~30% COGS of revenue + ~25,000 VND avg shipping/order
       const estCogs = Math.round(revenue * 0.3);
       const estShip = orders * 25000;
       const totalCost = adsSpend + estCogs + estShip;
       const estNet = revenue - totalCost;
       const netAfterHuman = estNet - dailyHumanLabor;
+      const costPerMsg = c.cost_per_msg_vnd ?? (messages > 0 ? Math.round(adsSpend / messages) : 0);
+      const costPerOrder = c.cost_per_order_vnd ?? (orders > 0 ? Math.round(adsSpend / orders) : 0);
+      const roas = c.roas ?? (adsSpend > 0 ? Number((revenue / adsSpend).toFixed(2)) : 0);
       return {
-        date: r.date_start || "",
+        date: c.date,
         revenue_vnd: revenue,
         ads_spend_vnd: adsSpend,
         est_cogs_vnd: estCogs,
@@ -349,10 +531,13 @@ export function getChairmanExecutiveReportsHub() {
         net_profit_after_human_labor_vnd: netAfterHuman,
         orders,
         messages,
-        cost_per_msg_vnd: Math.round(toNum(r.cost_per_msg)),
-        cost_per_order_vnd: Math.round(toNum(r.cost_per_purchase)),
-        roas: Number(toNum(r.roas).toFixed(2)),
+        cost_per_msg_vnd: costPerMsg,
+        cost_per_order_vnd: costPerOrder,
+        roas,
         ads_to_rev_pct: revenue > 0 ? Number(((adsSpend / revenue) * 100).toFixed(1)) : 0,
+        data_source_type: c.data_source_type,
+        data_source_label: c.data_source_label,
+        updated_at: c.updated_at,
       };
     })
     .filter((x) => x.date)
@@ -580,6 +765,7 @@ export function getChairmanExecutiveReportsHub() {
 
   return {
     generated_at: new Date().toISOString(),
+    live_financials_updated_at: liveFinancialsUpdatedAt || (latestDay?.updated_at || ""),
     company_name: cfg.company_name || "NextAI",
     has_real_daily_financials: dailyMetrics.length > 0,
     latest_day: latestDay,

@@ -1445,17 +1445,17 @@ export default function FashionStudioPanel({ onNotify, onDataChanged }: FashionS
                   style={{ width: "100%", height: 42, fontSize: 13 }}
                   onClick={() => handleCancelJob(shootJob.job_id, "generate")}
                 >
-                  <Square size={14} /> Dừng chụp Studio ({shootElapsed}s · {shootJob.completed_count}/{shootJob.concept_count} ảnh)
+                  <Square size={14} /> Dừng Tạo Ảnh ({shootElapsed}s · {shootJob.completed_count}/{shootJob.concept_count} ảnh)
                 </button>
               ) : (
                 <button
                   type="button"
                   className={`${styles.primaryBtn} ${styles.generateHeroBtn}`}
                   disabled={(!originalModelImage && newModelImages.length === 0) || !config?.cli_ready || isSeparating}
+                  title={`Tạo ${conceptCount} ảnh (${activeProvider ? `${activeProvider.cli_command}/${selectedModel || activeProvider.default_model}` : "Agent CLI"})`}
                   onClick={handleGenerateConcepts}
                 >
-                  <Sparkles size={15} /> Chụp Ảnh Studio Ảo &amp; Thử Đồ ({conceptCount} ảnh ·{" "}
-                  {activeProvider ? `${activeProvider.cli_command}/${selectedModel || activeProvider.default_model}` : "Agent CLI"})
+                  <Sparkles size={15} /> Tạo Ảnh
                 </button>
               )}
             </div>

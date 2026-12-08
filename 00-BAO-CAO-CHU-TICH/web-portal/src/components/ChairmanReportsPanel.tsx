@@ -97,6 +97,7 @@ export default function ChairmanReportsPanel({
   const [deletingDoc, setDeletingDoc] = useState("");
   const [pnlFilter, setPnlFilter] = useState<"ALL" | "WIN" | "LOSS">("ALL");
   const [busyEsc, setBusyEsc] = useState("");
+  const [syncingLive, setSyncingLive] = useState(false);
 
   const DOCS_PAGE_SIZE = 10;
 
@@ -122,6 +123,31 @@ export default function ChairmanReportsPanel({
       setLoading(false);
     }
   }, []);
+
+  const syncLiveFinancials = useCallback(async () => {
+    if (syncingLive) return;
+    setSyncingLive(true);
+    try {
+      const res = await fetch("/api/watchdog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "RUN_HOURLY_NOW",
+          force_write_report: false,
+          actor: "Chủ tịch cập nhật số liệu Doanh thu & Chi phí Live",
+        }),
+      }).then((r) => r.json());
+      if (!res.ok) {
+        throw new Error(res.error || "Không kéo được dữ liệu Live từ Meta × Pancake POS");
+      }
+      await loadHub();
+      onNotify("Đã đồng bộ số liệu Doanh thu & Chi phí LIVE mới nhất từ Meta Ads × Pancake POS.");
+    } catch (err: any) {
+      onNotify(err?.message || "Lỗi cập nhật số liệu Live", true);
+    } finally {
+      setSyncingLive(false);
+    }
+  }, [syncingLive, loadHub, onNotify]);
 
   useEffect(() => {
     loadHub();
@@ -277,7 +303,16 @@ export default function ChairmanReportsPanel({
           )}
         </div>
         <div className="btn-row">
-          <button className="btn btn-secondary btn-sm" onClick={() => loadHub()}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={syncingLive}
+            onClick={syncLiveFinancials}
+            title="Kéo ngay số liệu Chi phí Ads & Doanh thu hôm nay từ Meta Graph API × Pancake POS"
+          >
+            <RefreshCw size={13} /> {syncingLive ? "Đang kéo Live..." : "Cập nhật Live (Meta × POS)"}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadHub()}>
             <RefreshCw size={13} /> Làm mới số liệu
           </button>
         </div>
@@ -686,7 +721,22 @@ export default function ChairmanReportsPanel({
 
           <div className="card">
             <div className="card-head">
-              <h2>Doanh thu hàng ngày ({dailyMetrics.length} ngày)</h2>
+              <div>
+                <h2>Doanh thu hàng ngày ({dailyMetrics.length} ngày)</h2>
+                {hub?.live_financials_updated_at && (
+                  <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                    Cập nhật Live Meta Ads × Pancake POS gần nhất: <b>{hub.live_financials_updated_at}</b>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={syncingLive}
+                onClick={syncLiveFinancials}
+              >
+                <RefreshCw size={13} /> {syncingLive ? "Đang kéo Live..." : "Đồng bộ hôm nay"}
+              </button>
             </div>
             {dailyMetrics.length === 0 ? (
               <p className="muted">Chưa có dữ liệu doanh thu hàng ngày trong BUSINESS DATA/IN. Khi import dữ liệu bán hàng/POS, bảng doanh thu hàng ngày sẽ tự hiển thị tại đây.</p>
@@ -710,8 +760,19 @@ export default function ChairmanReportsPanel({
                       return (
                         <tr key={d.date}>
                           <td style={{ whiteSpace: "nowrap" }}>
-                            <Calendar size={12} style={{ display: "inline", marginRight: 5 }} />
-                            <b>{d.date}</b>
+                            <div>
+                              <Calendar size={12} style={{ display: "inline", marginRight: 5 }} />
+                              <b>{d.date}</b>
+                            </div>
+                            {d.data_source_type === "LIVE_INTRADAY" ? (
+                              <span className="pill pill-ok" style={{ marginTop: 3, fontSize: "0.68rem" }}>
+                                {d.data_source_label || "LIVE hôm nay"}
+                              </span>
+                            ) : d.data_source_type === "LIVE_SETTLED" ? (
+                              <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
+                                {d.data_source_label || "Meta × POS"}
+                              </div>
+                            ) : null}
                           </td>
                           <td>
                             <b>{fmtExactVnd(d.revenue_vnd)}</b>
@@ -847,7 +908,22 @@ export default function ChairmanReportsPanel({
 
           <div className="card">
             <div className="card-head">
-              <h2>Chi phí &amp; Lợi nhuận ({dailyMetrics.length} ngày)</h2>
+              <div>
+                <h2>Chi phí &amp; Lợi nhuận ({dailyMetrics.length} ngày)</h2>
+                {hub?.live_financials_updated_at && (
+                  <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+                    Tự động hợp nhất Meta Ads LIVE × Pancake POS (cập nhật: <b>{hub.live_financials_updated_at}</b>) + lịch sử CSV
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={syncingLive}
+                onClick={syncLiveFinancials}
+              >
+                <RefreshCw size={13} /> {syncingLive ? "Đang kéo Live..." : "Đồng bộ hôm nay"}
+              </button>
             </div>
             {dailyMetrics.length === 0 ? (
               <p className="muted">Chưa có bảng chi phí hàng ngày trong BUSINESS DATA/IN.</p>
@@ -873,7 +949,18 @@ export default function ChairmanReportsPanel({
                       const netReal = d.net_profit_after_human_labor_vnd ?? d.est_net_profit_vnd;
                       return (
                         <tr key={d.date}>
-                          <td style={{ whiteSpace: "nowrap" }}><b>{d.date}</b></td>
+                          <td style={{ whiteSpace: "nowrap" }}>
+                            <div><b>{d.date}</b></div>
+                            {d.data_source_type === "LIVE_INTRADAY" ? (
+                              <span className="pill pill-ok" style={{ marginTop: 3, fontSize: "0.68rem" }}>
+                                {d.data_source_label || "LIVE hôm nay"}
+                              </span>
+                            ) : d.data_source_type === "LIVE_SETTLED" ? (
+                              <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
+                                {d.data_source_label || "Meta × POS"}
+                              </div>
+                            ) : null}
+                          </td>
                           <td>{fmtVnd(d.revenue_vnd)}</td>
                           <td><b>{fmtVnd(d.ads_spend_vnd)}</b></td>
                           <td>
