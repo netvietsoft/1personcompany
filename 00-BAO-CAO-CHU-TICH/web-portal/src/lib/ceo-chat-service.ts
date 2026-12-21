@@ -28,6 +28,7 @@ import {
 } from "./work-service";
 import { triggerTaskExecutionAsync } from "./agent-runner-service";
 import { dispatchManagedBusinessTask, shouldUseManagedV2 } from "./runtime/work-dispatch";
+import { getRuntimeCoordinator } from "./runtime/coordinator";
 import {
   getRuntimeConfig,
   launchPaseoFullToolAgent,
@@ -530,6 +531,80 @@ function buildExecutiveFinancialDigest(): ExecutiveFinancialDigest {
  * Build a concise, REAL-TIME operational snapshot so CEO Hoàng Anh and EVERY Department Director
  * know the exact live status of the company / department (zero hallucination, token-efficient!).
  */
+/**
+ * ERR-043 (21/12/2026): the CEO used to reason only from agent_tasks.json / ceo_work_board.json, which never
+ * reflected FAILED runs or runs waiting for acceptance — so it concluded "the queue is not running" while the
+ * runtime had actually executed everything. This reads the runtime ledger (runtime_v2.sqlite) directly.
+ */
+function buildRuntimeTruthDigest(hours = 24): { lines: string[]; stats: Record<string, any> } {
+  const lines: string[] = [];
+  const stats: Record<string, any> = { available: false };
+  try {
+    const store = getRuntimeCoordinator().store;
+    const sinceMs = Date.now() - hours * 60 * 60 * 1000;
+    const runs = store.listRuns({ limit: 200 }).filter((r) => new Date(r.created_at).getTime() >= sinceMs);
+    if (runs.length === 0) {
+      stats.available = true;
+      stats.total = 0;
+      lines.push(`- Runtime v2 (${hours}h): chưa có lượt chạy nào.`);
+      return { lines, stats };
+    }
+    // Latest run per task only — older attempts must not be double counted.
+    const latestByTask = new Map<string, (typeof runs)[number]>();
+    for (const r of runs) {
+      const prev = latestByTask.get(r.task_id);
+      if (!prev || new Date(r.created_at).getTime() > new Date(prev.created_at).getTime()) latestByTask.set(r.task_id, r);
+    }
+    const latest = Array.from(latestByTask.values());
+    const failed = latest.filter((r) => r.run_state === "FAILED");
+    const pendingAcc = latest.filter((r) => r.run_state === "SUCCEEDED" && r.acceptance_state === "PENDING");
+    const accepted = latest.filter((r) => r.run_state === "SUCCEEDED" && r.acceptance_state === "PASSED");
+    const active = latest.filter((r) => ["QUEUED", "STARTING", "RUNNING", "WAITING_PERMISSION"].includes(String(r.run_state)));
+    const shortErr = (m: string) => {
+      const t = String(m || "");
+      if (/mcp/i.test(t) && /permission|auto-denied|từ chối/i.test(t)) return "bị từ chối quyền MCP (headless)";
+      if (/timeout|quá thời gian/i.test(t)) return "quá thời gian";
+      if (/credit|balance|quota|TOKEN_EXHAUSTED/i.test(t)) return "hết hạn mức model";
+      return t.slice(0, 70);
+    };
+    lines.push(
+      `- SỰ THẬT RUNTIME v2 (${hours}h, theo lượt chạy mới nhất của từng đầu việc): ${latest.length} đầu việc đã được điều phối · ${accepted.length} đã nghiệm thu · ${pendingAcc.length} CHẠY XONG CHỜ NGHIỆM THU · ${failed.length} LỖI · ${active.length} đang chạy/xếp hàng.`
+    );
+    if (pendingAcc.length > 0) {
+      lines.push(
+        `  + Chờ nghiệm thu (đã có báo cáo, cần Chủ tịch/CEO duyệt — KHÔNG phải "chưa làm"): ${pendingAcc
+          .slice(0, 6)
+          .map((r) => `${r.task_id} (${r.id})`)
+          .join("; ")}${pendingAcc.length > 6 ? ` … +${pendingAcc.length - 6}` : ""}`
+      );
+    }
+    if (failed.length > 0) {
+      lines.push(
+        `  + Lỗi thực thi: ${failed
+          .slice(0, 6)
+          .map((r) => `${r.task_id}: ${shortErr(r.error_message || r.error_code)}`)
+          .join("; ")}${failed.length > 6 ? ` … +${failed.length - 6}` : ""}`
+      );
+    }
+    if (active.length > 0) {
+      lines.push(`  + Đang chạy/xếp hàng: ${active.slice(0, 6).map((r) => `${r.task_id} [${r.run_state}]`).join("; ")}`);
+    }
+    Object.assign(stats, {
+      available: true,
+      total: latest.length,
+      accepted: accepted.length,
+      pending_acceptance: pendingAcc.length,
+      failed: failed.length,
+      active: active.length,
+      pending_acceptance_tasks: pendingAcc.slice(0, 10).map((r) => r.task_id),
+      failed_tasks: failed.slice(0, 10).map((r) => ({ task_id: r.task_id, reason: shortErr(r.error_message || r.error_code) })),
+    });
+  } catch (err: any) {
+    lines.push(`- Runtime v2: không đọc được sổ cái (${err instanceof Error ? err.message : String(err)}).`);
+  }
+  return { lines, stats };
+}
+
 function buildLiveOperationalBrief(scope: string): {
   summaryText: string;
   stats: Record<string, any>;
@@ -621,6 +696,8 @@ function buildLiveOperationalBrief(scope: string): {
       const openRt = rt.events.filter((e: any) => e.status !== "RESOLVED" && e.status !== "APPROVED");
       lines.push(`- Realtime 5 kênh (FB/Pancake/Shopee/TikTok/VTP): ${rt.events.length} sự kiện (${openRt.length} đang xử lý/chờ duyệt).`);
     }
+    const runtimeTruth = buildRuntimeTruthDigest(24);
+    lines.push(...runtimeTruth.lines);
     if (fin.hasFinancialData && fin.fullText) {
       lines.push(``);
       lines.push(fin.fullText);
@@ -640,6 +717,7 @@ function buildLiveOperationalBrief(scope: string): {
         pendingEscsCount: pendingEscs.length,
         pendingEscsTop: pendingEscs.slice(0, 3).map((e: any) => `${e.id || e.escalation_id}: ${e.title}`),
         latestWd,
+        runtimeTruth: runtimeTruth.stats,
         hasSupplyChain: Boolean(sc),
         financial: fin,
       },

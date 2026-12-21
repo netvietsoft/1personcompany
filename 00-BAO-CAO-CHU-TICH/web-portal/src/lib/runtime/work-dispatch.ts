@@ -223,6 +223,27 @@ export interface ManagedDispatchResult {
   message: string;
 }
 
+const TECHNICAL_DEPARTMENT_IDS = new Set(
+  String(process.env.NEXTAI_TECHNICAL_DEPARTMENTS || "orch-san-pham-cong-nghe")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+);
+const ALLOWED_PERMISSION_MODES = new Set<string>(["read-only", "standard", "full-access"]);
+type DispatchPermissionMode = "read-only" | "standard" | "full-access";
+
+/** Department-aware default permission mode (see ERR-043). Never escalates to full-access implicitly. */
+export function resolveDefaultPermissionMode(task: AgentTask, explicit?: string | null): DispatchPermissionMode {
+  const ex = String(explicit || "").trim();
+  if (ex && ALLOWED_PERMISSION_MODES.has(ex)) return ex as DispatchPermissionMode;
+  const fromTask = String((task as any).permission_mode || "").trim();
+  if (fromTask && ALLOWED_PERMISSION_MODES.has(fromTask) && fromTask !== "full-access") return fromTask as DispatchPermissionMode;
+  const dept = String(task.department_id || "").trim();
+  const kind = String((task as any).task_kind || (task as any).kind || "").toLowerCase();
+  const technical = TECHNICAL_DEPARTMENT_IDS.has(dept) || /code|sync|fix|patch|deploy|k[yỹ] thu[aậ]t/i.test(kind);
+  return technical ? "standard" : "read-only";
+}
+
 export async function dispatchManagedBusinessTask(params: {
   taskId: string;
   headers?: Headers;
@@ -252,6 +273,17 @@ export async function dispatchManagedBusinessTask(params: {
   const taskRev = Math.max(1, Number(task.task_revision || 1));
 
   // Priority 1: Deterministic idempotency across retries, multiple UI clicks, and Portal restarts!
+  // ERR-043 (21/12/2026): every department run defaulted to read-only → `agy --mode plan` / codex read-only sandbox,
+  // so technical departments could never patch code or run a sync even when the CEO ordered it.
+  // Precedence: explicit caller → task.permission_mode → department default (technical dept = "standard") → read-only.
+  // Fail-closed (review 21/12/2026): a department default of "standard" would hand codex a workspace-write sandbox
+  // rooted at GROUP_ROOT (the whole LIVE tree) when no explicit workspace is given. Only allow write modes with a workspace.
+  const resolvedPermissionMode: DispatchPermissionMode = (() => {
+    const resolved = resolveDefaultPermissionMode(task, params.permissionMode);
+    if (resolved !== "read-only" && !params.permissionMode && !params.workspaceId) return "read-only";
+    return resolved;
+  })();
+
   const explicitKey =
     (reqHeaders.get("idempotency-key") || "").trim() || String(params.idempotencyKey || "").trim();
   let idemKey = explicitKey;
@@ -273,8 +305,9 @@ export async function dispatchManagedBusinessTask(params: {
         .find((c) => c.operation === "CREATE_RUN");
       if (existingCmd && existingCmd.actor_id === principal.actor_id) {
         // MED-05: Verify replay payload compatibility before reusing active run!
-        const requestedPerm = params.permissionMode || "read-only";
         const activePerm = String(activeOrPendingRun.policy_snapshot?.permission_mode || "read-only");
+        // Only enforce a permission mismatch when the caller asked for a mode explicitly (avoid spurious 409 on legacy read-only runs).
+        const requestedPerm = params.permissionMode ? resolvedPermissionMode : activePerm;
         const requestedWs = params.workspaceId ?? null;
         const activeWs = activeOrPendingRun.workspace_id ?? null;
         const payloadMatches =
@@ -318,7 +351,7 @@ export async function dispatchManagedBusinessTask(params: {
     runtime: requestedRuntime,
     department_id: task.department_id,
     employee_id: task.employee_code || task.agent_id,
-    permission_mode: params.permissionMode || "read-only",
+    permission_mode: resolvedPermissionMode,
     workspace_id: params.workspaceId ?? null,
     prompt: `${task.title}\n${task.description || ""}`.trim(),
     deadline: task.deadline || null,

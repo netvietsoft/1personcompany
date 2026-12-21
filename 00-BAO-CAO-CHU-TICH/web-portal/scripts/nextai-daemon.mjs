@@ -89,6 +89,39 @@ function killChildProcessTree(child) {
   } catch {}
 }
 
+/**
+ * ERR-044 (21/12/2026): when a CLI run is declared timed-out but the process still produces a result later,
+ * persist it next to the daemon state so the department's report is never silently discarded.
+ */
+function persistLateOutput(jobId, text, engine) {
+  try {
+    const dir = path.join(path.dirname(STATE_PATH), ".runtime-outputs");
+    fs.mkdirSync(dir, { recursive: true });
+    const safeId = String(jobId || "nojob").replace(/[^A-Za-z0-9_.-]/g, "_");
+    const file = path.join(dir, `LATE-${safeId}.txt`);
+    fs.writeFileSync(file, `[LATE OUTPUT · ${engine} · ${new Date().toISOString()}]\n\n${text}\n`, "utf-8");
+    const job = jobId ? jobsMap.get(jobId) : null;
+    if (job) {
+      job.late_output_path = file;
+      job.late_output_preview = text.slice(0, 400);
+      job.late_output_at = new Date().toISOString();
+      persistJobsStore();
+    }
+    console.log(`[late-output] job ${jobId || "?"} produced ${text.length} chars after timeout -> ${file}`);
+    return true;
+  } catch (err) {
+    console.warn(`[late-output] failed to persist late output for job ${jobId || "?"}: ${String(err?.message || err)}`);
+    return false;
+  }
+}
+
+/** ERR-043 (21/12/2026): MCP write tools are forbidden for every run that is not full-access (agy AND codex paths). */
+function buildMcpWriteGuard(permissionMode) {
+  return permissionMode === "full-access"
+    ? ""
+    : `[GIỚI HẠN CÔNG CỤ MCP]: Chỉ được dùng công cụ MCP ĐỌC dữ liệu (get_*, list_*, check_*, summary). TUYỆT ĐỐI KHÔNG gọi công cụ ghi/thay đổi (update_*, create_*, upload_*, rename_*, sync_daily_data) và KHÔNG BAO GIỜ đặt confirm=true. Mọi đề xuất thay đổi ngân sách/trạng thái quảng cáo phải ghi vào báo cáo để Chủ tịch duyệt.\n\n`;
+}
+
 function registerJobKiller(jobId, killer, childPid = null) {
   if (!jobId || typeof killer !== "function") return;
   activeKillers.set(jobId, killer);
@@ -863,10 +896,13 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
   else args.push("--mode", "accept-edits");
 
   let tmpPromptFile = "";
+  // 21/12/2026 (ERR-043): MCP write tools (ads budget/status/campaign/audience) are NEVER allowed for department runs
+  // that are not full-access — defence in depth on top of the MCP server's own confirm=true guards.
+  const mcpWriteGuard = buildMcpWriteGuard(permissionMode);
   const effectivePrompt =
     permissionMode === "read-only"
-      ? `[CHẾ ĐỘ RUNTIME READ-ONLY HEADLESS]: Không gọi công cụ shell/command/terminal và không ghi tệp trực tiếp (hệ thống Runtime Coordinator và Verifier sẽ tự động xuất tệp ra BUSINESS DATA/OUT và chạy kiểm chứng độc lập). Hãy trả lời trực tiếp bằng văn bản Markdown rõ ràng, đầy đủ, đúng yêu cầu bên dưới.\n\n${promptWithImgs}`
-      : promptWithImgs;
+      ? `[CHẾ ĐỘ RUNTIME READ-ONLY HEADLESS]: Không gọi công cụ shell/command/terminal và không ghi tệp trực tiếp (hệ thống Runtime Coordinator và Verifier sẽ tự động xuất tệp ra BUSINESS DATA/OUT và chạy kiểm chứng độc lập). Hãy trả lời trực tiếp bằng văn bản Markdown rõ ràng, đầy đủ, đúng yêu cầu bên dưới.\n\n${mcpWriteGuard}${promptWithImgs}`
+      : `${mcpWriteGuard}${promptWithImgs}`;
   let cliPromptArg = effectivePrompt;
   if (effectivePrompt.length > 22000) {
     tmpPromptFile = path.join(os.tmpdir(), `nextai_agy_prompt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`);
@@ -900,9 +936,15 @@ async function execAgy({ jobId, model, effort, prompt, permissionMode, images, c
       if (!done) {
         done = true;
         if (jobId) activeKillers.delete(jobId);
-        try { child.kill("SIGKILL"); } catch {}
+        // ERR-044 (21/12/2026): kill the whole process tree, not just the spawned wrapper.
+        killChildProcessTree(child);
         cleanup();
-        resolve({ ok: false, error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi agy/${resolvedModel}`, engine: `antigravity/${resolvedModel}` });
+        resolve({
+          ok: false,
+          timed_out: true,
+          error: `Timeout sau ${Math.round(limitMs / 1000)}s khi gọi agy/${resolvedModel} (tiến trình đã bị dừng toàn bộ cây)`,
+          engine: `antigravity/${resolvedModel}`,
+        });
       }
     }, limitMs);
 
@@ -1015,13 +1057,22 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
         child.pid ?? null
       );
     }
+    let timedOut = false;
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
+        timedOut = true;
         if (jobId) activeKillers.delete(jobId);
-        try { child.kill("SIGKILL"); } catch {}
-        try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
-        resolve({ ok: false, error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi codex/${resolvedModel || "default"}`, sessionId: "" });
+        // ERR-044 (21/12/2026): child is `cmd.exe /c codex.cmd` — child.kill() only killed the wrapper and the real
+        // codex process survived as an orphan, kept acting on the system and wrote its report nowhere visible.
+        // Kill the WHOLE tree, and keep tmpOut so a late result can still be salvaged in the close handler.
+        killChildProcessTree(child);
+        resolve({
+          ok: false,
+          timed_out: true,
+          error: `Timeout sau ${Math.round(timeoutMs / 1000)}s khi gọi codex/${resolvedModel || "default"} (tiến trình đã bị dừng toàn bộ cây)`,
+          sessionId: "",
+        });
       }
     }, timeoutMs);
 
@@ -1036,6 +1087,21 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
       }
     });
     child.on("close", (code, signal) => {
+      if (done && timedOut) {
+        // Late exit after timeout: salvage whatever codex managed to write so the report is never silently lost.
+        try {
+          if (fs.existsSync(tmpOut)) {
+            const late = fs.readFileSync(tmpOut, "utf-8").trim();
+            // Persist FIRST; only delete the temp copy once the salvage succeeded (never destroy the only copy).
+            const saved = late ? persistLateOutput(jobId, late, `codex/${resolvedModel || "default"}`) : true;
+            if (saved) fs.unlinkSync(tmpOut);
+            else console.warn(`[late-output] kept raw late output for manual recovery at ${tmpOut}`);
+          }
+        } catch (err) {
+          console.warn(`[late-output] salvage error for job ${jobId || "?"}: ${String(err?.message || err)}`);
+        }
+        return;
+      }
       if (!done) {
         done = true;
         clearTimeout(timer);
@@ -1079,6 +1145,7 @@ async function runSingleCodexProcess({ jobId, bin, resolvedModel, safeEffort, sa
 }
 
 async function execCodex({ jobId, model, effort, prompt, permissionMode, images, cwd, timeoutMs, sessionKey, persistSession, scope }) {
+  prompt = `${buildMcpWriteGuard(permissionMode)}${prompt}`;
   const bin = await resolveBinary(["codex"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `codex` (OpenAI Codex CLI) trên máy.", engine: `codex/${model}` };
 
@@ -1182,6 +1249,7 @@ async function execCodex({ jobId, model, effort, prompt, permissionMode, images,
    ============================================================================ */
 
 async function execClaude({ jobId, model, effort, prompt, permissionMode, cwd, timeoutMs, sessionKey, persistSession, scope }) {
+  prompt = `${buildMcpWriteGuard(permissionMode)}${prompt}`;
   const bin = await resolveBinary(["claude"]);
   if (!bin) return { ok: false, error: "Không tìm thấy lệnh `claude` (Claude Code CLI) trên máy.", engine: `claude/${model}` };
 

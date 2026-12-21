@@ -304,6 +304,11 @@ function locateTaskJsonFile(root: string, taskId: string, departmentId?: string)
  * Processes pending outbox rows idempotently into department agent_tasks.json.
  * Supports test fault injection via `opts.simulateWriteFailure`.
  */
+/** 21/12/2026 review: epoch invalidation AND "awaiting acceptance" projections must keep the task claim (no duplicate dispatch). */
+function decisionKeepsTaskClaim(decision: string): boolean {
+  return decision === "INVALIDATED_BY_EPOCH" || decision === "RUN_PENDING_ACCEPTANCE";
+}
+
 export function drainRuntimeOutbox(
   store: RuntimeStore,
   opts: { root?: string; simulateWriteFailure?: boolean } = {}
@@ -330,7 +335,7 @@ export function drainRuntimeOutbox(
       // HIGH-05: NEVER release task claim on INVALIDATED_BY_EPOCH in already-applied fast-path!
       const alreadyDec = String(op.payload?.decision || "");
       if (
-        alreadyDec !== "INVALIDATED_BY_EPOCH" &&
+        !decisionKeepsTaskClaim(alreadyDec) &&
         op.payload?.task_id &&
         op.payload?.run_id &&
         !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
@@ -379,7 +384,7 @@ export function drainRuntimeOutbox(
           // Release active task claim ONLY AFTER business task JSON + HR/6-item ledgers succeeded
           // AND only for terminal acceptance decisions (NOT for INVALIDATED_BY_EPOCH which reverts back to PENDING!).
           if (
-            dec !== "INVALIDATED_BY_EPOCH" &&
+            !decisionKeepsTaskClaim(dec) &&
             op.payload?.task_id &&
             op.payload?.run_id &&
             !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
@@ -393,7 +398,7 @@ export function drainRuntimeOutbox(
           // R2-HIGH-01: Release obsolete task claim on terminal projection CONFLICT so task never deadlocks!
           const dec = String(op.payload?.decision || "");
           if (
-            dec !== "INVALIDATED_BY_EPOCH" &&
+            !decisionKeepsTaskClaim(dec) &&
             op.payload?.task_id &&
             op.payload?.run_id &&
             !store.hasPendingOutboxForAggregate(String(op.payload.task_id))
@@ -561,6 +566,26 @@ function applyTaskProjection(
       task.progress_pct = 0;
       task.issue_reason = `Timeline epoch đổi (${payload.previous_epoch} -> ${payload.new_epoch}) — nghiệm thu cũ bị thu hồi, cần xuất & duyệt lại.`;
       task.output_summary = `Nghiệm thu trước đã bị thu hồi do lịch sử backend thay đổi (epoch ${payload.new_epoch}).`;
+    } else if (decision === "RUN_FAILED") {
+      // ERR-043 (21/12/2026): backend/timeout failures must surface on the board instead of leaving IN_PROGRESS/QUEUED 0%.
+      if (String(existingTask.status || "") === "COMPLETED") {
+        return { operation_id: operationId, outcome: "APPLIED", target_path: targetPath, projected_task: existingTask };
+      }
+      task.status = "AGENT_ERROR";
+      task.execution_stage = payload.timed_out ? "TIMEOUT" : "FAILED";
+      task.issue_reason = `${payload.timed_out ? "Quá thời gian" : "Lỗi thực thi"} (${payload.error_code || "BACKEND_EXECUTION_FAILED"}) · Run ${payload.run_id}: ${String(payload.reason || "").slice(0, 300)}`;
+      task.output_summary = `Lượt chạy ${payload.run_id} (attempt ${incomingAttempt || "?"}) thất bại lúc ${nowVnStr()} — cần CEO/phòng xử lý hoặc chạy lại.`;
+    } else if (decision === "RUN_PENDING_ACCEPTANCE") {
+      // ERR-043: work finished & report exported — show "awaiting acceptance" honestly (never auto-COMPLETED).
+      if (String(existingTask.status || "") === "COMPLETED") {
+        return { operation_id: operationId, outcome: "APPLIED", target_path: targetPath, projected_task: existingTask };
+      }
+      task.status = "IN_PROGRESS";
+      task.execution_stage = "PENDING_ACCEPTANCE";
+      task.progress_pct = Math.max(Number(existingTask.progress_pct || 0), 90);
+      task.issue_reason = "";
+      if (primaryArtifactPath) task.output_artifact_path = primaryArtifactPath;
+      task.output_summary = `Đã chạy xong (Run ${payload.run_id}) & xuất báo cáo${primaryArtifactPath ? ` tại ${primaryArtifactPath}` : ""} — CHỜ NGHIỆM THU.`;
     }
     task.last_projected_run_id = String(payload.run_id || "");
     if (payload.acceptance_id) {

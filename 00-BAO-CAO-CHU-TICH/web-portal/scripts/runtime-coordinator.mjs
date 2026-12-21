@@ -633,6 +633,15 @@ async function reconcileActiveRuns(db, supportedBackends) {
             db.prepare("DELETE FROM runtime_session_claims WHERE session_id = ? AND run_id = ?").run(cur.session_id, cur.id);
           }
           db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(cur.task_id, cur.id);
+          // ERR-043 (21/12/2026): FAILED runs were never reflected on agent_tasks.json, so the board kept showing
+          // IN_PROGRESS/QUEUED 0% and the CEO concluded "queue not running". Project the failure honestly.
+          enqueueRunStateProjection(db, cur, {
+            decision: "RUN_FAILED",
+            reason: String(job.error || "Daemon job failed").slice(0, 500),
+            error_code: "BACKEND_EXECUTION_FAILED",
+            timed_out: /timeout|quá thời gian|timed out/i.test(String(job.error || "")),
+            job_id: job.job_id,
+          });
           return true;
         }
         if (st === "CANCELLED") {
@@ -670,6 +679,16 @@ async function reconcileActiveRuns(db, supportedBackends) {
 /**
  * 3. Active Queue Dispatcher for ALL Served Backends (`native` + optional `paseo`) with Atomic Capacity & Post-I/O CAS!
  */
+const RUN_TIMEOUT_DEFAULT_MS = Number(process.env.NEXTAI_RUN_TIMEOUT_DEFAULT_MS || 480_000);
+const RUN_TIMEOUT_CODEX_MS = Number(process.env.NEXTAI_RUN_TIMEOUT_CODEX_MS || 720_000);
+const RUN_TIMEOUT_MAX_MS = 1_800_000;
+function resolveRunTimeoutMs(policy, cliTool) {
+  const fromPolicy = Number(policy?.timeout_ms || policy?.timeout_seconds * 1000 || 0);
+  if (Number.isFinite(fromPolicy) && fromPolicy >= 60_000) return Math.min(fromPolicy, RUN_TIMEOUT_MAX_MS);
+  if (String(cliTool || "").toLowerCase() === "codex") return RUN_TIMEOUT_CODEX_MS;
+  return RUN_TIMEOUT_DEFAULT_MS;
+}
+
 async function dispatchQueuedRuns(db, supportedBackends) {
   if (getEmergencyLatch().active) return 0;
   const cap = maxConcurrentRuns();
@@ -864,7 +883,9 @@ async function dispatchQueuedRuns(db, supportedBackends) {
         permission_mode: policy.permission_mode || "read-only",
         prompt: String(payload.prompt || `Thực thi tác vụ ${run.task_id}`),
         cwd: ws?.canonical_path || GROUP_ROOT,
-        timeout_ms: 240_000,
+        // ERR-044 (21/12/2026): 240s was shorter than real sync/reconcile work (280-320s) and produced false FAILED runs.
+        // Honour the task policy first, then a per-runtime default (codex code work needs the most headroom).
+        timeout_ms: resolveRunTimeoutMs(policy, cliTool),
         meta: { run_id: run.id, task_id: run.task_id, department_id: run.department_id, command_id: cmd?.id || "", session_id: ses.id },
       }),
       timeoutMs: 5000,
@@ -1120,6 +1141,97 @@ function locateTaskJsonFile(taskId, departmentId) {
   return fs.existsSync(fallback) ? fallback : "";
 }
 
+/**
+ * ERR-043/ERR-044 (21/12/2026): honest board projection for non-acceptance run states.
+ * Idempotent via operation_id PRIMARY KEY. Only the LATEST run of a task is ever projected by the sweep.
+ */
+function enqueueRunStateProjection(db, run, extra) {
+  if (!run?.id || !run?.task_id) return false;
+  const decision = String(extra?.decision || "");
+  if (!decision) return false;
+  const opId = `proj:${decision.toLowerCase()}:${run.id}`;
+  const nowIso = new Date().toISOString();
+  const payload = {
+    decision,
+    task_id: run.task_id,
+    department_id: run.department_id || "",
+    run_id: run.id,
+    attempt_no: Number(run.attempt_no || 0),
+    task_revision: run.task_revision,
+    actor: "runtime-coordinator",
+    ...extra,
+  };
+  const r = db
+    .prepare(
+      `INSERT OR IGNORE INTO runtime_outbox (operation_id, aggregate_id, aggregate_version, target, payload, delivery_state, attempts, created_at, updated_at)
+       VALUES (?, ?, 1, 'AGENT_TASK_PROJECTION', ?, 'PENDING', 0, ?, ?)`
+    )
+    .run(opId, run.task_id, JSON.stringify(payload), nowIso, nowIso);
+  return r.changes > 0;
+}
+
+function sweepRunStateProjections(db) {
+  let queued = 0;
+  try {
+    // Latest run per task (by created_at) within the last 7 days.
+    const rows = db
+      .prepare(
+        `SELECT r.* FROM runtime_runs r
+         WHERE r.created_at = (SELECT MAX(r2.created_at) FROM runtime_runs r2 WHERE r2.task_id = r.task_id)
+           AND r.created_at >= datetime('now', '-7 days')
+           AND (
+             r.run_state = 'FAILED'
+             OR (r.run_state = 'SUCCEEDED' AND r.acceptance_state = 'PENDING'
+                 AND EXISTS (SELECT 1 FROM runtime_events e WHERE e.run_id = r.id AND e.event_type = 'VERIFIER_COMPLETED'))
+           )`
+      )
+      .all();
+    // 21/12/2026 review: respect the verifier's verdict — only "all machine checks passed" counts as awaiting acceptance.
+    const verifierPassed = db.prepare(
+      `SELECT json_extract(payload, '$.all_machine_checks_passed') AS passed FROM runtime_events
+       WHERE run_id = ? AND event_type = 'VERIFIER_COMPLETED' ORDER BY event_seq DESC LIMIT 1`
+    );
+    for (const run of rows) {
+      if (run.run_state === "FAILED") {
+        const ok = enqueueRunStateProjection(db, run, {
+          decision: "RUN_FAILED",
+          reason: String(run.error_message || run.error_code || "Run failed").slice(0, 500),
+          error_code: String(run.error_code || "BACKEND_EXECUTION_FAILED"),
+          timed_out: /timeout|quá thời gian|timed out/i.test(String(run.error_message || "")),
+        });
+        if (ok) queued++;
+      } else {
+        const vp = verifierPassed.get(run.id);
+        const passed = vp ? (vp.passed === 1 || vp.passed === true || vp.passed === "true" || vp.passed === null) : true;
+        const ok = passed
+          ? enqueueRunStateProjection(db, run, {
+              decision: "RUN_PENDING_ACCEPTANCE",
+              reason: "Đã chạy xong & xuất báo cáo — chờ Chủ tịch/CEO nghiệm thu.",
+            })
+          : enqueueRunStateProjection(db, run, {
+              decision: "RUN_FAILED",
+              reason: "Kiểm chứng máy (verifier) KHÔNG đạt — cần phòng sửa lại trước khi nghiệm thu.",
+              error_code: "VERIFIER_CHECKS_FAILED",
+              timed_out: false,
+            });
+        if (ok) queued++;
+      }
+    }
+  } catch (err) {
+    console.log(`[projection-sweep] ${String(err?.message || err)}`);
+  }
+  return queued;
+}
+
+/** 21/12/2026 review: a run awaiting human acceptance must KEEP its task claim (like epoch invalidation) to prevent duplicate dispatch. */
+function decisionKeepsClaim(dec) {
+  return dec === "INVALIDATED_BY_EPOCH" || dec === "RUN_PENDING_ACCEPTANCE";
+}
+const AUTO_PROJECTION_MAX_ATTEMPTS = 20;
+function isAutoProjectionExhausted(op) {
+  return String(op?.operation_id || "").startsWith("proj:") && Number(op?.attempts || 0) + 1 >= AUTO_PROJECTION_MAX_ATTEMPTS;
+}
+
 function drainOutboxVerified(db) {
   const pending = db
     .prepare("SELECT * FROM runtime_outbox WHERE delivery_state = 'PENDING' ORDER BY created_at ASC LIMIT 30")
@@ -1135,7 +1247,7 @@ function drainOutboxVerified(db) {
     if (already) {
       db.prepare("UPDATE runtime_outbox SET delivery_state = 'APPLIED', attempts = attempts + 1, updated_at = ? WHERE operation_id = ?")
         .run(nowIso, op.operation_id);
-      if (dec !== "INVALIDATED_BY_EPOCH" && payload.task_id && payload.run_id) {
+      if (!decisionKeepsClaim(dec) && payload.task_id && payload.run_id) {
         db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(String(payload.task_id), String(payload.run_id));
       }
       continue;
@@ -1162,8 +1274,8 @@ function drainOutboxVerified(db) {
 
     const targetPath = locateTaskJsonFile(taskId, payload.department_id);
     if (!targetPath) {
-      db.prepare("UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
-        .run(`Target agent_tasks.json missing in owned department '${payload.department_id || ""}' for task ${taskId}`, nowIso, op.operation_id);
+      db.prepare(`UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ?, delivery_state = CASE WHEN ? THEN 'FAILED' ELSE delivery_state END WHERE operation_id = ?`)
+        .run(`Target agent_tasks.json missing in owned department '${payload.department_id || ""}' for task ${taskId}`, nowIso, isAutoProjectionExhausted(op) ? 1 : 0, op.operation_id);
       continue;
     }
 
@@ -1257,6 +1369,25 @@ function drainOutboxVerified(db) {
           task.progress_pct = 0;
           task.issue_reason = `Timeline epoch đổi (${payload.previous_epoch} -> ${payload.new_epoch}) — nghiệm thu cũ bị thu hồi.`;
           task.last_acceptance_id = "";
+        } else if (dec === "RUN_FAILED") {
+          // ERR-043: honest failure surface (no acceptance involved). Never downgrade a task already COMPLETED.
+          if (String(existing.status || "") === "COMPLETED") {
+            return { status: "APPLIED", projectedTask: existing, primaryArtifactPath };
+          }
+          task.status = "AGENT_ERROR";
+          task.execution_stage = payload.timed_out ? "TIMEOUT" : "FAILED";
+          task.issue_reason = `${payload.timed_out ? "Quá thời gian" : "Lỗi thực thi"} (${payload.error_code || "BACKEND_EXECUTION_FAILED"}) · Run ${payload.run_id}: ${String(payload.reason || "").slice(0, 300)}`;
+          task.output_summary = `Lượt chạy ${payload.run_id} (attempt ${incAttempt || "?"}) thất bại lúc ${nowVnStr()} — cần CEO/phòng xử lý hoặc chạy lại.`;
+        } else if (dec === "RUN_PENDING_ACCEPTANCE") {
+          if (String(existing.status || "") === "COMPLETED") {
+            return { status: "APPLIED", projectedTask: existing, primaryArtifactPath };
+          }
+          task.status = "IN_PROGRESS";
+          task.execution_stage = "PENDING_ACCEPTANCE";
+          task.progress_pct = Math.max(Number(existing.progress_pct || 0), 90);
+          task.issue_reason = "";
+          if (primaryArtifactPath) task.output_artifact_path = primaryArtifactPath;
+          task.output_summary = `Đã chạy xong (Run ${payload.run_id}) & xuất báo cáo${primaryArtifactPath ? ` tại ${primaryArtifactPath}` : ""} — CHỜ NGHIỆM THU.`;
         }
         task.last_projected_run_id = String(payload.run_id || "");
         if (payload.acceptance_id) task.last_acceptance_id = String(payload.acceptance_id);
@@ -1300,7 +1431,7 @@ function drainOutboxVerified(db) {
         const stillPending = db
           .prepare("SELECT 1 FROM runtime_outbox WHERE aggregate_id = ? AND delivery_state = 'PENDING' LIMIT 1")
           .get(taskId);
-        if (dec !== "INVALIDATED_BY_EPOCH" && !stillPending && payload.run_id) {
+        if (!decisionKeepsClaim(dec) && !stillPending && payload.run_id) {
           db.prepare("DELETE FROM runtime_claims WHERE task_id = ? AND run_id = ?").run(taskId, String(payload.run_id));
         }
         applied++;
@@ -1309,7 +1440,7 @@ function drainOutboxVerified(db) {
         db.prepare("UPDATE runtime_outbox SET delivery_state = 'FAILED', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
           .run(String(outcome.error || "Conflict").slice(0, 500), nowIso, op.operation_id);
         // R2-HIGH-01: Release obsolete task claim on terminal conflict so task can NEVER permanently deadlock!
-        if (dec !== "INVALIDATED_BY_EPOCH" && payload.run_id) {
+        if (!decisionKeepsClaim(dec) && payload.run_id) {
           const stillPending = db
             .prepare("SELECT 1 FROM runtime_outbox WHERE aggregate_id = ? AND delivery_state = 'PENDING' LIMIT 1")
             .get(taskId);
@@ -1318,8 +1449,9 @@ function drainOutboxVerified(db) {
           }
         }
       } else {
-        db.prepare("UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
-          .run(String(outcome.error || "Retry").slice(0, 500), nowIso, op.operation_id);
+        // 21/12/2026 review: automatic (sweep) projections must not retry forever when the task no longer exists.
+        db.prepare(`UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ?, delivery_state = CASE WHEN ? THEN 'FAILED' ELSE delivery_state END WHERE operation_id = ?`)
+          .run(String(outcome.error || "Retry").slice(0, 500), nowIso, isAutoProjectionExhausted(op) ? 1 : 0, op.operation_id);
       }
     } catch (err) {
       db.prepare("UPDATE runtime_outbox SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE operation_id = ?")
@@ -1752,6 +1884,7 @@ async function runCoordinatorCycle(isStartupRecovery = false) {
     renewOwnLeases(db);
     summary.reconciled = await reconcileActiveRuns(db, supportedBackends);
     summary.dispatched = await dispatchQueuedRuns(db, supportedBackends);
+    summary.stateProjectionsQueued = sweepRunStateProjections(db);
     summary.projected = drainOutboxVerified(db);
     verifyQueue = findRunsNeedingVerification(db);
     runMaintenance(db);

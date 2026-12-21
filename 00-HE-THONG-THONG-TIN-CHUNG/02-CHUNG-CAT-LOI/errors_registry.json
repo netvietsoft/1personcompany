@@ -426,6 +426,126 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-04 16:58:32"
+    },
+    {
+      "id": "ERR-037",
+      "title": "Tái sử dụng ID chứng từ đã trả khi xóa và lập lại bảng lương",
+      "department": "orch-ban-giam-sat",
+      "severity": "HIGH",
+      "symptom": "Xóa và tạo lại dòng đã trả khiến bút toán cũ trỏ sang chứng từ khác. Mất báo cáo ánh xạ quảng cáo khiến bộ đánh giá coi doanh thu đã biết bằng 0.",
+      "root_cause": "Thao tác xóa chưa xét trạng thái PAID và chứng từ đang tham chiếu. ID sinh từ nhân sự và kỳ được cấp lại khi lập bản thay thế.",
+      "guardrail": "Khóa thao tác xóa đối với chứng từ đã chốt hoặc có tham chiếu, ghi giao dịch đảo khi hủy và bảo toàn ID chứng từ lịch sử.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 19:31:33"
+    },
+    {
+      "id": "ERR-038",
+      "title": "Ad-map 503 reset doanh thu POS, stale MySQL overwrite va CSS Grid 1fr gay tran ngang mobile",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "TaiKiemNextAIV281 phat hien: xoa duoc dong PAID, ad-map 503 gay bao lo 800k, duyet rieng nhom con giu co ke thua, MySQL sync cham ghi de ban moi, prefix web-portal-backup khop nham, va 6 trang mobile 375px tran ngang (lon nhat 520px o Data Khach Hang).",
+      "root_cause": "Khi Meta level=ad loi 503 ma POS van song, code cu bo qua cache POS cung ngay; mirror MySQL cham khong kiem tra revision don dieu tren dia/DB; con @media mobile dung grid-template-columns: 1fr khien select/input gian vuot 375px.",
+      "guardrail": "Bat buoc giu cache POS cung ngay khi ad-map 503, chan xoa dong PAID bang HTTP 409, gan ledger_revision/write_seq kiem truoc va sau khi mo ket noi MySQL, dung matchesPathBoundary cho Supervisor va dung minmax(0,1fr) + Playwright 375px QA cho moi giao dien moi.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-04 22:26:38"
+    },
+    {
+      "id": "ERR-039",
+      "title": "Mobile 384px pill squeeze & flex LIVE suffix vertical wrap",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "Bang nhieu cot trong .table-wrap khong co min-width va anonymous text node trong flex button bi co lai tren man hinh 384px",
+      "guardrail": "Luon boc suffix trang thai trong flex button bang span whiteSpace nowrap + flexShrink 0 va giu .table-wrap .pill nowrap + min-width cho bang >= 5 cot",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-05 16:45:45"
+    },
+    {
+      "id": "ERR-040",
+      "title": "Bao cao Chi phi hang ngay bi dung o 2026-11-30 do chi doc CSV tinh trong BUSINESS DATA/IN",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "getChairmanExecutiveReportsHub() chi parse daily_account_history.csv (read-only, xuat ngay 30/11) va chua merge so lieu LIVE da keo hang gio/hang ngay trong DAILY_ADS_WATCHDOG.json",
+      "guardrail": "Luon merge DAILY_ADS_WATCHDOG.json (ADS_0730 chot ngay priority 4 + hourly_runs/ADS_1200/2000 priority 2 voi pos_store_summary guard) len tren CSV lich su, khong bao gio ghi vao BUSINESS DATA/IN",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-08 09:36:59"
+    },
+    {
+      "id": "ERR-041",
+      "title": "P&L theo ma SP dung uoc luong cung GV 30% va CostBase chua dong bo danh muc that",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "NONE",
+      "root_cause": "product_costbase_db.json chi co 3 mau demo va product_pnl chi dung cot net_profit_gv30 tu CSV",
+      "guardrail": "Luon join product_costbase_db.json + sku_costbase_reference.json vao product_pnl theo ma chuan hoa va luu dong bo MySQL + JSON",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-08 10:22:20"
+    },
+    {
+      "id": "ERR-042",
+      "title": "Xung dot useEffect ghi de query param ?tab= trong SmartAutonomyPanel va sai chu ky appendActivityLog",
+      "department": "orch-san-pham-cong-nghe",
+      "severity": "HIGH",
+      "symptom": "Lan chay dau tsc bao TS2554 do appendActivityLog nhan 1 object argument va SmartAutonomyPanel ghi de query ?tab=v4runtime.",
+      "root_cause": "Hai useEffect rieng cung goi setSubView theo thu tu khai bao khien initialSubView ghi de URL query param; route moi goi appendActivityLog theo 3 tham so vi tri.",
+      "guardrail": "Hop nhat thanh 1 useEffect uu tien URLSearchParams truoc initialSubView, kiem tra chu ky ham corp-service bang tsc --noEmit va xac minh deep-link bang Playwright that.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-08 17:42:13"
+    },
+    {
+      "id": "ERR-043",
+      "title": "Run phong ban FAILED khong hien len bang giao viec; token .env.local moi khong co hieu luc khi portal chua restart",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "ERR: run FAILED (BACKEND_EXECUTION_FAILED) khong duoc phan anh len agent_tasks.json (status/issue_reason) -> vi pham tinh than Dieu 5 & Dieu 9 (phai bao AGENT_ERROR len Giam doc phong). ERR: token Pancake moi trong .env.local khong co hieu luc vi process.env cu.",
+      "root_cause": "1) runtime_outbox AGENT_TASK_PROJECTION chi duoc tao khi co acceptance decision (store.ts), BACKEND_STATE_FAILED khong tao projection -> task ket IN_PROGRESS/QUEUED 0%. 2) getEnvVal() doc process.env truoc, chi doc .env.local khi process.env rong; Next.js prod khong hot-reload env. 3) work-dispatch.ts mac dinh permission_mode=read-only -> agy --mode plan headless tu choi moi tool mcp; coordinator hardcode timeout_ms=240_000.",
+      "guardrail": "Khi run_state=FAILED phai ghi ngay status=AGENT_ERROR + issue_reason vao agent_tasks.json va bao Giam doc phong; sau khi doi bat ky token trong .env.local phai restart service hoac uu tien doc file; task can tool/MCP hoac sua code phai dispatch voi permission_mode standard/full-access va timeout du lon; co co che auto-accept hoac nhac nghiem thu khi required_checks=manual_review.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-21 12:18:04"
+    },
+    {
+      "id": "ERR-044",
+      "title": "Daemon timeout chi giet cmd.exe wrapper: codex chay tiep thanh tien trinh ma, bao cao bi vut vao TEMP, job bi ghi FAILED oan",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "nextai-daemon.mjs runSingleCodexProcess/execAgy: timer timeout goi child.kill('SIGKILL') tren cmd.exe wrapper thay vi killChildProcessTree(child) => tien trinh codex/agy that mo coi, van chay va con thao tac he thong (dispatch) sau khi job da FAILED; output -o bi unlink roi codex ghi lai vao %TEMP% khong ai doc => bao cao that lac.",
+      "root_cause": "runSingleCodexProcess spawn 'cmd.exe /c codex.cmd ...'; timer timeout dung child.kill thay vi taskkill /T => grandchild song sot; tmpOut bi xoa truoc khi codex ghi; coordinator hardcode timeout_ms=240000 thap hon thoi gian thuc te 280-320s cua viec sync/doi soat.",
+      "guardrail": "Khi timeout: goi killChildProcessTree(child) (taskkill /T /F), khong unlink tmpOut truoc khi process thoat, ghi run_state=TIMEOUT va dinh kem output tre neu co; cho phep policy/dept dat timeout_ms (codex >= 360s); giam sat %TEMP%/nextai_codex_*.txt mo coi.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-21 12:26:49"
+    },
+    {
+      "id": "ERR-045",
+      "title": "Scheduler dong bo 5 phut cua portal Next.js chi khoi dong sau lan goi API dau tien -> sau moi restart bang LIVE ngung cap nhat am tham",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "Trong qua trinh sua: (a) helper persistLateOutput ban dau tham chieu STATE_FILE/persistJobs/log khong ton tai (da sua thanh STATE_PATH/persistJobsStore/console.log); (b) ten file LATE-<job_id> chua ':' khong hop le tren Windows (da bo ':'); (c) build r1 loi type string vs union permission_mode; build r3 loi activePerm dung truoc khai bao - deu da sua, build r4 PASS. Con mo cho Chu tich: token CLI Pancake cua MCP meta-ads (D:/CHY/ADS OPTIMEZATION/.env) van la token da bi thu hoi (MCP goi Pancake tra 401); SPCN muon sua code tu dong can workspace ro rang + permission_mode 'standard' tuong minh.",
+      "root_cause": "ensureRealtimeSalesScheduler() chi duoc goi trong route handler /api/minhchau/sales-sync; module khong duoc import luc boot nen setInterval khong ton tai cho toi khi co nguoi goi API (18/12 10:41 -> 21/12 09:35 khong co lan sync nao).",
+      "guardrail": "Arm moi scheduler nen tang trong src/instrumentation.ts register() (NEXT_RUNTIME=nodejs) + chay 1 boot-sync ngan sau 15s; giam sat: neu last_sync_at > 2x interval thi canh bao len bang Chu tich.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-21 13:23:49"
+    },
+    {
+      "id": "ERR-046",
+      "title": "Doi API key Pancake lam id don doi hinh dang -> moi don bi luu 2 lan, bang Meta x POS cua Chu tich nhan doi doanh thu 02-18/12",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "Sai sot cua toi trong qua trinh: (1) suy luan 'hai nguon ghi song song theo host' tu updatedAt - sai vi updatedAt la gio Pancake, khong phai gio ghi; phan bien chi ra tat ca dong ma ngan deu duoc ghi hom nay; (2) doc updated_at cua Pancake nhu gio VN (noi 10:30) trong khi la UTC (17:30 VN); (3) ke hoach khac phuc ban dau bo sot sales_reconciliation_ledger, metadata.pancake_id, createdAt lech 7h cua 86 dong DEMO, va viec khoa users upsert dang loi tham lang. Loi he thong phat hien: trung don do doi credential; upsertUserMinimal ghi sai ten cot bang users (1.166/1.199 don khong gan khach tu 09/12); DEMO portal :3000 co sync Pancake noi tuyen ghi thang vao DB LIVE; 2 don 21/12 vao DB tre >12 phut.",
+      "root_cause": "upsertSinglePancakeOrder dat ma don PK-<o.id>; CLI token cu tra id = ma noi bo dai (kem display_id ngan), API key moi tra id = so don ngan; snapshot/ledger/chairman report tinh thang tren bang orders khong khu trung; chairman report ghi de so chot Watchdog bang snapshot vo dieu kien.",
+      "guardrail": "Khoa don = display_id ?? id (3 cho: rawId, seenOrderIds, webhook) + tra gop theo metadata.display_id/pancake_id; snapshot/ledger khu trung theo khoa don; canh bao khi COUNT(DISTINCT khoa) theo ngay khac total_entries cua Pancake; chot lai T+1/T+7 cho huy/hoan; moi lan doi credential phai chay doi soat 1 ngay truoc khi bat scheduler.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-21 16:37:11"
     }
   ]
 }

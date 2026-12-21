@@ -178,7 +178,8 @@ export class NativeNextAiAdapter implements AgentRuntimeAdapter {
           prompt: input.prompt,
           images: input.images || [],
           cwd: input.cwd,
-          timeout_ms: input.timeout_ms || 240_000,
+          // ERR-044 (21/12/2026): 240s produced false FAILED runs; code work via codex needs more headroom.
+          timeout_ms: input.timeout_ms || (cliTool === "codex" ? 720_000 : 480_000),
           meta: {
             run_id: input.run_id,
             command_id: input.command_id,

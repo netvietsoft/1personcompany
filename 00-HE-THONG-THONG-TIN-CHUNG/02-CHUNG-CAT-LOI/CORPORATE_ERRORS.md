@@ -191,3 +191,53 @@
 - **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-04 16:58:32)
 - **Nguyên nhân gốc:** Chuoi thong diep pending_reconciliation viet 'CHUA de xuat tang/ha 20-30%' chua substring 'ha 20-30%'; con lenh --ensure-once chay trong PowerShell sub-shell bi Windows Job Object dong tien trinh con khi shell thoat.
 - **Rào chắn phòng ngừa:** Thong diep pending_reconciliation chi ghi 'Giu nguyen ngan sach, CHUA dieu chinh tang/cat ngan sach' va duoc chan bang regex test V28-01; khi reload OS Supervisor tu CLI luon kich hoat qua schtasks /run /tn \NextAI_OS_AutoStart_Supervisor.
+
+### ERR-037 — Tái sử dụng ID chứng từ đã trả khi xóa và lập lại bảng lương
+- **Phòng phát sinh:** `orch-ban-giam-sat` (2026-12-04 19:31:33)
+- **Nguyên nhân gốc:** Thao tác xóa chưa xét trạng thái PAID và chứng từ đang tham chiếu. ID sinh từ nhân sự và kỳ được cấp lại khi lập bản thay thế.
+- **Rào chắn phòng ngừa:** Khóa thao tác xóa đối với chứng từ đã chốt hoặc có tham chiếu, ghi giao dịch đảo khi hủy và bảo toàn ID chứng từ lịch sử.
+
+### ERR-038 — Ad-map 503 reset doanh thu POS, stale MySQL overwrite va CSS Grid 1fr gay tran ngang mobile
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-04 22:26:38)
+- **Nguyên nhân gốc:** Khi Meta level=ad loi 503 ma POS van song, code cu bo qua cache POS cung ngay; mirror MySQL cham khong kiem tra revision don dieu tren dia/DB; con @media mobile dung grid-template-columns: 1fr khien select/input gian vuot 375px.
+- **Rào chắn phòng ngừa:** Bat buoc giu cache POS cung ngay khi ad-map 503, chan xoa dong PAID bang HTTP 409, gan ledger_revision/write_seq kiem truoc va sau khi mo ket noi MySQL, dung matchesPathBoundary cho Supervisor va dung minmax(0,1fr) + Playwright 375px QA cho moi giao dien moi.
+
+### ERR-039 — Mobile 384px pill squeeze & flex LIVE suffix vertical wrap
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-05 16:45:45)
+- **Nguyên nhân gốc:** Bang nhieu cot trong .table-wrap khong co min-width va anonymous text node trong flex button bi co lai tren man hinh 384px
+- **Rào chắn phòng ngừa:** Luon boc suffix trang thai trong flex button bang span whiteSpace nowrap + flexShrink 0 va giu .table-wrap .pill nowrap + min-width cho bang >= 5 cot
+
+### ERR-040 — Bao cao Chi phi hang ngay bi dung o 2026-11-30 do chi doc CSV tinh trong BUSINESS DATA/IN
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-08 09:36:59)
+- **Nguyên nhân gốc:** getChairmanExecutiveReportsHub() chi parse daily_account_history.csv (read-only, xuat ngay 30/11) va chua merge so lieu LIVE da keo hang gio/hang ngay trong DAILY_ADS_WATCHDOG.json
+- **Rào chắn phòng ngừa:** Luon merge DAILY_ADS_WATCHDOG.json (ADS_0730 chot ngay priority 4 + hourly_runs/ADS_1200/2000 priority 2 voi pos_store_summary guard) len tren CSV lich su, khong bao gio ghi vao BUSINESS DATA/IN
+
+### ERR-041 — P&L theo ma SP dung uoc luong cung GV 30% va CostBase chua dong bo danh muc that
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-08 10:22:20)
+- **Nguyên nhân gốc:** product_costbase_db.json chi co 3 mau demo va product_pnl chi dung cot net_profit_gv30 tu CSV
+- **Rào chắn phòng ngừa:** Luon join product_costbase_db.json + sku_costbase_reference.json vao product_pnl theo ma chuan hoa va luu dong bo MySQL + JSON
+
+### ERR-042 — Xung dot useEffect ghi de query param ?tab= trong SmartAutonomyPanel va sai chu ky appendActivityLog
+- **Phòng phát sinh:** `orch-san-pham-cong-nghe` (2026-12-08 17:42:13)
+- **Nguyên nhân gốc:** Hai useEffect rieng cung goi setSubView theo thu tu khai bao khien initialSubView ghi de URL query param; route moi goi appendActivityLog theo 3 tham so vi tri.
+- **Rào chắn phòng ngừa:** Hop nhat thanh 1 useEffect uu tien URLSearchParams truoc initialSubView, kiem tra chu ky ham corp-service bang tsc --noEmit va xac minh deep-link bang Playwright that.
+
+### ERR-043 — Run phong ban FAILED khong hien len bang giao viec; token .env.local moi khong co hieu luc khi portal chua restart
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 12:18:04)
+- **Nguyên nhân gốc:** 1) runtime_outbox AGENT_TASK_PROJECTION chi duoc tao khi co acceptance decision (store.ts), BACKEND_STATE_FAILED khong tao projection -> task ket IN_PROGRESS/QUEUED 0%. 2) getEnvVal() doc process.env truoc, chi doc .env.local khi process.env rong; Next.js prod khong hot-reload env. 3) work-dispatch.ts mac dinh permission_mode=read-only -> agy --mode plan headless tu choi moi tool mcp; coordinator hardcode timeout_ms=240_000.
+- **Rào chắn phòng ngừa:** Khi run_state=FAILED phai ghi ngay status=AGENT_ERROR + issue_reason vao agent_tasks.json va bao Giam doc phong; sau khi doi bat ky token trong .env.local phai restart service hoac uu tien doc file; task can tool/MCP hoac sua code phai dispatch voi permission_mode standard/full-access va timeout du lon; co co che auto-accept hoac nhac nghiem thu khi required_checks=manual_review.
+
+### ERR-044 — Daemon timeout chi giet cmd.exe wrapper: codex chay tiep thanh tien trinh ma, bao cao bi vut vao TEMP, job bi ghi FAILED oan
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 12:26:49)
+- **Nguyên nhân gốc:** runSingleCodexProcess spawn 'cmd.exe /c codex.cmd ...'; timer timeout dung child.kill thay vi taskkill /T => grandchild song sot; tmpOut bi xoa truoc khi codex ghi; coordinator hardcode timeout_ms=240000 thap hon thoi gian thuc te 280-320s cua viec sync/doi soat.
+- **Rào chắn phòng ngừa:** Khi timeout: goi killChildProcessTree(child) (taskkill /T /F), khong unlink tmpOut truoc khi process thoat, ghi run_state=TIMEOUT va dinh kem output tre neu co; cho phep policy/dept dat timeout_ms (codex >= 360s); giam sat %TEMP%/nextai_codex_*.txt mo coi.
+
+### ERR-045 — Scheduler dong bo 5 phut cua portal Next.js chi khoi dong sau lan goi API dau tien -> sau moi restart bang LIVE ngung cap nhat am tham
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 13:23:49)
+- **Nguyên nhân gốc:** ensureRealtimeSalesScheduler() chi duoc goi trong route handler /api/minhchau/sales-sync; module khong duoc import luc boot nen setInterval khong ton tai cho toi khi co nguoi goi API (18/12 10:41 -> 21/12 09:35 khong co lan sync nao).
+- **Rào chắn phòng ngừa:** Arm moi scheduler nen tang trong src/instrumentation.ts register() (NEXT_RUNTIME=nodejs) + chay 1 boot-sync ngan sau 15s; giam sat: neu last_sync_at > 2x interval thi canh bao len bang Chu tich.
+
+### ERR-046 — Doi API key Pancake lam id don doi hinh dang -> moi don bi luu 2 lan, bang Meta x POS cua Chu tich nhan doi doanh thu 02-18/12
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 16:37:11)
+- **Nguyên nhân gốc:** upsertSinglePancakeOrder dat ma don PK-<o.id>; CLI token cu tra id = ma noi bo dai (kem display_id ngan), API key moi tra id = so don ngan; snapshot/ledger/chairman report tinh thang tren bang orders khong khu trung; chairman report ghi de so chot Watchdog bang snapshot vo dieu kien.
+- **Rào chắn phòng ngừa:** Khoa don = display_id ?? id (3 cho: rawId, seenOrderIds, webhook) + tra gop theo metadata.display_id/pancake_id; snapshot/ledger khu trung theo khoa don; canh bao khi COUNT(DISTINCT khoa) theo ngay khac total_entries cua Pancake; chot lai T+1/T+7 cho huy/hoan; moi lan doi credential phai chay doi soat 1 ngay truoc khi bat scheduler.
