@@ -234,14 +234,15 @@ type DispatchPermissionMode = "read-only" | "standard" | "full-access";
 
 /** Department-aware default permission mode (see ERR-043). Never escalates to full-access implicitly. */
 export function resolveDefaultPermissionMode(task: AgentTask, explicit?: string | null): DispatchPermissionMode {
+  // Write modes are granted ONLY when the caller asks for them explicitly (API body `permission_mode`).
+  // Task-record fields (permission_mode / task_kind) are agent-writable and are deliberately ignored:
+  // a department agent must not be able to upgrade its own next run by editing agent_tasks.json.
   const ex = String(explicit || "").trim();
   if (ex && ALLOWED_PERMISSION_MODES.has(ex)) return ex as DispatchPermissionMode;
-  const fromTask = String((task as any).permission_mode || "").trim();
-  if (fromTask && ALLOWED_PERMISSION_MODES.has(fromTask) && fromTask !== "full-access") return fromTask as DispatchPermissionMode;
+  // Operator-controlled per-department default (env NEXTAI_TECHNICAL_DEPARTMENTS). Even then the caller
+  // must still supply an explicit workspace, otherwise dispatchManagedBusinessTask() falls back to read-only.
   const dept = String(task.department_id || "").trim();
-  const kind = String((task as any).task_kind || (task as any).kind || "").toLowerCase();
-  const technical = TECHNICAL_DEPARTMENT_IDS.has(dept) || /code|sync|fix|patch|deploy|k[yỹ] thu[aậ]t/i.test(kind);
-  return technical ? "standard" : "read-only";
+  return TECHNICAL_DEPARTMENT_IDS.has(dept) ? "standard" : "read-only";
 }
 
 export async function dispatchManagedBusinessTask(params: {
