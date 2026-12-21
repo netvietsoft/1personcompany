@@ -241,3 +241,8 @@
 - **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 16:37:11)
 - **Nguyên nhân gốc:** upsertSinglePancakeOrder dat ma don PK-<o.id>; CLI token cu tra id = ma noi bo dai (kem display_id ngan), API key moi tra id = so don ngan; snapshot/ledger/chairman report tinh thang tren bang orders khong khu trung; chairman report ghi de so chot Watchdog bang snapshot vo dieu kien.
 - **Rào chắn phòng ngừa:** Khoa don = display_id ?? id (3 cho: rawId, seenOrderIds, webhook) + tra gop theo metadata.display_id/pancake_id; snapshot/ledger khu trung theo khoa don; canh bao khi COUNT(DISTINCT khoa) theo ngay khac total_entries cua Pancake; chot lai T+1/T+7 cho huy/hoan; moi lan doi credential phai chay doi soat 1 ngay truoc khi bat scheduler.
+
+### ERR-047 — Suy quyen thuc thi (standard/workspace-write) tu truong permission_mode/task_kind trong agent_tasks.json ma agent co the tu ghi
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 16:56:56)
+- **Nguyên nhân gốc:** resolveDefaultPermissionMode uu tien task.permission_mode va regex task_kind; agent_tasks.json duoc agent/CEO runtime ghi lai thuong xuyen (projection, re-dispatch) nen khong phai nguon tin cay cho quyet dinh quyen.
+- **Rào chắn phòng ngừa:** Quyen ghi chi tu tham so tuong minh cua caller hoac chinh sach theo phong do operator dat qua env; khong doc quyen tu ban ghi task; giu fail-closed read-only khi thieu workspace; them review bao mat tu dong vao quy trinh commit.

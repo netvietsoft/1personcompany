@@ -546,6 +546,18 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-21 16:37:11"
+    },
+    {
+      "id": "ERR-047",
+      "title": "Suy quyen thuc thi (standard/workspace-write) tu truong permission_mode/task_kind trong agent_tasks.json ma agent co the tu ghi",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "Loi do toi tu tao trong dot sua buoi trua: suy quyen ghi tu truong permission_mode/task_kind cua ban ghi task (du lieu agent ghi duoc) - mot kenh leo quyen ngam, chi duoc che boi guard workspace. Phat hien nho review bao mat tu dong sau commit.",
+      "root_cause": "resolveDefaultPermissionMode uu tien task.permission_mode va regex task_kind; agent_tasks.json duoc agent/CEO runtime ghi lai thuong xuyen (projection, re-dispatch) nen khong phai nguon tin cay cho quyet dinh quyen.",
+      "guardrail": "Quyen ghi chi tu tham so tuong minh cua caller hoac chinh sach theo phong do operator dat qua env; khong doc quyen tu ban ghi task; giu fail-closed read-only khi thieu workspace; them review bao mat tu dong vao quy trinh commit.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-21 16:56:56"
     }
   ]
 }

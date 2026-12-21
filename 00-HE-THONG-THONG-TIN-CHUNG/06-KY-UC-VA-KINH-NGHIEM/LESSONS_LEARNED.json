@@ -2,6 +2,17 @@
   "schema_version": "1.0.0",
   "lessons": [
     {
+      "lesson_id": "LSN-571",
+      "timestamp": "2026-12-21 16:56:56",
+      "department_id": "orch-vp-chu-tich",
+      "department_name": "VĂN PHÒNG CHỦ TỊCH",
+      "agent": "Claude-Fable-5.1 (VPCT)",
+      "task_id": "VPCT-FIX-21122026-PERMISSION-HARDENING",
+      "lesson": "Khi them 'mac dinh thong minh' cho quyen thuc thi, hoi ngay: ai co the ghi du lieu dau vao cua mac dinh do? Neu agent ghi duoc thi do la kenh leo quyen. Chay review bao mat tren diff truoc khi commit, khong chi review phan bien chuc nang.",
+      "related_error": "Loi do toi tu tao trong dot sua buoi trua: suy quyen ghi tu truong permission_mode/task_kind cua ban ghi task (du lieu agent ghi duoc) - mot kenh leo quyen ngam, chi duoc che boi guard workspace. Phat hien nho review bao mat tu dong sau commit.",
+      "distilled_error_id": "ERR-047"
+    },
+    {
       "lesson_id": "LSN-570",
       "timestamp": "2026-12-21 16:37:11",
       "department_id": "orch-vp-chu-tich",
