@@ -246,3 +246,13 @@
 - **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-21 16:56:56)
 - **Nguyên nhân gốc:** resolveDefaultPermissionMode uu tien task.permission_mode va regex task_kind; agent_tasks.json duoc agent/CEO runtime ghi lai thuong xuyen (projection, re-dispatch) nen khong phai nguon tin cay cho quyet dinh quyen.
 - **Rào chắn phòng ngừa:** Quyen ghi chi tu tham so tuong minh cua caller hoac chinh sach theo phong do operator dat qua env; khong doc quyen tu ban ghi task; giu fail-closed read-only khi thieu workspace; them review bao mat tu dong vao quy trinh commit.
+
+### ERR-048 — DB sản xuất chết 2 ngày không ai biết: run 'thành công' chỉ vì tiến trình thoát mã 0, không ai nghiệm thu, không escalation hạ tầng
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-24 17:07:16)
+- **Nguyên nhân gốc:** Trạng thái run được suy từ exit code của daemon, không từ nội dung/mục tiêu; required_checks chỉ manual_review nhưng không ai bấm nghiệm thu; supervisor auto-heal vô hạn (30s) không có ngưỡng báo động; MySQL datadir đặt trên HDD đang hỏng NTFS và có 2 watcher cùng spawn; không có job backup.
+- **Rào chắn phòng ngừa:** 1) Output chứa marker BLOCKED/'chờ quyền' → run FAILED + escalation CRITICAL; 2) Supervisor: sau 5 lần khởi động thất bại liên tiếp → dừng auto-heal + ghi ESCALATIONS_CHU_TICH; 3) db_status.connected=false >10 phút → cảnh báo đỏ trong executive report/CEO brief; 4) chỉ 1 chủ sở hữu mysqld; 5) mysqldump nextai_corp hằng đêm sang SSD; 6) quyền ghi luôn đòi workspace kể cả khi permissionMode tường minh; 7) không đặt DB sản xuất trên volume NTFS đang báo 55/130.
+
+### ERR-049 — Dừng supervisor để chữa MySQL làm sập luôn portal: kiểm tra job-object/cây tiến trình trước khi dừng tiến trình cha
+- **Phòng phát sinh:** `orch-vp-chu-tich` (2026-12-24 18:08:26)
+- **Nguyên nhân gốc:** Supervisor được pythonw silent-launcher khởi động; tiến trình con thuộc cùng cây/job nên chết theo cha dù code spawn detached:false+unref; không có cơ chế tắt riêng một service (mysql) mà không dừng cả supervisor; lock file không tự dọn khi cha bị kill.
+- **Rào chắn phòng ngừa:** 1) Thêm cờ NEXTAI_SUPERVISOR_SKIP_SERVICES để tắt riêng từng service mà không dừng supervisor; 2) Trước khi dừng tiến trình cha trên Windows, kiểm tra Job Object / thử trên DEMO trước; 3) acquireSupervisorLock tự xóa lock của PID đã chết; 4) Runbook khôi phục DB phải ghi rõ cửa sổ downtime dự kiến và báo Chủ tịch trước khi dừng supervisor.

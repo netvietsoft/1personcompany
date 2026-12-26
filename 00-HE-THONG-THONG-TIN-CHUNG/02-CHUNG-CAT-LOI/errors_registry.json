@@ -558,6 +558,30 @@
       "reusable_for_future_companies": true,
       "status": "DISTILLED_ACTIVE",
       "recorded_at": "2026-12-21 16:56:56"
+    },
+    {
+      "id": "ERR-048",
+      "title": "DB sản xuất chết 2 ngày không ai biết: run 'thành công' chỉ vì tiến trình thoát mã 0, không ai nghiệm thu, không escalation hạ tầng",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "ERR: hạ tầng DB chết 48 giờ mà không có escalation nào lên Chủ tịch; agent báo BLOCKED bị hệ thống ghi SUCCEEDED 90% 'chờ nghiệm thu'; CEO brief dặn 'chờ nghiệm thu ≠ chưa làm' nên CEO báo sai bản chất. Lỗ hổng phụ: /api/work/ceo truyền permissionMode tường minh không kèm workspaceId → codex workspace-write cwd = toàn bộ E:\\MINHCHAU.",
+      "root_cause": "Trạng thái run được suy từ exit code của daemon, không từ nội dung/mục tiêu; required_checks chỉ manual_review nhưng không ai bấm nghiệm thu; supervisor auto-heal vô hạn (30s) không có ngưỡng báo động; MySQL datadir đặt trên HDD đang hỏng NTFS và có 2 watcher cùng spawn; không có job backup.",
+      "guardrail": "1) Output chứa marker BLOCKED/'chờ quyền' → run FAILED + escalation CRITICAL; 2) Supervisor: sau 5 lần khởi động thất bại liên tiếp → dừng auto-heal + ghi ESCALATIONS_CHU_TICH; 3) db_status.connected=false >10 phút → cảnh báo đỏ trong executive report/CEO brief; 4) chỉ 1 chủ sở hữu mysqld; 5) mysqldump nextai_corp hằng đêm sang SSD; 6) quyền ghi luôn đòi workspace kể cả khi permissionMode tường minh; 7) không đặt DB sản xuất trên volume NTFS đang báo 55/130.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-24 17:07:16"
+    },
+    {
+      "id": "ERR-049",
+      "title": "Dừng supervisor để chữa MySQL làm sập luôn portal: kiểm tra job-object/cây tiến trình trước khi dừng tiến trình cha",
+      "department": "orch-vp-chu-tich",
+      "severity": "HIGH",
+      "symptom": "ERR: Dự đoán sai rằng tiến trình con độc lập với supervisor → portal LIVE gián đoạn 13 phút ngoài kế hoạch. Gọi sales-sync lần đầu thiếu trường action → HTTP 400 (mất 1 vòng). Sự cố gốc vẫn còn: HDD D:/E: hỏng NTFS, chưa CHKDSK, chưa di dời datadir.",
+      "root_cause": "Supervisor được pythonw silent-launcher khởi động; tiến trình con thuộc cùng cây/job nên chết theo cha dù code spawn detached:false+unref; không có cơ chế tắt riêng một service (mysql) mà không dừng cả supervisor; lock file không tự dọn khi cha bị kill.",
+      "guardrail": "1) Thêm cờ NEXTAI_SUPERVISOR_SKIP_SERVICES để tắt riêng từng service mà không dừng supervisor; 2) Trước khi dừng tiến trình cha trên Windows, kiểm tra Job Object / thử trên DEMO trước; 3) acquireSupervisorLock tự xóa lock của PID đã chết; 4) Runbook khôi phục DB phải ghi rõ cửa sổ downtime dự kiến và báo Chủ tịch trước khi dừng supervisor.",
+      "reusable_for_future_companies": true,
+      "status": "DISTILLED_ACTIVE",
+      "recorded_at": "2026-12-24 18:08:26"
     }
   ]
 }
